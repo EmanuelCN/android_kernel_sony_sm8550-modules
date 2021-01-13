@@ -12302,9 +12302,12 @@ static int __ipa_stop_gsi_channel(u32 clnt_hdl)
 				return result;
 			}
 		}
-		/* sleep for short period to flush IPA */
-		usleep_range(IPA_GSI_CHANNEL_STOP_SLEEP_MIN_USEC,
-			IPA_GSI_CHANNEL_STOP_SLEEP_MAX_USEC);
+		/* Give an in-progress stop more time to complete. */
+		if (res == -GSI_STATUS_AGAIN)
+			usleep_range(3 * USEC_PER_MSEC, 5 * USEC_PER_MSEC);
+		else
+			usleep_range(IPA_GSI_CHANNEL_STOP_SLEEP_MIN_USEC,
+				     IPA_GSI_CHANNEL_STOP_SLEEP_MAX_USEC);
 	}
 
 	IPAERR("Failed  to stop GSI channel with retries\n");

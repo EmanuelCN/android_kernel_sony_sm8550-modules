@@ -4118,13 +4118,22 @@ static void cam_vfe_bus_ver3_update_wm_ubwc_data(
 	struct cam_vfe_generic_ubwc_plane_config *ubwc_generic_plane_cfg,
 	bool init_cfg_done)
 {
+/* sony extension begin */
+/* for fix the config do not setting after recovery */
+#if 0
 	if (wm_data->packer_cfg !=
 		ubwc_generic_plane_cfg->packer_config ||
 		!init_cfg_done) {
+#endif
+/* sony extension end */
 		wm_data->packer_cfg =
 			ubwc_generic_plane_cfg->packer_config;
 		ubwc_cfg_data->ubwc_updated = true;
+/* sony extension begin */
+#if 0
 	}
+#endif
+/* sony extension end */
 
 	if ((!wm_data->is_dual) && ((wm_data->cfg.h_init !=
 		ubwc_generic_plane_cfg->h_init) ||
@@ -4141,13 +4150,22 @@ static void cam_vfe_bus_ver3_update_wm_ubwc_data(
 		ubwc_cfg_data->ubwc_updated = true;
 	}
 
+/* sony extension begin */
+/* for fix the config do not setting after recovery */
+#if 0
 	if (ubwc_cfg_data->ubwc_mode_cfg !=
 		ubwc_generic_plane_cfg->mode_config_0 ||
 		!init_cfg_done) {
+#endif
+/* sony extension end */
 		ubwc_cfg_data->ubwc_mode_cfg =
 			ubwc_generic_plane_cfg->mode_config_0;
 		ubwc_cfg_data->ubwc_updated = true;
+/* sony extension begin */
+#if 0
 	}
+#endif
+/* sony extension end */
 
 	if (ubwc_cfg_data->ubwc_ctrl_2 !=
 		ubwc_generic_plane_cfg->ctrl_2 ||

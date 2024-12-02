@@ -64,7 +64,7 @@
  * This allows us to build 'performance' builds where we can measure performance
  * without being bogged down by all the tracing in the code
  */
-#if defined(QDF_TRACE_PRINT_ENABLE)
+#if defined(WLAN_DEBUG) && defined(QDF_TRACE_PRINT_ENABLE)
 #define qdf_trace(log_level, args...) \
 		do {	\
 			extern int qdf_dbg_mask; \
@@ -75,7 +75,7 @@
 		} while (0)
 #endif
 
-#if defined(WLAN_DEBUG) || defined(DEBUG) || defined(QDF_TRACE_PRINT_ENABLE)
+#ifdef WLAN_DEBUG
 #define QDF_TRACE qdf_trace_msg
 #define QDF_VTRACE qdf_vtrace_msg
 #define QDF_TRACE_HEX_DUMP qdf_trace_hex_dump
@@ -85,7 +85,7 @@
 #define QDF_TRACE_HEX_DUMP(arg ...) __qdf_trace_hexdump_dummy(arg)
 #endif
 
-#if defined(WLAN_DEBUG) || defined(DEBUG) || defined(QDF_TRACE_PRINT_ENABLE)
+#ifdef WLAN_DEBUG
 #define QDF_MAX_LOGS_PER_SEC 2
 /**
  * __QDF_TRACE_RATE_LIMITED() - rate limited version of QDF_TRACE
@@ -285,7 +285,9 @@ static inline void __qdf_trace_hexdump_dummy(QDF_MODULE_ID module,
 #define QDF_TRACE_EXIT(params...) __qdf_trace_noop(params)
 #endif
 
+#ifdef WLAN_DEBUG
 #define QDF_ENABLE_TRACING
+#endif
 #define qdf_scnprintf scnprintf
 
 #ifdef QDF_ENABLE_TRACING
@@ -353,7 +355,7 @@ static inline void qdf_trace_msg(QDF_MODULE_ID module, QDF_TRACE_LEVEL level,
 
 #endif
 
-#ifdef QDF_TRACE_PRINT_ENABLE
+#if defined(WLAN_DEBUG) && defined(QDF_TRACE_PRINT_ENABLE)
 static inline void qdf_vprint(const char *fmt, va_list args)
 {
 	QDF_VTRACE_INFO(QDF_MODULE_ID_ANY, fmt, args);

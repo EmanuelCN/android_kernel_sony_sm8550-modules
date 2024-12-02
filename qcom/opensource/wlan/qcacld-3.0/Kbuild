@@ -86,6 +86,14 @@ $(foreach cfg, $(WLAN_CFG_OVERRIDE), \
 	$(eval $(cfg)) \
 	$(warning "Overriding WLAN config with: $(cfg)"))
 
+ifneq ($(CONFIG_WLAN_DEBUG_VERSION), y)
+CONFIG_TRACE_RECORD_FEATURE := n
+CONFIG_ENABLE_MTRACE_LOG := n
+CONFIG_DP_TRACE := n
+CONFIG_FEATURE_MEMDUMP_ENABLE := n
+CONFIG_WLAN_LOGGING_SOCK_SVC := n
+endif
+
 # KERNEL_SUPPORTS_NESTED_COMPOSITES := y is used to enable nested
 # composite support. The nested composite support is available in some
 # MSM kernels, and is available in 5.10 GKI kernels beginning with

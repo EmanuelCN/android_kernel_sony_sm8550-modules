@@ -935,8 +935,6 @@ static void dp_cfg_init(struct wlan_dp_psoc_context *ctx)
 	dp_set_rx_mode_value(ctx);
 	config->multicast_replay_filter =
 		cfg_get(psoc, CFG_DP_FILTER_MULTICAST_REPLAY);
-	config->rx_wakelock_timeout =
-		cfg_get(psoc, CFG_DP_RX_WAKELOCK_TIMEOUT);
 	config->num_dp_rx_threads = cfg_get(psoc, CFG_DP_NUM_DP_RX_THREADS);
 	config->icmp_req_to_fw_mark_interval =
 		cfg_get(psoc, CFG_DP_ICMP_REQ_TO_FW_MARK_INTERVAL);
@@ -3155,11 +3153,11 @@ void __wlan_dp_update_def_link(struct wlan_objmgr_psoc *psoc,
 		dp_intf, QDF_MAC_ADDR_REF(dp_intf->mac_addr.bytes),
 		dp_intf->def_link,
 		QDF_MAC_ADDR_REF(dp_intf->def_link->mac_addr.bytes),
-		dp_link, dp_link ? QDF_MAC_ADDR_REF(dp_link->mac_addr.bytes) :
-					QDF_MAC_ADDR_REF(zero_addr.bytes),
+		dp_link, QDF_MAC_ADDR_REF(dp_link ? dp_link->mac_addr.bytes :
+					     zero_addr.bytes),
 		dp_link ? dp_link->dp_intf : NULL,
-		dp_link ? QDF_MAC_ADDR_REF(dp_link->dp_intf->mac_addr.bytes) :
-				QDF_MAC_ADDR_REF(zero_addr.bytes),
+		QDF_MAC_ADDR_REF(dp_link ? dp_link->dp_intf->mac_addr.bytes :
+				 zero_addr.bytes),
 		dp_link ? dp_link->link_id : WLAN_INVALID_LINK_ID);
 }
 

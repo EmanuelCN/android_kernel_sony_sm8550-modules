@@ -31,12 +31,26 @@
 #include <qdf_util.h>
 #include <qdf_mem.h>
 #include <qdf_list.h>
+#include <wlan_logging_sock_svc.h>
 
+#if defined(WLAN_DEBUG) || defined(WLAN_QCOM_VA_MINIDUMP)
+#ifdef MULTI_IF_NAME
+static const char *qdf_trace_wlan_modname(void)
+{
+	return MULTI_IF_NAME;
+}
+#else
+static const char *qdf_trace_wlan_modname(void)
+{
+	return "wlan";
+}
+#endif
+#endif
+
+#ifdef WLAN_DEBUG
 /* macro to map qdf trace levels into the bitmask */
 #define QDF_TRACE_LEVEL_TO_MODULE_BITMASK(_level) ((1 << (_level)))
 
-#include <wlan_logging_sock_svc.h>
-#include <qdf_module.h>
 static int qdf_pidx = -1;
 static bool qdf_log_dump_at_kernel_enable = true;
 qdf_declare_param(qdf_log_dump_at_kernel_enable, bool);
@@ -45,7 +59,6 @@ qdf_declare_param(qdf_log_dump_at_kernel_enable, bool);
 static uint32_t qdf_log_flush_timer_period;
 qdf_declare_param(qdf_log_flush_timer_period, uint);
 
-#include "qdf_time.h"
 #include "qdf_mc_timer.h"
 #include <host_diag_core_log.h>
 
@@ -60,8 +73,6 @@ qdf_declare_param(qdf_log_flush_timer_period, uint);
 /* Global qdf print id */
 
 /* Preprocessor definitions and constants */
-
-enum qdf_timestamp_unit qdf_log_timestamp_type = QDF_LOG_TIMESTAMP_UNIT;
 
 #define DP_TRACE_META_DATA_STRLEN 50
 
@@ -114,6 +125,7 @@ static struct s_qdf_dp_trace_data g_qdf_dp_trace_data;
  */
 static tp_qdf_dp_trace_cb qdf_dp_trace_cb_table[QDF_DP_TRACE_MAX + 1];
 #endif
+#endif
 
 #ifdef QCA_WIFI_MODULE_PARAMS_FROM_INI
 #define QDF_PARAM_STR_LENGTH 40
@@ -138,6 +150,10 @@ static char qdf_module_param[QDF_PARAM_MAX][QDF_PARAM_STR_LENGTH] = {
 };
 #endif
 
+#include "qdf_time.h"
+
+enum qdf_timestamp_unit qdf_log_timestamp_type = QDF_LOG_TIMESTAMP_UNIT;
+
 int qdf_snprintf(char *str_buffer, unsigned int size, char *str_format, ...)
 {
 	va_list args;
@@ -151,6 +167,7 @@ int qdf_snprintf(char *str_buffer, unsigned int size, char *str_format, ...)
 }
 qdf_export_symbol(qdf_snprintf);
 
+#ifdef WLAN_DEBUG
 #ifdef QDF_ENABLE_TRACING
 
 void qdf_trace_msg(QDF_MODULE_ID module, QDF_TRACE_LEVEL level,
@@ -3511,18 +3528,6 @@ static inline void print_to_console(char *str_buffer)
 #define print_to_console(str)
 #endif
 
-#ifdef MULTI_IF_NAME
-static const char *qdf_trace_wlan_modname(void)
-{
-	return MULTI_IF_NAME;
-}
-#else
-static const char *qdf_trace_wlan_modname(void)
-{
-	return "wlan";
-}
-#endif
-
 void qdf_trace_msg_cmn(unsigned int idx,
 			QDF_MODULE_ID category,
 			QDF_TRACE_LEVEL verbose,
@@ -4021,6 +4026,7 @@ void qdf_shared_print_ctrl_init(void)
 }
 qdf_export_symbol(qdf_shared_print_ctrl_init);
 #endif
+#endif
 
 #ifdef QCA_WIFI_MODULE_PARAMS_FROM_INI
 QDF_STATUS qdf_module_param_handler(void *context, const char *str_param,
@@ -4028,8 +4034,10 @@ QDF_STATUS qdf_module_param_handler(void *context, const char *str_param,
 {
 	QDF_STATUS status = QDF_STATUS_E_FAILURE;
 	uint16_t param = 0;
+#ifdef WLAN_DEBUG
 	uint32_t flush_tmr_prd;
 	bool dump_flag;
+#endif
 
 	while (param < QDF_PARAM_MAX) {
 		if (qdf_str_eq(qdf_module_param[param], str_param)) {
@@ -4037,25 +4045,32 @@ QDF_STATUS qdf_module_param_handler(void *context, const char *str_param,
 			case MEM_DEBUG_DISABLED:
 				status = qdf_mem_debug_disabled_config_set(str);
 				break;
+#if defined(WLAN_DEBUG) && defined(QDF_TRACE_PRINT_ENABLE)
 			case QDF_DBG_MASK:
 				status = qdf_int32_parse(str, &qdf_dbg_mask);
 				break;
+#endif
 			case PREALLOC_DISABLED:
 				status = qdf_prealloc_disabled_config_set(str);
 				break;
+#ifdef WLAN_DEBUG
 			case QDF_LOG_DUMP_AT_KERNEL_ENABLE:
 				status = qdf_bool_parse(str, &dump_flag);
 				qdf_log_dump_at_kernel_enable = dump_flag;
 				break;
+#ifdef QDF_TRACE_PRINT_ENABLE
 			case QDF_DBG_ARR:
 				qdf_dbg_arr[0] = (char *)str;
 				status = QDF_STATUS_SUCCESS;
 				break;
+#endif
 			case QDF_LOG_FLUSH_TIMER_PERIOD:
 				status = qdf_uint32_parse(str, &flush_tmr_prd);
 				qdf_log_flush_timer_period = flush_tmr_prd;
 				break;
+#endif
 			default:
+				status = QDF_STATUS_SUCCESS;
 				break;
 			}
 			return status;
@@ -4081,6 +4096,7 @@ void qdf_initialize_module_param_from_ini(void)
 }
 #endif
 
+#ifdef WLAN_DEBUG
 QDF_STATUS qdf_print_set_category_verbose(unsigned int idx,
 						QDF_MODULE_ID category,
 						QDF_TRACE_LEVEL verbose,
@@ -4321,8 +4337,9 @@ void QDF_PRINT_INFO(unsigned int idx, QDF_MODULE_ID module,
 	va_end(args);
 }
 qdf_export_symbol(QDF_PRINT_INFO);
+#endif
 
-#ifdef WLAN_LOGGING_SOCK_SVC_ENABLE
+#if defined(WLAN_DEBUG) && defined(WLAN_LOGGING_SOCK_SVC_ENABLE)
 void qdf_logging_init(void)
 {
 	wlan_logging_sock_init_svc();
@@ -4392,6 +4409,7 @@ int qdf_sprint_symbol(char *buffer, void *addr)
 #endif
 qdf_export_symbol(qdf_sprint_symbol);
 
+#ifdef WLAN_DEBUG
 void qdf_set_pidx(int pidx)
 {
 	qdf_pidx = pidx;
@@ -4403,6 +4421,7 @@ int qdf_get_pidx(void)
 	return qdf_pidx;
 }
 qdf_export_symbol(qdf_get_pidx);
+#endif
 
 #ifdef PANIC_ON_BUG
 #ifdef CONFIG_SLUB_DEBUG

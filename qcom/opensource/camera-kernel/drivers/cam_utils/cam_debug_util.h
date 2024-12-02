@@ -228,7 +228,7 @@ fmt, ##args)
 
 #define __CAM_DBG(module_id, priority, fmt, args...)                                              \
 ({                                                                                                \
-	if (unlikely((debug_mdl & BIT_ULL(module_id)) && (priority >= debug_priority))) {         \
+	if (0) { \
 		CAM_LOG(CAM_TYPE_DBG, module_id, fmt, ##args);                                    \
 	}                                                                                         \
 })

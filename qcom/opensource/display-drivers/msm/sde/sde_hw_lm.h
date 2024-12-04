@@ -116,6 +116,8 @@ struct sde_hw_lm_ops {
 
 struct sde_hw_mixer {
 	struct sde_hw_blk_reg_map hw;
+	unsigned long dim_stages;
+	bool dim_state_known;
 
 	/* lm */
 	enum sde_lm  idx;

@@ -116,15 +116,21 @@ static void _sde_encoder_phys_cmd_config_autorefresh(
 			cfg_cur->enable, cfg_nxt.enable, cfg_nxt.frame_count);
 
 	/* only proceed on state changes */
-	if (cfg_nxt.enable == cfg_cur->enable)
+	if (cfg_nxt.enable == cfg_cur->enable &&
+	    (cfg_cur->enable || READ_ONCE(cmd_enc->autorefresh.known_disabled)))
 		return;
 
+	WRITE_ONCE(cmd_enc->autorefresh.known_disabled, false);
 	memcpy(cfg_cur, &cfg_nxt, sizeof(*cfg_cur));
 
 	if (phys_enc->has_intf_te && hw_intf->ops.setup_autorefresh)
 		hw_intf->ops.setup_autorefresh(hw_intf, cfg_cur);
 	else if (hw_pp->ops.setup_autorefresh)
 		hw_pp->ops.setup_autorefresh(hw_pp, cfg_cur);
+	else
+		return;
+
+	WRITE_ONCE(cmd_enc->autorefresh.known_disabled, !cfg_nxt.enable);
 }
 
 static void _sde_encoder_phys_cmd_update_flush_mask(
@@ -1609,6 +1615,7 @@ static void sde_encoder_phys_cmd_enable_helper(
 		return;
 	}
 
+	WRITE_ONCE(to_sde_encoder_phys_cmd(phys_enc)->autorefresh.known_disabled, false);
 	sde_encoder_helper_split_config(phys_enc, phys_enc->intf_idx);
 
 	_sde_encoder_phys_cmd_pingpong_config(phys_enc);
@@ -1676,12 +1683,19 @@ static void sde_encoder_phys_cmd_enable(struct sde_encoder_phys *phys_enc)
 static bool sde_encoder_phys_cmd_is_autorefresh_enabled(
 		struct sde_encoder_phys *phys_enc)
 {
+	struct sde_encoder_phys_cmd *cmd_enc;
 	struct sde_hw_pingpong *hw_pp;
 	struct sde_hw_intf *hw_intf;
 	struct sde_hw_autorefresh cfg;
 	int ret;
 
 	if (!phys_enc || !phys_enc->hw_pp || !phys_enc->hw_intf)
+		return false;
+
+	cmd_enc = to_sde_encoder_phys_cmd(phys_enc);
+	if (!IS_ENABLED(CONFIG_DRM_SDE_VM) &&
+	    READ_ONCE(cmd_enc->autorefresh.known_disabled) &&
+	    !READ_ONCE(cmd_enc->autorefresh.cfg.enable))
 		return false;
 
 	if (!sde_encoder_phys_cmd_is_master(phys_enc))
@@ -1701,7 +1715,11 @@ static bool sde_encoder_phys_cmd_is_autorefresh_enabled(
 		ret = hw_pp->ops.get_autorefresh(hw_pp, &cfg);
 	}
 
-	return ret ? false : cfg.enable;
+	if (ret)
+		return false;
+
+	WRITE_ONCE(cmd_enc->autorefresh.known_disabled, !cfg.enable);
+	return cfg.enable;
 }
 
 static void sde_encoder_phys_cmd_connect_te(
@@ -1791,6 +1809,7 @@ static void sde_encoder_phys_cmd_disable(struct sde_encoder_phys *phys_enc)
 	}
 
 	memset(&cmd_enc->autorefresh.cfg, 0, sizeof(struct sde_hw_autorefresh));
+	WRITE_ONCE(cmd_enc->autorefresh.known_disabled, false);
 	phys_enc->enable_state = SDE_ENC_DISABLED;
 }
 

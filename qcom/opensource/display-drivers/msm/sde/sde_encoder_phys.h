@@ -570,11 +570,13 @@ struct sde_encoder_phys_vid {
 /**
  * struct sde_encoder_phys_cmd_autorefresh - autorefresh state tracking
  * @cfg: current active autorefresh configuration
+ * @known_disabled: autorefresh was confirmed off or explicitly disabled
  * @kickoff_cnt: atomic count tracking autorefresh done irq kickoffs pending
  * @kickoff_wq:	wait queue for waiting on autorefresh done irq
  */
 struct sde_encoder_phys_cmd_autorefresh {
 	struct sde_hw_autorefresh cfg;
+	bool known_disabled;
 	atomic_t kickoff_cnt;
 	wait_queue_head_t kickoff_wq;
 };

@@ -93,14 +93,34 @@ static bool _sde_vbif_get_clk_supported(struct sde_kms *sde_kms, enum sde_clk_ct
 static int _sde_vbif_setup_clk_force_ctrl(struct sde_kms *sde_kms, enum sde_clk_ctrl_type clk_ctrl,
 		bool enable)
 {
+	struct sde_hw_mdp *mdp = sde_kms->hw_mdp;
+	struct sde_hw_blk_reg_map *hw;
+	unsigned long flags;
 	int rc = 0;
-	struct sde_hw_blk_reg_map *hw = VBIF_CLK_CLIENT(clk_ctrl).hw;
 	bool has_split_vbif = test_bit(SDE_FEATURE_VBIF_CLK_SPLIT, sde_kms->catalog->features);
 
-	if (has_split_vbif)
-		rc = VBIF_CLK_CLIENT(clk_ctrl).ops.setup_clk_force_ctrl(hw, clk_ctrl, enable);
-	else
-		rc = sde_kms->hw_mdp->ops.setup_clk_force_ctrl(sde_kms->hw_mdp, clk_ctrl, enable);
+	if (clk_ctrl <= SDE_CLK_CTRL_NONE || clk_ctrl >= SDE_CLK_CTRL_MAX)
+		return 0;
+
+	if (has_split_vbif) {
+		hw = VBIF_CLK_CLIENT(clk_ctrl).hw;
+		if (!hw || !VBIF_CLK_CLIENT(clk_ctrl).ops.setup_clk_force_ctrl)
+			return 0;
+
+		spin_lock_irqsave(&mdp->clk_force_lock, flags);
+		if (!IS_ENABLED(CONFIG_DRM_SDE_VM) &&
+		    test_bit(clk_ctrl, mdp->clk_force_known) &&
+		    test_bit(clk_ctrl, mdp->clk_force_on) == enable) {
+			rc = !enable;
+		} else {
+			rc = VBIF_CLK_CLIENT(clk_ctrl).ops.setup_clk_force_ctrl(hw, clk_ctrl, enable);
+			__assign_bit(clk_ctrl, mdp->clk_force_on, enable);
+			__set_bit(clk_ctrl, mdp->clk_force_known);
+		}
+		spin_unlock_irqrestore(&mdp->clk_force_lock, flags);
+	} else {
+		rc = mdp->ops.setup_clk_force_ctrl(mdp, clk_ctrl, enable);
+	}
 
 	SDE_DEBUG("split_vbif:%d type:%s en:%d rc:%d\n", has_split_vbif,
 			VBIF_CLK_CLIENT_NAME(clk_ctrl), enable, rc);

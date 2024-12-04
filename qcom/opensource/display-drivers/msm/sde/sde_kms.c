@@ -5053,6 +5053,7 @@ static void sde_kms_handle_power_event(u32 event_type, void *usr)
 	SDE_EVT32_VERBOSE(event_type);
 
 	if (event_type == SDE_POWER_EVENT_POST_ENABLE) {
+		sde_hw_mdp_invalidate_clk_cache(sde_kms->hw_mdp);
 		sde_irq_update(msm_kms, true);
 		sde_kms->first_kickoff = true;
 

@@ -130,6 +130,9 @@ void sde_irq_uninstall(struct msm_kms *kms)
 		return;
 	}
 
+	if (cpu_latency_qos_request_active(&sde_kms->pm_qos_irq_req))
+		cpu_latency_qos_remove_request(&sde_kms->pm_qos_irq_req);
+
 	sde_core_irq_uninstall(sde_kms);
 	sde_core_irq_domain_fini(sde_kms);
 }

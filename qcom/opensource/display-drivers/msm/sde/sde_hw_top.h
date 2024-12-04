@@ -260,6 +260,9 @@ struct sde_hw_mdp_ops {
 
 struct sde_hw_mdp {
 	struct sde_hw_blk_reg_map hw;
+	spinlock_t clk_force_lock;
+	DECLARE_BITMAP(clk_force_known, SDE_CLK_CTRL_MAX);
+	DECLARE_BITMAP(clk_force_on, SDE_CLK_CTRL_MAX);
 
 	/* top */
 	enum sde_mdp idx;
@@ -335,6 +338,7 @@ struct sde_hw_mdp *sde_hw_mdptop_init(enum sde_mdp idx,
 		const struct sde_mdss_cfg *m);
 
 void sde_hw_mdp_destroy(struct sde_hw_mdp *mdp);
+void sde_hw_mdp_invalidate_clk_cache(struct sde_hw_mdp *mdp);
 
 /**
  * sde_hw_sw_fuse_init - initialize the sw fuse blk reg map

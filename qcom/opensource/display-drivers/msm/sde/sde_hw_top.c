@@ -245,7 +245,8 @@ static bool sde_hw_setup_clk_force_ctrl(struct sde_hw_mdp *mdp,
 	struct sde_hw_blk_reg_map *c;
 	u32 reg_off, bit_off;
 	u32 reg_val, new_val;
-	bool clk_forced_on;
+	unsigned long flags;
+	bool was_off;
 
 	if (!mdp)
 		return false;
@@ -258,6 +259,14 @@ static bool sde_hw_setup_clk_force_ctrl(struct sde_hw_mdp *mdp,
 	reg_off = mdp->caps->clk_ctrls[clk_ctrl].reg_off;
 	bit_off = mdp->caps->clk_ctrls[clk_ctrl].bit_off;
 
+	spin_lock_irqsave(&mdp->clk_force_lock, flags);
+	if (!IS_ENABLED(CONFIG_DRM_SDE_VM) &&
+	    test_bit(clk_ctrl, mdp->clk_force_known) &&
+	    test_bit(clk_ctrl, mdp->clk_force_on) == enable) {
+		was_off = !enable;
+		goto unlock;
+	}
+
 	reg_val = SDE_REG_READ(c, reg_off);
 
 	if (enable)
@@ -265,12 +274,17 @@ static bool sde_hw_setup_clk_force_ctrl(struct sde_hw_mdp *mdp,
 	else
 		new_val = reg_val & ~BIT(bit_off);
 
-	SDE_REG_WRITE(c, reg_off, new_val);
-	wmb(); /* ensure write finished before progressing */
+	if (new_val != reg_val) {
+		SDE_REG_WRITE(c, reg_off, new_val);
+		wmb();
+	}
 
-	clk_forced_on = !(reg_val & BIT(bit_off));
-
-	return clk_forced_on;
+	__assign_bit(clk_ctrl, mdp->clk_force_on, enable);
+	__set_bit(clk_ctrl, mdp->clk_force_known);
+	was_off = !(reg_val & BIT(bit_off));
+unlock:
+	spin_unlock_irqrestore(&mdp->clk_force_lock, flags);
+	return was_off;
 }
 
 static int sde_hw_get_clk_ctrl_status(struct sde_hw_mdp *mdp,
@@ -1005,6 +1019,8 @@ struct sde_hw_mdp *sde_hw_mdptop_init(enum sde_mdp idx,
 	if (!mdp)
 		return ERR_PTR(-ENOMEM);
 
+	spin_lock_init(&mdp->clk_force_lock);
+
 	cfg = _top_offset(idx, m, addr, &mdp->hw);
 	if (IS_ERR_OR_NULL(cfg)) {
 		kfree(mdp);
@@ -1046,6 +1062,18 @@ struct sde_hw_mdp *sde_hw_mdptop_init(enum sde_mdp idx,
 	sde_dbg_set_sde_top_offset(mdp->hw.blk_off);
 
 	return mdp;
+}
+
+void sde_hw_mdp_invalidate_clk_cache(struct sde_hw_mdp *mdp)
+{
+	unsigned long flags;
+
+	if (IS_ERR_OR_NULL(mdp))
+		return;
+
+	spin_lock_irqsave(&mdp->clk_force_lock, flags);
+	bitmap_zero(mdp->clk_force_known, SDE_CLK_CTRL_MAX);
+	spin_unlock_irqrestore(&mdp->clk_force_lock, flags);
 }
 
 void sde_hw_mdp_destroy(struct sde_hw_mdp *mdp)

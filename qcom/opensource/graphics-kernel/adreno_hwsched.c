@@ -2573,8 +2573,9 @@ void adreno_hwsched_add_profile_events(struct adreno_device *adreno_dev,
 	struct kgsl_drawobj_cmd *cmdobj, struct adreno_submit_time *time)
 {
 	unsigned long flags;
-	u64 time_in_s;
-	unsigned long time_in_ns;
+	u64 time_in_s = 0;
+	unsigned long time_in_ns = 0;
+	bool collect;
 	struct kgsl_drawobj *drawobj = DRAWOBJ(cmdobj);
 	struct kgsl_context *context = drawobj->context;
 	struct submission_info info = {0};
@@ -2583,6 +2584,10 @@ void adreno_hwsched_add_profile_events(struct adreno_device *adreno_dev,
 
 	if (!time)
 		return;
+
+	collect = drawobj->flags & KGSL_DRAWOBJ_PROFILING;
+	if (!collect)
+		goto submit_events;
 
 	/*
 	 * Here we are attempting to create a mapping between the
@@ -2621,12 +2626,14 @@ void adreno_hwsched_add_profile_events(struct adreno_device *adreno_dev,
 
 	cmdobj->submit_ticks = time->ticks;
 
+submit_events:
 	msm_perf_events_update(MSM_PERF_GFX, MSM_PERF_SUBMIT,
 		pid_nr(context->proc_priv->pid),
 		context->id, drawobj->timestamp,
 		!!(drawobj->flags & KGSL_DRAWOBJ_END_OF_FRAME));
-	trace_adreno_cmdbatch_submitted(drawobj, &info, time->ticks,
-		(unsigned long) time_in_s, time_in_ns / 1000, 0);
+	if (collect)
+		trace_adreno_cmdbatch_submitted(drawobj, &info, time->ticks,
+			(unsigned long) time_in_s, time_in_ns / 1000, 0);
 
 	log_kgsl_cmdbatch_submitted_event(context->id, drawobj->timestamp,
 			context->priority, drawobj->flags);

@@ -562,7 +562,6 @@ static int sendcmd(struct adreno_device *adreno_dev,
 
 	info.inflight = (int) dispatcher->inflight;
 	info.rb_id = drawctxt->rb->id;
-	info.rptr = adreno_get_rptr(drawctxt->rb);
 	info.wptr = drawctxt->rb->wptr;
 	info.gmu_dispatch_queue = -1;
 
@@ -2200,11 +2199,12 @@ static void retire_cmdobj(struct adreno_device *adreno_dev,
 	log_kgsl_cmdbatch_retired_event(context->id, drawobj->timestamp,
 		context->priority, drawobj->flags, start, end);
 
-	drawctxt->submit_retire_ticks[drawctxt->ticks_index] =
-		end - cmdobj->submit_ticks;
-
-	drawctxt->ticks_index = (drawctxt->ticks_index + 1) %
-		SUBMIT_RETIRE_TICKS_SIZE;
+	if (cmdobj->submit_ticks) {
+		drawctxt->submit_retire_ticks[drawctxt->ticks_index] =
+			end - cmdobj->submit_ticks;
+		drawctxt->ticks_index = (drawctxt->ticks_index + 1) %
+			SUBMIT_RETIRE_TICKS_SIZE;
+	}
 
 	trace_adreno_cmdbatch_done(drawobj->context->id,
 		drawobj->context->priority, drawobj->timestamp);

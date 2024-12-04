@@ -35,7 +35,8 @@ void adreno_get_submit_time(struct adreno_device *adreno_dev,
 	struct adreno_context *drawctxt = rb->drawctxt_active;
 	struct kgsl_context *context = &drawctxt->base;
 
-	if (!time)
+	if (!time || !time->drawobj ||
+	    !(time->drawobj->flags & KGSL_DRAWOBJ_PROFILING))
 		return;
 
 	/*

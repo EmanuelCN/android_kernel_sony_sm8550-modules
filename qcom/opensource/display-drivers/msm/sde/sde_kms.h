@@ -51,6 +51,8 @@
  */
 #define SDE_DEBUG(fmt, ...)                                                \
 	do {                                                               \
+		if (!IS_ENABLED(CONFIG_DRM_SDE_EVTLOG_DEBUG))		\
+			break;						\
 		if (drm_debug_enabled(DRM_UT_KMS))                      \
 			DRM_DEBUG(fmt, ##__VA_ARGS__); \
 		else                                                       \
@@ -75,6 +77,8 @@
  */
 #define SDE_DEBUG_DRIVER(fmt, ...)                                         \
 	do {                                                               \
+		if (!IS_ENABLED(CONFIG_DRM_SDE_EVTLOG_DEBUG))		\
+			break;						\
 		if (drm_debug_enabled(DRM_UT_DRIVER))                   \
 			DRM_ERROR(fmt, ##__VA_ARGS__); \
 		else                                                       \

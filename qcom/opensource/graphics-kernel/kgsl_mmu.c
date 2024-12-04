@@ -192,21 +192,9 @@ err:
 	return ret;
 }
 
-#ifdef CONFIG_TRACE_GPU_MEM
-static void kgsl_mmu_trace_gpu_mem_pagetable(struct kgsl_pagetable *pagetable)
-{
-	if (pagetable->name == KGSL_MMU_GLOBAL_PT ||
-			pagetable->name == KGSL_MMU_SECURE_PT)
-		return;
-
-	trace_gpu_mem_total(0, pagetable->name,
-			(u64)atomic_long_read(&pagetable->stats.mapped));
-}
-#else
 static void kgsl_mmu_trace_gpu_mem_pagetable(struct kgsl_pagetable *pagetable)
 {
 }
-#endif
 
 void
 kgsl_mmu_detach_pagetable(struct kgsl_pagetable *pagetable)

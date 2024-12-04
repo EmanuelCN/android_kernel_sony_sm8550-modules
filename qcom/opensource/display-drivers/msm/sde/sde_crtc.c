@@ -5484,7 +5484,8 @@ void sde_crtc_commit_kickoff(struct drm_crtc *crtc,
 	}
 	sde_crtc->play_count++;
 
-	sde_vbif_clear_errors(sde_kms);
+	if (is_error || IS_ENABLED(CONFIG_DRM_SDE_EVTLOG_DEBUG))
+		sde_vbif_clear_errors(sde_kms);
 
 	if (is_error) {
 		_sde_crtc_remove_pipe_flush(crtc);

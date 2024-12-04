@@ -296,6 +296,10 @@ static void sde_hw_lm_clear_dim_layer(struct sde_hw_mixer *ctx)
 
 	reset = ~reset;
 	for (i = SDE_STAGE_0; i <= sblk->maxblendstages; i++) {
+		if (!IS_ENABLED(CONFIG_DRM_SDE_VM) && ctx->dim_state_known &&
+		    !test_bit(i, &ctx->dim_stages))
+			continue;
+
 		stage_off = _stage_offset(ctx, i);
 		if (WARN_ON(stage_off < 0))
 			return;
@@ -308,6 +312,8 @@ static void sde_hw_lm_clear_dim_layer(struct sde_hw_mixer *ctx)
 		val &= reset;
 		SDE_REG_WRITE(c, LM_BLEND0_OP + stage_off, val);
 	}
+	ctx->dim_stages = 0;
+	ctx->dim_state_known = true;
 }
 
 static void sde_hw_lm_setup_dim_layer(struct sde_hw_mixer *ctx,
@@ -348,6 +354,7 @@ static void sde_hw_lm_setup_dim_layer(struct sde_hw_mixer *ctx,
 	else
 		val &= ~BIT(17);
 	SDE_REG_WRITE(c, LM_BLEND0_OP + stage_off, val);
+	__set_bit(dim_layer->stage, &ctx->dim_stages);
 	val = (alpha << 16) | (0xff - alpha);
 	SDE_REG_WRITE(c, LM_BLEND0_CONST_ALPHA + stage_off, val);
 }
@@ -390,6 +397,7 @@ static void sde_hw_lm_setup_dim_layer_v1(struct sde_hw_mixer *ctx,
 	else
 		val &= ~BIT(17);
 	SDE_REG_WRITE(c, LM_BLEND0_OP + stage_off, val);
+	__set_bit(dim_layer->stage, &ctx->dim_stages);
 	val = (alpha << 16) | (0xff - alpha);
 	SDE_REG_WRITE(c, LM_BLEND0_CONST_ALPHA_V1 + stage_off, val);
 }
@@ -432,6 +440,7 @@ static void sde_hw_lm_setup_dim_layer_10_bits(struct sde_hw_mixer *ctx,
 	else
 		val &= ~BIT(17);
 	SDE_REG_WRITE(c, LM_BLEND0_OP + stage_off, val);
+	__set_bit(dim_layer->stage, &ctx->dim_stages);
 	val = (alpha << 16) | (0x3FF - alpha);
 	SDE_REG_WRITE(c, LM_BLEND0_CONST_ALPHA_V1 + stage_off, val);
 }

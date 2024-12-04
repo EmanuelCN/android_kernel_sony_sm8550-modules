@@ -1124,19 +1124,8 @@ void kgsl_free_faults(struct kgsl_context *context);
  * @device: A KGSL device handle
  * @delta: delta of total mapped memory size
  */
-#ifdef CONFIG_TRACE_GPU_MEM
-static inline void kgsl_trace_gpu_mem_total(struct kgsl_device *device,
-						s64 delta)
-{
-	u64 total_size;
-
-	total_size = atomic64_add_return(delta, &device->total_mapped);
-	trace_gpu_mem_total(0, 0, total_size);
-}
-#else
 static inline void kgsl_trace_gpu_mem_total(struct kgsl_device *device,
 						s64 delta) {}
-#endif
 
 /*
  * kgsl_context_is_lpac() - Checks if context is LPAC

@@ -11875,10 +11875,12 @@ int ipa3_plat_drv_probe(struct platform_device *pdev_p)
 	* functions, that deal with the transport, require the
 	* access.
 	*/
-	if (gsi_map_base(
-		ipa3_res.transport_mem_base,
+	result = gsi_map_base(ipa3_res.transport_mem_base,
 		ipa3_res.transport_mem_size,
-		ipa3_get_gsi_ver(ipa3_res.ipa_hw_type)) != 0) {
+		ipa3_get_gsi_ver(ipa3_res.ipa_hw_type));
+	if (result == -GSI_STATUS_NODEV)
+		return -EPROBE_DEFER;
+	if (result) {
 		IPAERR("Allocation of gsi base failed\n");
 		return -EFAULT;
 	}

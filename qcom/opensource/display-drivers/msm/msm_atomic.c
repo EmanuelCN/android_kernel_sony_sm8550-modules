@@ -16,6 +16,7 @@
  * You should have received a copy of the GNU General Public License along with
  * this program.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include <drm/drm_drv.h>
 #include <drm/drm_panel.h>
 #include <drm/drm_vblank.h>
 #include <linux/version.h>
@@ -31,14 +32,17 @@
 
 #define MULTIPLE_CONN_DETECTED(x) (x > 1)
 
-struct msm_commit {
-	struct drm_device *dev;
-	struct drm_atomic_state *state;
-	uint32_t crtc_mask;
-	uint32_t plane_mask;
-	bool nonblock;
-	struct kthread_work commit_work;
+struct msm_cached_state {
+	struct msm_kms_state state;
+	struct __drm_crtcs_state crtcs[MAX_CRTCS];
+	struct __drm_planes_state planes[MAX_PLANES];
+	struct __drm_connnectors_state connectors[MAX_CONNECTORS];
+	struct list_head node;
 };
+
+static LIST_HEAD(msm_atomic_state_cache);
+static DEFINE_SPINLOCK(msm_atomic_cache_lock);
+static unsigned int msm_atomic_cache_count;
 
 static struct drm_connector_state *_msm_get_conn_state(struct drm_crtc_state *crtc_state)
 {
@@ -149,9 +153,8 @@ static inline bool _msm_seamless_for_conn(struct drm_connector *connector,
 }
 
 /* clear specified crtcs (no longer pending update) */
-static void commit_destroy(struct msm_commit *c)
+static void end_atomic(struct msm_drm_private *priv, struct msm_commit *c)
 {
-	struct msm_drm_private *priv = c->dev->dev_private;
 	uint32_t crtc_mask = c->crtc_mask;
 	uint32_t plane_mask = c->plane_mask;
 
@@ -162,9 +165,6 @@ static void commit_destroy(struct msm_commit *c)
 	priv->pending_planes &= ~plane_mask;
 	wake_up_all_locked(&priv->pending_crtcs_event);
 	spin_unlock(&priv->pending_crtcs_event.lock);
-
-	if (c->nonblock)
-		kfree(c);
 }
 
 static void msm_atomic_wait_for_commit_done(
@@ -641,9 +641,8 @@ int msm_atomic_prepare_fb(struct drm_plane *plane,
 /* The (potentially) asynchronous part of the commit.  At this point
  * nothing can fail short of armageddon.
  */
-static void complete_commit(struct msm_commit *c)
+static void complete_commit(struct msm_commit *c, struct drm_atomic_state *state)
 {
-	struct drm_atomic_state *state = c->state;
 	struct drm_device *dev = state->dev;
 	struct msm_drm_private *priv = dev->dev_private;
 	struct msm_kms *kms = priv->kms;
@@ -678,50 +677,28 @@ static void complete_commit(struct msm_commit *c)
 
 	kms->funcs->complete_commit(kms, state);
 
-	drm_atomic_state_put(state);
-
-	commit_destroy(c);
+	end_atomic(priv, c);
 }
 
 static void _msm_drm_commit_work_cb(struct kthread_work *work)
 {
-	struct msm_commit *commit = container_of(work, typeof(*commit),
-						 commit_work);
+	struct msm_kms_state *state = container_of(work, typeof(*state),
+						   commit.commit_work);
 
 	SDE_ATRACE_BEGIN("complete_commit");
-	complete_commit(commit);
+	complete_commit(&state->commit, &state->base);
 	SDE_ATRACE_END("complete_commit");
-}
-
-static struct msm_commit *commit_init(struct drm_atomic_state *state,
-	bool nonblock)
-{
-	struct msm_commit *c = kzalloc(sizeof(*c), GFP_KERNEL);
-
-	if (!c)
-		return NULL;
-
-	c->dev = state->dev;
-	c->state = state;
-	c->nonblock = nonblock;
-
-	kthread_init_work(&c->commit_work, _msm_drm_commit_work_cb);
-
-	return c;
+	drm_atomic_state_put(&state->base);
 }
 
 /* Start display thread function */
 static void msm_atomic_commit_dispatch(struct drm_device *dev,
-		struct drm_atomic_state *state, struct msm_commit *commit)
+		struct drm_atomic_state *state, struct msm_commit *commit, bool nonblock)
 {
 	struct msm_drm_private *priv = dev->dev_private;
 	struct drm_crtc *crtc = NULL;
 	struct drm_crtc_state *old_crtc_state = NULL, *new_crtc_state = NULL;
 	int ret = -ECANCELED, i = 0, j = 0;
-	bool nonblock;
-
-	/* cache since work will kfree commit in non-blocking case */
-	nonblock = commit->nonblock;
 
 	for_each_oldnew_crtc_in_state(state, crtc, old_crtc_state,
 			new_crtc_state, i) {
@@ -770,14 +747,11 @@ static void msm_atomic_commit_dispatch(struct drm_device *dev,
 		 * fallback now to a synchronous complete_commit to try and
 		 * ensure that SW and HW state don't get out of sync.
 		 */
-		complete_commit(commit);
+		complete_commit(commit, state);
+		drm_atomic_state_put(state);
 	} else if (!nonblock) {
 		kthread_flush_work(&commit->commit_work);
 	}
-
-	/* free nonblocking commits in this context, after processing */
-	if (!nonblock)
-		kfree(commit);
 }
 
 /**
@@ -815,11 +789,9 @@ int msm_atomic_commit(struct drm_device *dev,
 		return ret;
 	}
 
-	c = commit_init(state, nonblock);
-	if (!c) {
-		ret = -ENOMEM;
-		goto error;
-	}
+	c = &to_kms_state(state)->commit;
+	c->crtc_mask = 0;
+	c->plane_mask = 0;
 
 	/*
 	 * Figure out what crtcs we have:
@@ -891,7 +863,7 @@ retry:
 	spin_unlock(&priv->pending_crtcs_event.lock);
 
 	if (ret)
-		goto err_free;
+		goto error;
 
 	WARN_ON(drm_atomic_helper_swap_state(state, false) < 0);
 
@@ -922,13 +894,11 @@ retry:
 	 */
 
 	drm_atomic_state_get(state);
-	msm_atomic_commit_dispatch(dev, state, c);
+	msm_atomic_commit_dispatch(dev, state, c, nonblock);
 
 	SDE_ATRACE_END("atomic_commit");
 
 	return 0;
-err_free:
-	kfree(c);
 error:
 	drm_atomic_helper_cleanup_planes(dev, state);
 	SDE_ATRACE_END("atomic_commit");
@@ -937,13 +907,54 @@ error:
 
 struct drm_atomic_state *msm_atomic_state_alloc(struct drm_device *dev)
 {
-	struct msm_kms_state *state = kzalloc(sizeof(*state), GFP_KERNEL);
+	struct msm_cached_state *cached = NULL;
+	struct msm_kms_state *state;
+	struct drm_atomic_state *s;
 
-	if (!state || drm_atomic_state_init(dev, &state->base) < 0) {
-		kfree(state);
-		return NULL;
+	if (unlikely(dev->mode_config.num_crtc > MAX_CRTCS ||
+		     dev->mode_config.num_total_plane > MAX_PLANES)) {
+		state = kzalloc(sizeof(*state), GFP_KERNEL);
+		if (!state)
+			return NULL;
+		if (drm_atomic_state_init(dev, &state->base) < 0) {
+			kfree(state);
+			return NULL;
+		}
+		goto init_work;
 	}
 
+	spin_lock(&msm_atomic_cache_lock);
+	if (!list_empty(&msm_atomic_state_cache)) {
+		cached = list_first_entry(&msm_atomic_state_cache,
+					  typeof(*cached), node);
+		list_del(&cached->node);
+		msm_atomic_cache_count--;
+	}
+	spin_unlock(&msm_atomic_cache_lock);
+
+	if (cached) {
+		memset(cached, 0, sizeof(*cached));
+	} else {
+		cached = kzalloc(sizeof(*cached), GFP_KERNEL);
+		if (!cached)
+			return NULL;
+	}
+
+	state = &cached->state;
+	state->cached = true;
+	s = &state->base;
+	kref_init(&s->ref);
+	drm_dev_get(dev);
+	s->dev = dev;
+	s->allow_modeset = true;
+	s->crtcs = cached->crtcs;
+	s->planes = cached->planes;
+	s->connectors = cached->connectors;
+	s->num_connector = ARRAY_SIZE(cached->connectors);
+	s->connectors_preallocated = true;
+
+init_work:
+	kthread_init_work(&state->commit.commit_work, _msm_drm_commit_work_cb);
 	return &state->base;
 }
 
@@ -956,11 +967,45 @@ void msm_atomic_state_clear(struct drm_atomic_state *s)
 	state->state = NULL;
 }
 
-void msm_atomic_state_free(struct drm_atomic_state *state)
+void msm_atomic_state_free(struct drm_atomic_state *s)
 {
-	kfree(to_kms_state(state)->state);
-	drm_atomic_state_default_release(state);
-	kfree(state);
+	struct msm_kms_state *state = to_kms_state(s);
+	struct msm_cached_state *cached;
+
+	kfree(state->state);
+	if (!state->cached) {
+		drm_atomic_state_default_release(s);
+		kfree(state);
+		return;
+	}
+
+	if (!s->connectors_preallocated)
+		kfree(s->connectors);
+	kfree(s->private_objs);
+
+	cached = container_of(state, typeof(*cached), state);
+	spin_lock(&msm_atomic_cache_lock);
+	if (msm_atomic_cache_count < MAX_CRTCS) {
+		list_add(&cached->node, &msm_atomic_state_cache);
+		msm_atomic_cache_count++;
+		cached = NULL;
+	}
+	spin_unlock(&msm_atomic_cache_lock);
+	kfree(cached);
+}
+
+void msm_atomic_state_cache_destroy(void)
+{
+	struct msm_cached_state *cached, *next;
+	LIST_HEAD(free_list);
+
+	spin_lock(&msm_atomic_cache_lock);
+	list_splice_init(&msm_atomic_state_cache, &free_list);
+	msm_atomic_cache_count = 0;
+	spin_unlock(&msm_atomic_cache_lock);
+
+	list_for_each_entry_safe(cached, next, &free_list, node)
+		kfree(cached);
 }
 
 void msm_atomic_commit_tail(struct drm_atomic_state *state)

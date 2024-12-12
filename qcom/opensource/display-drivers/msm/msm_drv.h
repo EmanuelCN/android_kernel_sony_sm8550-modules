@@ -1347,6 +1347,7 @@ void __msm_fence_worker(struct work_struct *work);
 struct drm_atomic_state *msm_atomic_state_alloc(struct drm_device *dev);
 void msm_atomic_state_clear(struct drm_atomic_state *state);
 void msm_atomic_state_free(struct drm_atomic_state *state);
+void msm_atomic_state_cache_destroy(void);
 
 void msm_atomic_flush_display_threads(struct msm_drm_private *priv);
 

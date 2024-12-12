@@ -167,9 +167,17 @@ struct msm_kms {
  * with the ->state ptr.  On ->atomic_state_clear() the ->state ptr
  * is kfree'd and set back to NULL.
  */
+struct msm_commit {
+	uint32_t crtc_mask;
+	uint32_t plane_mask;
+	struct kthread_work commit_work;
+};
+
 struct msm_kms_state {
 	struct drm_atomic_state base;
 	void *state;
+	struct msm_commit commit;
+	bool cached;
 };
 #define to_kms_state(x) container_of(x, struct msm_kms_state, base)
 

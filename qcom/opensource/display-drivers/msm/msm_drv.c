@@ -2496,6 +2496,7 @@ static void __exit msm_drm_unregister(void)
 	sde_rsc_unregister();
 	sde_shd_unregister();
 	platform_driver_unregister(&msm_platform_driver);
+	msm_atomic_state_cache_destroy();
 }
 
 module_init(msm_drm_register);

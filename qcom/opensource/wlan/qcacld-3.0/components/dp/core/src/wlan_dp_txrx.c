@@ -950,33 +950,6 @@ void dp_rx_monitor_callback(ol_osif_vdev_handle context,
 }
 #endif
 
-/**
- * dp_is_rx_wake_lock_needed() - check if wake lock is needed
- * @dp_intf: dp interface
- * @nbuf: pointer to sk_buff
- * @is_arp_req: ARP request packet
- *
- * RX wake lock is needed for:
- * 1) Local ARP data packet
- * 2) Unicast data packet
- *
- * Return: true if wake lock is needed or false otherwise.
- */
-static bool dp_is_rx_wake_lock_needed(struct wlan_dp_intf *dp_intf,
-				      qdf_nbuf_t nbuf, bool is_arp_req)
-{
-	/* Take wake lock for local ARP request packet */
-	if (qdf_unlikely(is_arp_req)) {
-		if (qdf_nbuf_is_arp_local(nbuf, dp_intf->ipv4_addr))
-			return true;
-	} else if (qdf_likely(!qdf_nbuf_pkt_type_is_mcast(nbuf) &&
-			      !qdf_nbuf_pkt_type_is_bcast(nbuf))) {
-		return true;
-	}
-
-	return false;
-}
-
 #if defined(WLAN_SUPPORT_RX_FISA)
 static inline bool wlan_dp_rx_is_ring_latency_sensitive_reo(uint8_t ring_id)
 {
@@ -1771,7 +1744,6 @@ QDF_STATUS dp_rx_packet_cbk(void *dp_link_context,
 	qdf_nbuf_t next = NULL;
 	unsigned int cpu_index;
 	struct qdf_mac_addr *mac_addr, *dest_mac_addr;
-	bool wake_lock = false;
 	bool track_arp = false;
 	bool is_arp_req;
 	enum qdf_proto_subtype subtype = QDF_PROTO_INVALID;
@@ -1923,21 +1895,6 @@ QDF_STATUS dp_rx_packet_cbk(void *dp_link_context,
 			continue;
 		}
 
-		/* hold configurable wakelock for unicast traffic */
-		if (!dp_is_current_high_throughput(dp_ctx) &&
-		    dp_ctx->dp_cfg.rx_wakelock_timeout &&
-		    dp_link->conn_info.is_authenticated && !is_ip_mcast)
-			wake_lock = dp_is_rx_wake_lock_needed(dp_intf,
-							      nbuf,
-							      is_arp_req);
-
-		if (wake_lock) {
-			cds_host_diag_log_work(&dp_ctx->rx_wake_lock,
-					dp_ctx->dp_cfg.rx_wakelock_timeout,
-					WIFI_POWER_EVENT_WAKELOCK_HOLD_RX);
-			qdf_wake_lock_timeout_acquire(&dp_ctx->rx_wake_lock,
-					dp_ctx->dp_cfg.rx_wakelock_timeout);
-		}
 
 		/* Remove SKB from internal tracking table before submitting
 		 * it to stack

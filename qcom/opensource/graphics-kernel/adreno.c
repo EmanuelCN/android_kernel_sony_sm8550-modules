@@ -481,6 +481,10 @@ _get_gpu_core(struct platform_device *pdev, u32 *chipid)
 
 	/* Check to see if any of the entries match on a compatible string */
 	for (i = 0; i < ARRAY_SIZE(adreno_gpulist); i++) {
+		if (adreno_gpulist[i]->gpurev < 0x070000 ||
+				adreno_gpulist[i]->gpurev >= 0x080000)
+			continue;
+
 		if (adreno_gpulist[i]->compatible &&
 				of_device_is_compatible(node,
 					adreno_gpulist[i]->compatible)) {
@@ -506,6 +510,10 @@ _get_gpu_core(struct platform_device *pdev, u32 *chipid)
 		unsigned int patchid = ADRENO_CHIPID_PATCH(*chipid);
 
 		for (i = 0; i < ARRAY_SIZE(adreno_gpulist); i++) {
+			if (adreno_gpulist[i]->gpurev < 0x070000 ||
+					adreno_gpulist[i]->gpurev >= 0x080000)
+				continue;
+
 			if (core == adreno_gpulist[i]->core &&
 				_rev_match(major, adreno_gpulist[i]->major) &&
 				_rev_match(minor, adreno_gpulist[i]->minor) &&

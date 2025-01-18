@@ -3757,7 +3757,7 @@ static void _sde_encoder_input_handler_register(
 		if (rc) {
 			SDE_ERROR("input_handler_register failed, rc= %d\n",
 						 rc);
-			kfree(sde_enc->input_handler);
+			sde_enc->input_handler->private = NULL;
 		}
 	}
 }

@@ -177,10 +177,7 @@ void sde_qtimer_stop(struct sde_qtimer *sde_qtimer)
 	SDE_EVT32(0);
 }
 
-void sde_reg_write(struct sde_hw_blk_reg_map *c,
-		u32 reg_off,
-		u32 val,
-		const char *name)
+void sde_reg_write(struct sde_hw_blk_reg_map *c, u32 reg_off, u32 val)
 {
 	writel_relaxed(val, c->base_off + c->blk_off + reg_off);
 }

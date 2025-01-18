@@ -73,7 +73,6 @@ struct sde_fence_error_ctx {
  * @context: fence context
  * @sde_fence_error_ctx: sde fence error context
  * @list_head: fence list to hold all the fence created on this context
- * @name: name of fence context/timeline
  */
 struct sde_fence_context {
 	unsigned int commit_count;
@@ -85,7 +84,6 @@ struct sde_fence_context {
 	u64 context;
 	struct sde_fence_error_ctx sde_fence_error_ctx;
 	struct list_head fence_list_head;
-	char name[SDE_FENCE_NAME_SIZE];
 };
 
 /**

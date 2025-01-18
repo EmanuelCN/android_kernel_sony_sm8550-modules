@@ -633,14 +633,11 @@ void kgsl_device_snapshot(struct kgsl_device *device,
 	struct kgsl_snapshot *snapshot;
 	struct timespec64 boot;
 
+	if (!device->snapshot_memory.ptr)
+		return;
+
 	if (device->ftbl->set_isdb_breakpoint_registers)
 		device->ftbl->set_isdb_breakpoint_registers(device);
-
-	if (device->snapshot_memory.ptr == NULL) {
-		dev_err(device->dev,
-			     "snapshot: no snapshot memory available\n");
-		return;
-	}
 
 	if (WARN(!kgsl_state_is_awake(device),
 		"snapshot: device is powered off\n"))

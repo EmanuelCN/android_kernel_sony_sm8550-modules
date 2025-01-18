@@ -1008,3 +1008,28 @@ TRACE_EVENT(adreno_dcvs_tuning,
 
 /* This part must be outside protection */
 #include <trace/define_trace.h>
+
+#ifndef TRACE_HEADER_MULTI_READ
+#define trace_adreno_cmdbatch_fault(...) do { if (0) trace_adreno_cmdbatch_fault(__VA_ARGS__); } while (0)
+#define trace_adreno_cmdbatch_queued(...) do { if (0) trace_adreno_cmdbatch_queued(__VA_ARGS__); } while (0)
+#define trace_adreno_cmdbatch_recovery(...) do { if (0) trace_adreno_cmdbatch_recovery(__VA_ARGS__); } while (0)
+#define trace_adreno_cmdbatch_retired(...) do { if (0) trace_adreno_cmdbatch_retired(__VA_ARGS__); } while (0)
+#define trace_adreno_cmdbatch_submitted(...) do { if (0) trace_adreno_cmdbatch_submitted(__VA_ARGS__); } while (0)
+#define trace_adreno_cmdbatch_sync(...) do { if (0) trace_adreno_cmdbatch_sync(__VA_ARGS__); } while (0)
+#define trace_adreno_drawctxt_invalidate(...) do { if (0) trace_adreno_drawctxt_invalidate(__VA_ARGS__); } while (0)
+#define trace_adreno_drawctxt_sleep(...) do { if (0) trace_adreno_drawctxt_sleep(__VA_ARGS__); } while (0)
+#define trace_adreno_drawctxt_switch(...) do { if (0) trace_adreno_drawctxt_switch(__VA_ARGS__); } while (0)
+#define trace_adreno_drawctxt_wait_done(...) do { if (0) trace_adreno_drawctxt_wait_done(__VA_ARGS__); } while (0)
+#define trace_adreno_drawctxt_wait_start(...) do { if (0) trace_adreno_drawctxt_wait_start(__VA_ARGS__); } while (0)
+#define trace_adreno_drawctxt_wake(...) do { if (0) trace_adreno_drawctxt_wake(__VA_ARGS__); } while (0)
+#define trace_adreno_gpu_fault(...) do { if (0) trace_adreno_gpu_fault(__VA_ARGS__); } while (0)
+#define trace_adreno_hw_preempt_comp_to_clear(...) do { if (0) trace_adreno_hw_preempt_comp_to_clear(__VA_ARGS__); } while (0)
+#define trace_adreno_hw_preempt_token_submit(...) do { if (0) trace_adreno_hw_preempt_token_submit(__VA_ARGS__); } while (0)
+#define trace_adreno_ifpc_count(...) do { if (0) trace_adreno_ifpc_count(__VA_ARGS__); } while (0)
+#define trace_adreno_preempt_done(...) do { if (0) trace_adreno_preempt_done(__VA_ARGS__); } while (0)
+#define trace_adreno_preempt_trigger(...) do { if (0) trace_adreno_preempt_trigger(__VA_ARGS__); } while (0)
+#define trace_adreno_sp_tp(...) do { if (0) trace_adreno_sp_tp(__VA_ARGS__); } while (0)
+#define trace_dispatch_queue_context(...) do { if (0) trace_dispatch_queue_context(__VA_ARGS__); } while (0)
+#define trace_gmu_ao_sync(...) do { if (0) trace_gmu_ao_sync(__VA_ARGS__); } while (0)
+#define trace_gmu_event(...) do { if (0) trace_gmu_event(__VA_ARGS__); } while (0)
+#endif

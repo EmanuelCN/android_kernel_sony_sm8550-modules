@@ -1334,7 +1334,6 @@ int adreno_device_probe(struct platform_device *pdev,
 	struct device *dev = &pdev->dev;
 	unsigned int priv = 0;
 	int status;
-	u32 size;
 
 	KGSL_BOOT_MARKER("GPU Init");
 
@@ -1468,19 +1467,6 @@ int adreno_device_probe(struct platform_device *pdev,
 		kgsl_device_platform_remove(device);
 		goto err_unbind;
 	}
-
-	/* Initialize the snapshot engine */
-	size = adreno_dev->gpucore->snapshot_size;
-
-	/*
-	 * Use a default size if one wasn't specified, but print a warning so
-	 * the developer knows to fix it
-	 */
-
-	if (WARN(!size, "The snapshot size was not specified in the gpucore\n"))
-		size = SZ_1M;
-
-	kgsl_device_snapshot_probe(device, size);
 
 	adreno_debugfs_init(adreno_dev);
 	adreno_profile_init(adreno_dev);

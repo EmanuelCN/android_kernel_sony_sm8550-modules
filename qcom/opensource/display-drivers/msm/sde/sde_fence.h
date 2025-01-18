@@ -150,6 +150,9 @@ struct sde_hw_fence_data {
 };
 
 #if IS_ENABLED(CONFIG_SYNC_FILE)
+void sde_fence_cache_init(void);
+void sde_fence_cache_destroy(void);
+
 /**
  * sde_sync_get - Query sync fence object from a file handle
  *
@@ -299,6 +302,9 @@ static inline uint32_t sde_sync_get_name_prefix(void *fence)
 {
 	return 0x0;
 }
+
+static inline void sde_fence_cache_init(void) {}
+static inline void sde_fence_cache_destroy(void) {}
 
 static inline struct sde_fence_context *sde_fence_init(const char *name,
 		uint32_t drm_id)

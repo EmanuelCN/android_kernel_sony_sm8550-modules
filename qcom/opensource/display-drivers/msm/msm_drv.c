@@ -2461,6 +2461,7 @@ static int __init msm_drm_register(void)
 		return -EINVAL;
 
 	DBG("init");
+	sde_fence_cache_init();
 	sde_rsc_rpmh_register();
 	sde_rsc_register();
 	sde_cesta_register();
@@ -2497,6 +2498,7 @@ static void __exit msm_drm_unregister(void)
 	sde_shd_unregister();
 	platform_driver_unregister(&msm_platform_driver);
 	msm_atomic_state_cache_destroy();
+	sde_fence_cache_destroy();
 }
 
 module_init(msm_drm_register);

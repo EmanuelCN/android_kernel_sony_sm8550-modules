@@ -96,7 +96,6 @@ static int sde_synx_recover(enum synx_client_id id)
  * struct sde_fence - release/retire fence structure
  * @base: base fence structure
  * @ctx: fence context
- * @name: name of each fence- it is fence timeline + commit_count
  * @fence_list: list to associated this fence on timeline/context
  * @fd: fd attached to this fence - debugging purpose.
  * @hwfence_out_ctl: hw ctl for the output fence
@@ -106,7 +105,6 @@ static int sde_synx_recover(enum synx_client_id id)
 struct sde_fence {
 	struct dma_fence base;
 	struct sde_fence_context *ctx;
-	char name[SDE_FENCE_NAME_SIZE];
 	struct list_head fence_list;
 	int fd;
 	struct sde_hw_ctl *hwfence_out_ctl;
@@ -384,7 +382,7 @@ static int sde_fence_create_hw_fence(struct sde_hw_ctl *hw_ctl, struct sde_fence
 
 		SDE_DEBUG("create hfence index:%llu ctl:%d ctx:%llu seqno:%llu name:%s\n",
 			sde_fence->hwfence_index, ctl_id, sde_fence->base.context,
-			sde_fence->base.seqno, sde_fence->name);
+			sde_fence->base.seqno, "sde");
 	}
 
 	return ret;
@@ -774,7 +772,7 @@ static void _sde_hw_fence_release(struct sde_fence *f)
 	}
 
 	SDE_DEBUG("destroy hw fence ctl_id:%d ctx:%llu seqno:%llu name:%s\n",
-		ctl_id, f->base.context, f->base.seqno, f->name);
+		ctl_id, f->base.context, f->base.seqno, "sde");
 
 	/* Delete the HW fence */
 	ret = sde_synx_release(data->hw_fence_handle, f->hwfence_index);
@@ -1005,16 +1003,12 @@ static inline struct sde_fence *to_sde_fence(struct dma_fence *fence)
 
 static const char *sde_fence_get_driver_name(struct dma_fence *fence)
 {
-	struct sde_fence *f = to_sde_fence(fence);
-
-	return f->name;
+	return "sde";
 }
 
 static const char *sde_fence_get_timeline_name(struct dma_fence *fence)
 {
-	struct sde_fence *f = to_sde_fence(fence);
-
-	return f->ctx->name;
+	return "timeline";
 }
 
 static bool sde_fence_enable_signaling(struct dma_fence *fence)
@@ -1135,8 +1129,6 @@ static int _sde_fence_create_fd(void *fence_ctx, uint32_t val, struct sde_hw_ctl
 	}
 
 	sde_fence->ctx = fence_ctx;
-	snprintf(sde_fence->name, SDE_FENCE_NAME_SIZE, "sde_fence:%s:%u",
-						sde_fence->ctx->name, val);
 	dma_fence_init(&sde_fence->base, &sde_fence_ops, &ctx->lock,
 		ctx->context, val);
 	kref_get(&ctx->kref);
@@ -1146,8 +1138,7 @@ static int _sde_fence_create_fd(void *fence_ctx, uint32_t val, struct sde_hw_ctl
 	/* create fd */
 	fd = get_unused_fd_flags(0);
         if (unlikely(fd < 0)) {
-		SDE_ERROR("failed to get_unused_fd_flags(), %s\n",
-							sde_fence->name);
+		SDE_ERROR("failed to get_unused_fd_flags()\n");
 		dma_fence_put(&sde_fence->base);
 		goto exit;
 	}
@@ -1157,7 +1148,7 @@ static int _sde_fence_create_fd(void *fence_ctx, uint32_t val, struct sde_hw_ctl
 	if (unlikely(sync_file == NULL)) {
 		put_unused_fd(fd);
 		fd = -EINVAL;
-		SDE_ERROR("couldn't create fence, %s\n", sde_fence->name);
+		SDE_ERROR("couldn't create fence\n");
 		dma_fence_put(&sde_fence->base);
 		goto exit;
 	}
@@ -1193,7 +1184,6 @@ struct sde_fence_context *sde_fence_init(const char *name, uint32_t drm_id)
 		return ERR_PTR(-ENOMEM);
 	}
 
-	strscpy(ctx->name, name, ARRAY_SIZE(ctx->name));
 	ctx->drm_id = drm_id;
 	kref_init(&ctx->kref);
 	ctx->context = dma_fence_context_alloc(1);

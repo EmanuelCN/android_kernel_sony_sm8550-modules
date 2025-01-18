@@ -1033,6 +1033,30 @@ static bool sde_fence_signaled(struct dma_fence *fence)
 	return status;
 }
 
+static struct kmem_cache *sde_fence_cache;
+
+void sde_fence_cache_init(void)
+{
+	sde_fence_cache = KMEM_CACHE(sde_fence, SLAB_HWCACHE_ALIGN);
+}
+
+void sde_fence_cache_destroy(void)
+{
+	rcu_barrier();
+	kmem_cache_destroy(sde_fence_cache);
+}
+
+static void sde_fence_free_rcu(struct rcu_head *rcu)
+{
+	struct dma_fence *fence = container_of(rcu, struct dma_fence, rcu);
+	struct sde_fence *f = to_sde_fence(fence);
+
+	if (sde_fence_cache)
+		kmem_cache_free(sde_fence_cache, f);
+	else
+		kfree(f);
+}
+
 static void sde_fence_release(struct dma_fence *fence)
 {
 	struct sde_fence *f;
@@ -1044,7 +1068,8 @@ static void sde_fence_release(struct dma_fence *fence)
 		_sde_hw_fence_release(f);
 
 		kref_put(&f->ctx->kref, sde_fence_destroy);
-		kfree(f);
+		call_rcu(&fence->rcu, sde_fence_free_rcu);
+		module_put(THIS_MODULE);
 	}
 }
 
@@ -1097,9 +1122,17 @@ static int _sde_fence_create_fd(void *fence_ctx, uint32_t val, struct sde_hw_ctl
 		goto exit;
 	}
 
-	sde_fence = kzalloc(sizeof(*sde_fence), GFP_KERNEL);
-	if (unlikely(!sde_fence))
+	if (!try_module_get(THIS_MODULE))
+		return -ENODEV;
+
+	if (sde_fence_cache)
+		sde_fence = kmem_cache_zalloc(sde_fence_cache, GFP_KERNEL);
+	else
+		sde_fence = kzalloc(sizeof(*sde_fence), GFP_KERNEL);
+	if (unlikely(!sde_fence)) {
+		module_put(THIS_MODULE);
 		return -ENOMEM;
+	}
 
 	sde_fence->ctx = fence_ctx;
 	snprintf(sde_fence->name, SDE_FENCE_NAME_SIZE, "sde_fence:%s:%u",

@@ -972,33 +972,35 @@ static int _sde_encoder_phys_cmd_poll_write_pointer_started(
 		return 0;
 
 	if (phys_enc->has_intf_te) {
-		if (!hw_intf->ops.get_vsync_info ||
-				!hw_intf->ops.poll_timeout_wr_ptr)
+		if (!hw_intf->ops.poll_timeout_wr_ptr)
 			goto end;
 	} else {
-		if (!hw_pp->ops.get_vsync_info ||
-				!hw_pp->ops.poll_timeout_wr_ptr)
+		if (!hw_pp->ops.poll_timeout_wr_ptr)
 			goto end;
 	}
 
-	if (phys_enc->has_intf_te)
-		ret = hw_intf->ops.get_vsync_info(hw_intf, &info);
-	else
-		ret = hw_pp->ops.get_vsync_info(hw_pp, &info);
+	if (IS_ENABLED(CONFIG_DRM_SDE_EVTLOG_DEBUG)) {
+		if (phys_enc->has_intf_te && hw_intf->ops.get_vsync_info)
+			ret = hw_intf->ops.get_vsync_info(hw_intf, &info);
+		else if (!phys_enc->has_intf_te && hw_pp->ops.get_vsync_info)
+			ret = hw_pp->ops.get_vsync_info(hw_pp, &info);
 
-	if (ret)
-		return ret;
+		else
+			ret = -EOPNOTSUPP;
+		if (!ret) {
 
-	SDE_DEBUG_CMDENC(cmd_enc,
-			"pp:%d intf:%d rd_ptr %d wr_ptr %d\n",
-			phys_enc->hw_pp->idx - PINGPONG_0,
-			phys_enc->hw_intf->idx - INTF_0,
-			info.rd_ptr_line_count,
-			info.wr_ptr_line_count);
-	SDE_EVT32_VERBOSE(DRMID(phys_enc->parent),
-			phys_enc->hw_pp->idx - PINGPONG_0,
-			phys_enc->hw_intf->idx - INTF_0,
-			info.wr_ptr_line_count);
+			SDE_DEBUG_CMDENC(cmd_enc,
+					"pp:%d intf:%d rd_ptr %d wr_ptr %d\n",
+					phys_enc->hw_pp->idx - PINGPONG_0,
+					phys_enc->hw_intf->idx - INTF_0,
+					info.rd_ptr_line_count,
+					info.wr_ptr_line_count);
+			SDE_EVT32_VERBOSE(DRMID(phys_enc->parent),
+					phys_enc->hw_pp->idx - PINGPONG_0,
+					phys_enc->hw_intf->idx - INTF_0,
+					info.wr_ptr_line_count);
+		}
+	}
 
 	if (phys_enc->has_intf_te)
 		ret = hw_intf->ops.poll_timeout_wr_ptr(hw_intf, timeout_us);

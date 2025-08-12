@@ -23,7 +23,6 @@
 #define KGSL_TRACE_GPU_FREQ(freq, gpu_id) \
 	do { \
 		trace_gpu_frequency(freq, gpu_id); \
-		trace_kgsl_gpu_frequency(freq, gpu_id); \
 	} while (0)
 
 #define show_memtype(type) \

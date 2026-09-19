@@ -882,7 +882,7 @@ static int hdd_soc_probe(struct device *dev,
 
 	errno = osif_psoc_sync_create_and_trans(&psoc_sync);
 	if (errno)
-		return errno;
+		goto complete;
 
 	osif_psoc_sync_register(dev, psoc_sync);
 	errno = __hdd_soc_probe(dev, bdev, bid, bus_type);
@@ -896,13 +896,13 @@ static int hdd_soc_probe(struct device *dev,
 	return 0;
 
 destroy_sync:
-	hdd_start_complete(errno);
 	osif_psoc_sync_unregister(dev);
 	osif_psoc_sync_wait_for_ops(psoc_sync);
 
 	osif_psoc_sync_trans_stop(psoc_sync);
 	osif_psoc_sync_destroy(psoc_sync);
-
+complete:
+	hdd_start_complete(errno);
 	return errno;
 }
 
@@ -966,7 +966,6 @@ assert_fail_count:
 unlock:
 	cds_set_driver_in_bad_state(true);
 	hdd_soc_load_unlock(dev);
-	hdd_start_complete(errno);
 
 	return check_for_probe_defer(errno);
 }
@@ -1005,14 +1004,11 @@ static int hdd_soc_recovery_reinit(struct device *dev,
 	/* SSR transition is initiated at the beginning of soc shutdown */
 	errno = osif_psoc_sync_trans_resume(dev, &psoc_sync);
 	QDF_BUG(!errno);
-	if (errno)
-		return errno;
-
-	errno = __hdd_soc_recovery_reinit(dev, bdev, bid, bus_type);
-
-
-	osif_psoc_sync_trans_stop(psoc_sync);
-	hdd_start_complete(0);
+	if (!errno) {
+		errno = __hdd_soc_recovery_reinit(dev, bdev, bid, bus_type);
+		osif_psoc_sync_trans_stop(psoc_sync);
+	}
+	hdd_start_complete(errno);
 
 	return errno;
 }

@@ -303,7 +303,16 @@
 
 int wlan_start_ret_val;
 static DECLARE_COMPLETION(wlan_start_comp);
-static qdf_atomic_t wlan_hdd_state_fops_ref;
+
+#if defined(MODULE) && defined(WLAN_CTRL_NAME) && \
+	!defined(FEATURE_WLAN_RESIDENT_DRIVER)
+#define HDD_DEFERRED_START 1
+#else
+#define HDD_DEFERRED_START 0
+#endif
+
+static DEFINE_MUTEX(wlan_hdd_ctrl_lock);
+static bool wlan_hdd_registered;
 #ifndef MODULE
 static struct gwlan_loader *wlan_loader;
 static ssize_t wlan_boot_cb(struct kobject *kobj,
@@ -634,7 +643,7 @@ QDF_STATUS hdd_common_roam_callback(struct wlan_objmgr_psoc *psoc,
 
 void hdd_start_complete(int ret)
 {
-	wlan_start_ret_val = ret;
+	WRITE_ONCE(wlan_start_ret_val, ret);
 	complete_all(&wlan_start_comp);
 }
 
@@ -19139,11 +19148,6 @@ memdump_deinit:
 	osif_request_manager_deinit();
 	qdf_nbuf_deinit_replenish_timer();
 
-	if (cds_is_fw_down())
-		hdd_err("Not setting the complete event as fw is down");
-	else
-		hdd_start_complete(errno);
-
 	hdd_exit();
 
 	return errno;
@@ -20294,7 +20298,8 @@ void hdd_deinit(void)
 
 void hdd_init_start_completion(void)
 {
-	INIT_COMPLETION(wlan_start_comp);
+	WRITE_ONCE(wlan_start_ret_val, -EINPROGRESS);
+	reinit_completion(&wlan_start_comp);
 }
 
 #ifdef WLAN_CTRL_NAME
@@ -20342,14 +20347,6 @@ static void hdd_set_adapter_wlm_def_level(struct hdd_context *hdd_ctx)
 			  adapter->upgrade_udp_qos_threshold);
 		hdd_adapter_dev_put_debug(adapter, dbgid);
 	}
-}
-
-static int wlan_hdd_state_ctrl_param_open(struct inode *inode,
-					  struct file *file)
-{
-	qdf_atomic_inc(&wlan_hdd_state_fops_ref);
-
-	return 0;
 }
 
 static void __hdd_inform_wifi_off(void)
@@ -20568,7 +20565,7 @@ static int hdd_disable_wifi(struct hdd_context *hdd_ctx)
 }
 #endif /* FEATURE_CNSS_HW_SECURE_DISABLE */
 
-static ssize_t wlan_hdd_state_ctrl_param_write(struct file *filp,
+static ssize_t wlan_hdd_state_ctrl_write(struct file *filp,
 						const char __user *user_buf,
 						size_t count,
 						loff_t *f_pos)
@@ -20579,14 +20576,21 @@ static ssize_t wlan_hdd_state_ctrl_param_write(struct file *filp,
 	bool is_wait_for_ready = false;
 	bool is_wlan_force_disabled;
 
-	hdd_enter();
-
 	id = hdd_validate_wlan_string(user_buf);
+	if (HDD_DEFERRED_START && !wlan_hdd_registered &&
+	    (id == WLAN_ON_STR || id == WLAN_WAIT_FOR_READY_STR)) {
+		ret = hdd_driver_load();
+		if (ret)
+			return ret;
+	}
+
+	hdd_enter();
 
 	switch (id) {
 	case WLAN_OFF_STR:
 		hdd_info("Wifi turning off from UI\n");
-		hdd_inform_wifi_off();
+		if (!HDD_DEFERRED_START || wlan_hdd_registered)
+			hdd_inform_wifi_off();
 		goto exit;
 	case WLAN_ON_STR:
 		hdd_info("Wifi Turning On from UI\n");
@@ -20626,14 +20630,23 @@ static ssize_t wlan_hdd_state_ctrl_param_write(struct file *filp,
 	hdd_info("is_driver_loaded %d is_driver_recovering %d",
 		 cds_is_driver_loaded(), cds_is_driver_recovering());
 
-	if (!cds_is_driver_loaded() || cds_is_driver_recovering()) {
+	if (HDD_DEFERRED_START && !wlan_hdd_registered) {
+		ret = hdd_driver_load();
+		if (ret)
+			return ret;
+	}
+
+	if (!cds_is_driver_loaded() || cds_is_driver_recovering() ||
+	    (HDD_DEFERRED_START && !completion_done(&wlan_start_comp))) {
 		rc = wait_for_completion_timeout(&wlan_start_comp,
 				msecs_to_jiffies(HDD_WLAN_START_WAIT_TIME));
 		if (!rc) {
-			hdd_err("Driver Loading Timed-out!!");
-			ret = -EINVAL;
-			return ret;
+			hdd_err("Driver loading timed out");
+			return -ETIMEDOUT;
 		}
+		ret = READ_ONCE(wlan_start_ret_val);
+		if (ret)
+			return ret;
 	}
 
 	if (is_wait_for_ready)
@@ -20677,32 +20690,26 @@ exit:
 	return count;
 }
 
-/**
- * wlan_hdd_state_ctrl_param_release() -  Release callback for /dev/wlan.
- *
- * @inode: struct inode pointer.
- * @file: struct file pointer.
- *
- * Release callback that would be invoked when the file operations has
- * completed fully. This is implemented to provide a reference count mechanism
- * via which the driver can wait till all possible usage of the /dev/wlan
- * file is completed.
- *
- * Return: Success
- */
-static int wlan_hdd_state_ctrl_param_release(struct inode *inode,
-					     struct file *file)
+static ssize_t wlan_hdd_state_ctrl_param_write(struct file *filp,
+		const char __user *user_buf, size_t count, loff_t *f_pos)
 {
-	qdf_atomic_dec(&wlan_hdd_state_fops_ref);
+	ssize_t ret;
 
-	return 0;
+	if (!HDD_DEFERRED_START)
+		return wlan_hdd_state_ctrl_write(filp, user_buf, count, f_pos);
+
+	ret = mutex_lock_interruptible(&wlan_hdd_ctrl_lock);
+	if (ret)
+		return ret;
+
+	ret = wlan_hdd_state_ctrl_write(filp, user_buf, count, f_pos);
+	mutex_unlock(&wlan_hdd_ctrl_lock);
+	return ret;
 }
 
 const struct file_operations wlan_hdd_state_fops = {
 	.owner = THIS_MODULE,
-	.open = wlan_hdd_state_ctrl_param_open,
 	.write = wlan_hdd_state_ctrl_param_write,
-	.release = wlan_hdd_state_ctrl_param_release,
 };
 
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 2, 0))
@@ -20723,9 +20730,6 @@ static int  wlan_hdd_state_ctrl_param_create(void)
 	int ret;
 	struct device *dev;
 
-	init_completion(&wlan_start_comp);
-	qdf_atomic_init(&wlan_hdd_state_fops_ref);
-
 	device = MKDEV(wlan_hdd_state_major, 0);
 
 	ret = alloc_chrdev_region(&device, 0, dev_num, "qcwlanstate");
@@ -20736,14 +20740,9 @@ static int  wlan_hdd_state_ctrl_param_create(void)
 	wlan_hdd_state_major = MAJOR(device);
 	class = wlan_hdd_class_create(WLAN_CTRL_NAME);
 	if (IS_ERR(class)) {
+		ret = PTR_ERR(class);
 		pr_err("wlan_hdd_state class_create error");
 		goto class_err;
-	}
-
-	dev = device_create(class, NULL, device, NULL, WLAN_CTRL_NAME);
-	if (IS_ERR(dev)) {
-		pr_err("wlan_hdd_statedevice_create error");
-		goto err_class_destroy;
 	}
 
 	cdev_init(&wlan_hdd_state_cdev, &wlan_hdd_state_fops);
@@ -20753,6 +20752,12 @@ static int  wlan_hdd_state_ctrl_param_create(void)
 	ret = cdev_add(&wlan_hdd_state_cdev, device, dev_num);
 	if (ret) {
 		pr_err("Failed to add cdev error");
+		goto err_class_destroy;
+	}
+
+	dev = device_create(class, NULL, device, NULL, WLAN_CTRL_NAME);
+	if (IS_ERR(dev)) {
+		ret = PTR_ERR(dev);
 		goto cdev_add_err;
 	}
 
@@ -20762,13 +20767,13 @@ static int  wlan_hdd_state_ctrl_param_create(void)
 	return 0;
 
 cdev_add_err:
-	device_destroy(class, device);
+	cdev_del(&wlan_hdd_state_cdev);
 err_class_destroy:
 	class_destroy(class);
 class_err:
 	unregister_chrdev_region(device, dev_num);
 dev_alloc_err:
-	return -ENODEV;
+	return ret;
 }
 
 /*
@@ -21833,6 +21838,7 @@ int hdd_driver_load(void)
 		g_wlan_driver_version);
 	hdd_place_marker(NULL, "START LOADING", NULL);
 
+	hdd_init_start_completion();
 	status = hdd_qdf_init();
 	if (QDF_IS_STATUS_ERROR(status)) {
 		errno = qdf_status_to_os_return(status);
@@ -21909,13 +21915,17 @@ int hdd_driver_load(void)
 	if (soft_load)
 		goto out;
 
-	errno = wlan_hdd_state_ctrl_param_create();
-	if (errno) {
-		hdd_err("Failed to create ctrl param; errno:%d", errno);
-		goto unregister_driver;
+	if (!HDD_DEFERRED_START) {
+		errno = wlan_hdd_state_ctrl_param_create();
+		if (errno) {
+			hdd_err("Failed to create ctrl param; errno:%d", errno);
+			goto unregister_driver;
+		}
 	}
 	hdd_create_wifi_root_obj_sysfs_files();
 out:
+	if (HDD_DEFERRED_START)
+		wlan_hdd_registered = true;
 	hdd_debug("%s: driver loaded", WLAN_MODULE_NAME);
 	hdd_place_marker(NULL, "DRIVER LOADED", NULL);
 
@@ -21934,10 +21944,6 @@ pld_deinit:
 	hdd_driver_mode_change_unregister();
 	pld_deinit();
 
-	hdd_start_complete(errno);
-	/* Wait for any ref taken on /dev/wlan to be released */
-	while (qdf_atomic_read(&wlan_hdd_state_fops_ref))
-		;
 wakelock_destroy:
 	qdf_wake_lock_destroy(&wlan_wake_lock);
 comp_deinit:
@@ -21956,6 +21962,7 @@ sync_deinit:
 	hdd_qdf_deinit();
 
 exit:
+	hdd_start_complete(errno);
 	return errno;
 }
 
@@ -22042,7 +22049,7 @@ void hdd_driver_unload(void)
 		osif_driver_sync_trans_stop(driver_sync);
 
 	hdd_distroy_wifi_root_obj_sysfs_files();
-	if (!soft_unload)
+	if (!soft_unload && !HDD_DEFERRED_START)
 		wlan_hdd_state_ctrl_param_destroy();
 
 	/* trigger SoC remove */
@@ -22079,6 +22086,8 @@ void hdd_driver_unload(void)
 	hdd_qdf_deinit();
 	qdf_mem_check_prealloc_leaks();
 	hdd_place_marker(NULL, "UNLOAD DONE", NULL);
+	if (HDD_DEFERRED_START)
+		wlan_hdd_registered = false;
 }
 
 #ifdef FEATURE_WLAN_RESIDENT_DRIVER
@@ -22227,10 +22236,10 @@ static int hdd_module_init(void)
 #else
 static int hdd_module_init(void)
 {
-	if (hdd_driver_load())
-		return -EINVAL;
+	if (HDD_DEFERRED_START)
+		return wlan_hdd_state_ctrl_param_create();
 
-	return 0;
+	return hdd_driver_load();
 }
 #endif
 #else
@@ -22262,6 +22271,12 @@ static void __exit hdd_module_exit(void)
 #else
 static void __exit hdd_module_exit(void)
 {
+	if (HDD_DEFERRED_START) {
+		wlan_hdd_state_ctrl_param_destroy();
+		if (!wlan_hdd_registered)
+			return;
+	}
+
 	hdd_driver_unload();
 }
 #endif

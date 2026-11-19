@@ -4,7 +4,6 @@
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
-#include <linux/nospec.h>
 #include <linux/pid.h>
 #include <linux/fdtable.h>
 #include <linux/rcupdate.h>
@@ -223,43 +222,29 @@ static bool __is_buf_valid(struct msm_cvp_inst *inst,
 static struct file *msm_cvp_fget(unsigned int fd, struct task_struct *task,
 			fmode_t mask, unsigned int refs)
 {
-	struct files_struct *files = task->files;
-	struct file *file;
+	struct files_struct *files;
+	struct file *file = NULL;
 
+	/* Keep the task's file table alive during lookup. */
+	task_lock(task);
+	files = task->files;
 	if (!files)
-		return NULL;
+		goto unlock_task;
 
-	rcu_read_lock();
-	for (;;) {
-		/*
-		 * struct file is SLAB_TYPESAFE_BY_RCU: take the reference
-		 * through the fd table slot, so get_file_rcu() can detect a
-		 * reused file, and retry if the table was resized meanwhile
-		 * (same logic as the core __fget_files_rcu()).
-		 */
-		struct fdtable *fdt = rcu_dereference_raw(files->fdt);
-		struct file __rcu **fdentry;
-
-		if (fd >= fdt->max_fds) {
+	/* Prevent close/dup2 from replacing the file before taking references. */
+	spin_lock(&files->file_lock);
+	file = files_lookup_fd_locked(files, fd);
+	if (file) {
+		if (file->f_mode & mask)
 			file = NULL;
-			break;
-		}
-		fdentry = fdt->fd + array_index_nospec(fd, fdt->max_fds);
-		file = get_file_rcu(fdentry);
-		if (!file)
-			break;
-		if (unlikely(rcu_dereference_raw(files->fdt) != fdt)) {
-			fput(file);
-			continue;
-		}
-		if (file->f_mode & mask) {
-			fput(file);
-			file = NULL;
-		}
-		break;
+		else
+			while (refs--)
+				get_file(file);
 	}
-	rcu_read_unlock();
+	spin_unlock(&files->file_lock);
 
+unlock_task:
+	task_unlock(task);
 	return file;
 }
 

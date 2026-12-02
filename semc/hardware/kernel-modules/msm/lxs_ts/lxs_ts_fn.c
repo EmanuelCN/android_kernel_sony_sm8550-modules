@@ -762,8 +762,7 @@ static int lxs_ts_i2c_write(struct lxs_ts *ts)
 	return ret;
 }
 
-static int lxs_ts_i2c_probe(struct i2c_client *i2c,
-					const struct i2c_device_id *id)
+static int lxs_ts_i2c_probe(struct i2c_client *i2c)
 {
 	struct lxs_ts_if_driver *if_drv = NULL;
 	struct lxs_ts *ts = NULL;
@@ -809,18 +808,16 @@ out_plat:
 	return ret;
 }
 
-static int lxs_ts_i2c_remove(struct i2c_client *i2c)
+static void lxs_ts_i2c_remove(struct i2c_client *i2c)
 {
 	struct lxs_ts *ts = dev_get_drvdata(&i2c->dev);
 
 	if (ts == NULL)
-		return 0;
+		return;
 
 	lxs_ts_remove(ts, 0);
 
 	lxs_ts_free(&i2c->dev, ts);
-
-	return 0;
 }
 
 static void lxs_ts_i2c_shutdown(struct i2c_client *i2c)
@@ -1042,18 +1039,16 @@ out_plat:
 	return ret;
 }
 
-static int lxs_ts_spi_remove(struct spi_device *spi)
+static void lxs_ts_spi_remove(struct spi_device *spi)
 {
 	struct lxs_ts *ts = dev_get_drvdata(&spi->dev);
 
 	if (ts == NULL)
-		return 0;
+		return;
 
 	lxs_ts_remove(ts, 0);
 
 	lxs_ts_free(&spi->dev, ts);
-
-	return 0;
 }
 
 static void lxs_ts_spi_shutdown(struct spi_device *spi)

@@ -769,7 +769,7 @@ static int lxs_hal_oled_fwup_fw_core(struct lxs_ts *ts, u8 *dn_buf, int dn_size)
 		break;
 	case 2:
 		dn_wr_en_mid = 1;
-		/* fall through */
+		fallthrough;
 	case 1:
 		ret = lxs_hal_oled_fwup_rst_ctl(ts, 2, "flash write");
 		if (ret < 0)

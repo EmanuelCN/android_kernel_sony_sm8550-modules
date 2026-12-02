@@ -1966,7 +1966,7 @@ static TS_ATTR(stop_filter, show_stop_filter, store_stop_filter);
 static TS_ATTR(wet_mode, show_wet_mode, NULL);
 #endif
 
-static struct attribute *lxs_ts_attr_default[] = {
+static struct attribute *lxs_ts_default_attrs[] = {
 	&ts_attr_platform_data.attr,
 	&ts_attr_driver_data.attr,
 	&ts_attr_module_info.attr,
@@ -2026,6 +2026,7 @@ static struct attribute *lxs_ts_attr_default[] = {
 	/* */
 	NULL,
 };
+ATTRIBUTE_GROUPS(lxs_ts_default);
 
 static ssize_t lxs_ts_attr_show(struct kobject *kobj,
 		struct attribute *attr, char *buf)
@@ -2067,7 +2068,7 @@ static const struct sysfs_ops lxs_ts_sysfs_ops = {
 
 static struct kobj_type lxs_ts_kobj_type = {
 	.sysfs_ops		= &lxs_ts_sysfs_ops,
-	.default_attrs	= lxs_ts_attr_default,
+	.default_groups	= lxs_ts_default_groups,
 };
 
 int lxs_ts_init_sysfs(struct lxs_ts *ts)

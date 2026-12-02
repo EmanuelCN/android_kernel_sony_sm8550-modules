@@ -12,6 +12,9 @@
 #include <linux/mutex.h>
 #if IS_ENABLED(CONFIG_QTI_HW_FENCE)
 #include <synx_api.h>
+#if IS_ENABLED(CONFIG_MSM_GLOBAL_SYNX)
+#include <synx_hwfence.h>
+#endif /* CONFIG_MSM_GLOBAL_SYNX */
 #endif /* CONFIG_QTI_HW_FENCE */
 
 #ifndef CHAR_BIT

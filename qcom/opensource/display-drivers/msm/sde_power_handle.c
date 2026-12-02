@@ -22,6 +22,9 @@
 #include <linux/version.h>
 #if IS_ENABLED(CONFIG_QTI_HW_FENCE)
 #include <synx_api.h>
+#if IS_ENABLED(CONFIG_MSM_GLOBAL_SYNX)
+#include <synx_hwfence.h>
+#endif /* CONFIG_MSM_GLOBAL_SYNX */
 #endif /* CONFIG_QTI_HW_FENCE */
 #include <linux/soc/qcom/msm_mmrm.h>
 
@@ -680,7 +683,11 @@ u64 sde_power_mmrm_get_requested_clk(struct sde_power_handle *phandle,
 
 static int _set_power_vote(bool state)
 {
-#if IS_ENABLED(CONFIG_QTI_HW_FENCE)
+#if IS_ENABLED(CONFIG_QTI_HW_FENCE) && IS_ENABLED(CONFIG_MSM_GLOBAL_SYNX)
+	/* no synx v2 driver next to the global synx driver, see sde_fence.c */
+	return synx_hwfence_enable_resources(SYNX_CLIENT_HW_FENCE_DPU0_CTL0,
+		SYNX_RESOURCE_SOCCP, state);
+#elif IS_ENABLED(CONFIG_QTI_HW_FENCE)
 	return synx_enable_resources(SYNX_CLIENT_HW_FENCE_DPU0_CTL0, SYNX_RESOURCE_SOCCP,
 		state);
 #else

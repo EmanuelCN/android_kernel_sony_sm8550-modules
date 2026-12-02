@@ -27,6 +27,71 @@
 #define HW_FENCE_DIR_WRITE_MASK	0xFFFFFFFF
 #define HW_FENCE_HFI_MMAP_DPU_BA	0x200000
 
+#if IS_ENABLED(CONFIG_QTI_HW_FENCE) && IS_ENABLED(CONFIG_MSM_GLOBAL_SYNX)
+/*
+ * Kernels with the global synx driver (v1) have no synx v2 driver, and the
+ * v1 driver exports other functions under the names of the v2 API. All synx
+ * sessions of display are hw-fence clients, which the v2 driver hands to the
+ * synx interface of the hw-fence driver: use that interface directly.
+ */
+static struct synx_ops sde_hw_fence_synx_ops;
+
+static struct synx_session *sde_synx_initialize(struct synx_initialization_params *params)
+{
+	struct synx_session *session;
+	int ret;
+
+	ret = synx_hwfence_init_ops(&sde_hw_fence_synx_ops);
+	if (ret)
+		return ERR_PTR(ret);
+
+	session = synx_hwfence_initialize(params);
+	if (!IS_ERR_OR_NULL(session))
+		session->ops = &sde_hw_fence_synx_ops;
+
+	return session;
+}
+
+static int sde_synx_uninitialize(struct synx_session *session)
+{
+	return session->ops->uninitialize(session);
+}
+
+static int sde_synx_create(struct synx_session *session, struct synx_create_params *params)
+{
+	return session->ops->create(session, params);
+}
+
+static int sde_synx_import(struct synx_session *session, struct synx_import_params *params)
+{
+	return session->ops->import(session, params);
+}
+
+static int sde_synx_release(struct synx_session *session, u32 h_synx)
+{
+	return session->ops->release(session, h_synx);
+}
+
+static int sde_synx_signal(struct synx_session *session, u32 h_synx,
+		enum synx_signal_status status)
+{
+	return session->ops->signal(session, h_synx, status);
+}
+
+static int sde_synx_recover(enum synx_client_id id)
+{
+	return synx_hwfence_recover(id);
+}
+#else
+#define sde_synx_initialize	synx_initialize
+#define sde_synx_uninitialize	synx_uninitialize
+#define sde_synx_create		synx_create
+#define sde_synx_import		synx_import
+#define sde_synx_release	synx_release
+#define sde_synx_signal		synx_signal
+#define sde_synx_recover	synx_recover
+#endif
+
 /**
  * struct sde_fence - release/retire fence structure
  * @base: base fence structure
@@ -206,7 +271,7 @@ int sde_hw_fence_init(struct sde_hw_ctl *hw_ctl, struct sde_kms *sde_kms, bool u
 
 	params.id = (enum synx_client_id) hwfence_data->hw_fence_client_id;
 	params.ptr = &hwfence_data->mem_descriptor;
-	hwfence_data->hw_fence_handle = synx_initialize(&params);
+	hwfence_data->hw_fence_handle = sde_synx_initialize(&params);
 	hwfence_data->dma_context = dma_fence_context_alloc(1);
 	if (IS_ERR_OR_NULL(hwfence_data->hw_fence_handle)) {
 
@@ -280,7 +345,7 @@ void sde_hw_fence_deinit(struct sde_hw_ctl *hw_ctl)
 	SDE_DEBUG("hwfence deregister ctl_id:%d hw_fence_client_id:%d\n",
 		hw_ctl->idx - CTL_0, hwfence_data->hw_fence_client_id);
 
-	synx_uninitialize(hwfence_data->hw_fence_handle);
+	sde_synx_uninitialize(hwfence_data->hw_fence_handle);
 
 	hwfence_data->hw_fence_handle = NULL;
 }
@@ -308,7 +373,7 @@ static int sde_fence_create_hw_fence(struct sde_hw_ctl *hw_ctl, struct sde_fence
 	params.flags = SYNX_CREATE_DMA_FENCE;
 
 	/* Create the HW fence */
-	ret = synx_create(data->hw_fence_handle, &params);
+	ret = sde_synx_create(data->hw_fence_handle, &params);
 	if (ret) {
 		SDE_ERROR("failed to create hw_fence for client:%d ctx:%llu seqno:%llu\n", ctl_id,
 			sde_fence->base.context, sde_fence->base.seqno);
@@ -474,12 +539,12 @@ int sde_fence_register_hw_fences_wait(struct sde_hw_ctl *hw_ctl, struct dma_fenc
 	params.indv.flags = SYNX_IMPORT_DMA_FENCE;
 
 	/* register for wait */
-	ret = synx_import(data->hw_fence_handle, &params);
+	ret = sde_synx_import(data->hw_fence_handle, &params);
 	if (ret) {
 		SDE_ERROR("failed to register wait fences for ctl_id:%d ret:%d\n", ctl_id, ret);
 	} else {
 		/* release reference held by synx_import */
-		ret = synx_release(data->hw_fence_handle, handle);
+		ret = sde_synx_release(data->hw_fence_handle, handle);
 		if (ret)
 			SDE_ERROR("failed to release wait fences for ctl_id:%d ret:%d\n", ctl_id,
 				ret);
@@ -648,7 +713,7 @@ int sde_fence_update_hw_fences_txq(struct sde_fence_context *ctx, bool vid_mode,
 		/* update hw-fence tx queue */
 		SDE_EVT32(ctl_id, SDE_EVTLOG_H32(fc->hwfence_index),
 			SDE_EVTLOG_L32(fc->hwfence_index), *data->txq_tx_wm_va);
-		ret = synx_signal(data->hw_fence_handle, fc->hwfence_index,
+		ret = sde_synx_signal(data->hw_fence_handle, fc->hwfence_index,
 			SYNX_STATE_SIGNALED_SUCCESS);
 		if (ret) {
 			SDE_ERROR("fail txq update index:%llu fctx:%llu seqno:%llu client:%d\n",
@@ -712,7 +777,7 @@ static void _sde_hw_fence_release(struct sde_fence *f)
 		ctl_id, f->base.context, f->base.seqno, f->name);
 
 	/* Delete the HW fence */
-	ret = synx_release(data->hw_fence_handle, f->hwfence_index);
+	ret = sde_synx_release(data->hw_fence_handle, f->hwfence_index);
 	if (ret)
 		SDE_ERROR("failed to destroy hw_fence for ctl_id:%d ctx:%llu seqno:%llu\n", ctl_id,
 			f->base.context, f->base.seqno);
@@ -727,7 +792,7 @@ static int _reset_hw_fence_timeline(struct sde_hw_ctl *hw_ctl)
 
 	if (!IS_ERR_OR_NULL(data->hw_fence_handle)) {
 		SDE_EVT32(data->hw_fence_client_id);
-		ret = synx_recover(data->hw_fence_handle->type);
+		ret = sde_synx_recover(data->hw_fence_handle->type);
 		if (ret) {
 			pr_err("failed to reset client %d\n", data->hw_fence_client_id);
 			return -EINVAL;

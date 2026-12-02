@@ -81,8 +81,11 @@ MODULE_IMPORT_NS(DMA_BUF);
 
 #define IS_CSF25(x, y) ((((x) == 2) && ((y) == 5)) ? 1 : 0)
 
-/* Unblock compilation if target does not support camnoc reg update through HYP */
-#ifndef CONFIG_SPECTRA_SECURE_CAMNOC_REG_UPDATE
+/*
+ * Unblock compilation if target does not support camnoc reg update through HYP,
+ * unless the kernel's SCM header already provides the definitions.
+ */
+#if !defined(CONFIG_SPECTRA_SECURE_CAMNOC_REG_UPDATE) && !defined(QCOM_SCM_CAMERA_MAX_QOS_CNT)
 #define QCOM_SCM_CAMERA_MAX_QOS_CNT 20
 struct qcom_scm_camera_qos {
 	u32 offset;

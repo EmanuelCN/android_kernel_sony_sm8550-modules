@@ -275,7 +275,7 @@ static int hdmi_detect_probe(struct platform_device *pdev)
 		goto fail_gpio;
 	}
 	irq = gpio_to_irq(data->gpio);
-	dev_info(&pdev->dev, "%s: using gpio %d (irq %d) flags %d\n", __func__, data->gpio, irq, data->irq_flags);
+	dev_info(&pdev->dev, "%s: using gpio %d (irq %d) flags %lu\n", __func__, data->gpio, irq, data->irq_flags);
 	rc = devm_request_threaded_irq(&pdev->dev, irq, NULL,
 		hdmi_detect_irq_handler, data->irq_flags | IRQF_ONESHOT, DRIVER_NAME, data);
 	if (rc) {

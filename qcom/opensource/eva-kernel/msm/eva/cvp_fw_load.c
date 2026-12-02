@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/of.h>
 #include <linux/pm_qos.h>
 #include <linux/platform_device.h>
-#include <linux/version.h>
-#if (KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE)
-#include <linux/firmware/qcom/qcom_scm.h>
-#else
 #include <linux/qcom_scm.h>
-#endif
 #include "msm_cvp_debug.h"
 #include "cvp_comm_def.h"
 #include "cvp_core_hfi.h"
@@ -105,7 +99,6 @@ static int __load_fw_to_memory(struct platform_device *pdev,
 				__func__, rc, firmware_name);
 		goto exit;
 	}
-
 	rc = qcom_scm_pas_auth_and_reset(pas_id);
 	if (rc) {
 		dprintk(CVP_ERR, "%s: error %d authenticating \"%s\"\n",

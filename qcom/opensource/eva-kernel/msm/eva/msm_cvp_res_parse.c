@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/iommu.h>
@@ -14,6 +13,12 @@
 #include "msm_cvp_res_parse.h"
 #include "cvp_core_hfi.h"
 #include "soc/qcom/secure_buffer.h"
+
+//This is to standardize for all kernel version lesser than 6.0
+// as topology_cluster_id is available from kernel version > 6.0
+#ifndef topology_cluster_id
+#define topology_cluster_id(cpu) topology_physical_package_id(cpu)
+#endif
 
 enum clock_properties {
 	CLOCK_PROP_HAS_SCALING = 1 << 0,
@@ -132,73 +137,6 @@ static int msm_cvp_load_ipcc_regs(struct msm_cvp_platform_resources *res)
 
 	res->ipcc_reg_base = reg_config[0];
 	res->ipcc_reg_size = reg_config[1];
-
-	dprintk(CVP_CORE,
-		"ipcc reg_base = %x, reg_size = %x\n",
-		res->ipcc_reg_base,
-		res->ipcc_reg_size
-	);
-
-	return ret;
-}
-
-static int msm_cvp_load_regspace_mapping(struct msm_cvp_platform_resources *res)
-{
-	int ret = 0;
-	unsigned int ipclite_mapping_config[3] = {0};
-	unsigned int hwmutex_mapping_config[3] = {0};
-	unsigned int aon_mapping_config[3] = {0};
-	unsigned int timer_config[3] = {0};
-	struct platform_device *pdev = res->pdev;
-
-	ret = of_property_read_u32_array(pdev->dev.of_node, "ipclite_mappings",
-		ipclite_mapping_config, 3);
-	if (ret) {
-		dprintk(CVP_ERR, "Failed to read ipclite reg: %d\n", ret);
-		return ret;
-	}
-	res->reg_mappings.ipclite_iova = ipclite_mapping_config[0];
-	res->reg_mappings.ipclite_size = ipclite_mapping_config[1];
-	res->reg_mappings.ipclite_phyaddr = ipclite_mapping_config[2];
-
-	ret = of_property_read_u32_array(pdev->dev.of_node, "hwmutex_mappings",
-		hwmutex_mapping_config, 3);
-	if (ret) {
-		dprintk(CVP_ERR, "Failed to read hwmutex reg: %d\n", ret);
-		return ret;
-	}
-	res->reg_mappings.hwmutex_iova = hwmutex_mapping_config[0];
-	res->reg_mappings.hwmutex_size = hwmutex_mapping_config[1];
-	res->reg_mappings.hwmutex_phyaddr = hwmutex_mapping_config[2];
-
-	ret = of_property_read_u32_array(pdev->dev.of_node, "aon_mappings",
-		aon_mapping_config, 3);
-	if (ret) {
-		dprintk(CVP_ERR, "Failed to read aon reg: %d\n", ret);
-		return ret;
-	}
-	res->reg_mappings.aon_iova = aon_mapping_config[0];
-	res->reg_mappings.aon_size = aon_mapping_config[1];
-	res->reg_mappings.aon_phyaddr = aon_mapping_config[2];
-
-	ret = of_property_read_u32_array(pdev->dev.of_node,
-		"aon_timer_mappings", timer_config, 3);
-	if (ret) {
-		dprintk(CVP_ERR, "Failed to read timer reg: %d\n", ret);
-		return ret;
-	}
-	res->reg_mappings.timer_iova = timer_config[0];
-	res->reg_mappings.timer_size = timer_config[1];
-	res->reg_mappings.timer_phyaddr = timer_config[2];
-
-	dprintk(CVP_CORE,
-	"reg mappings %#x %#x %#x %#x %#x %#X %#x %#x %#x %#x %#x %#x\n",
-	res->reg_mappings.ipclite_iova, res->reg_mappings.ipclite_size,
-	res->reg_mappings.ipclite_phyaddr, res->reg_mappings.hwmutex_iova,
-	res->reg_mappings.hwmutex_size, res->reg_mappings.hwmutex_phyaddr,
-	res->reg_mappings.aon_iova, res->reg_mappings.aon_size,
-	res->reg_mappings.aon_phyaddr,  res->reg_mappings.timer_iova,
-	res->reg_mappings.timer_size, res->reg_mappings.timer_phyaddr);
 
 	return ret;
 }
@@ -489,6 +427,7 @@ static int msm_cvp_populate_bus(struct device *dev,
 		struct msm_cvp_platform_resources *res)
 {
 	struct bus_set *buses = &res->bus_set;
+	const char *temp_name = NULL;
 	struct bus_info *bus = NULL, *temp_table;
 	u32 range[2];
 	int rc = 0;
@@ -506,9 +445,28 @@ static int msm_cvp_populate_bus(struct device *dev,
 
 	memset(bus, 0x0, sizeof(struct bus_info));
 
-	rc = of_property_read_string(dev->of_node, "interconnect-names", &bus->name);
+	rc = of_property_read_string(dev->of_node, "label", &temp_name);
 	if (rc) {
-		dprintk(CVP_ERR, "'interconnect-names' not found in node\n");
+		dprintk(CVP_ERR, "'label' not found in node\n");
+		goto err_bus;
+	}
+	/* need a non-const version of name, hence copying it over */
+	bus->name = devm_kstrdup(dev, temp_name, GFP_KERNEL);
+	if (!bus->name) {
+		rc = -ENOMEM;
+		goto err_bus;
+	}
+
+	rc = of_property_read_u32(dev->of_node, "qcom,bus-master",
+			&bus->master);
+	if (rc) {
+		dprintk(CVP_ERR, "'qcom,bus-master' not found in node\n");
+		goto err_bus;
+	}
+
+	rc = of_property_read_u32(dev->of_node, "qcom,bus-slave", &bus->slave);
+	if (rc) {
+		dprintk(CVP_ERR, "'qcom,bus-slave' not found in node\n");
 		goto err_bus;
 	}
 
@@ -539,7 +497,8 @@ static int msm_cvp_populate_bus(struct device *dev,
 
 	buses->count++;
 	bus->dev = dev;
-	dprintk(CVP_CORE, "Found bus %s with governor %s\n", bus->name, bus->governor);
+	dprintk(CVP_CORE, "Found bus %s [%d->%d] with governor %s\n",
+			bus->name, bus->master, bus->slave, bus->governor);
 err_bus:
 	return rc;
 }
@@ -773,7 +732,7 @@ static int msm_cvp_load_reset_table(
 
 		of_property_read_string_index(pdev->dev.of_node,
 				"reset-names", c, &rc->name);
-		rc->required_stage = pwr_stats[c];
+		rc->required_state = pwr_stats[c];
 	}
 
 	return 0;
@@ -846,15 +805,14 @@ int cvp_read_platform_resources_from_drv_data(
 			"qcom,enable-thermal-mitigation");
 	res->msm_cvp_pwr_collapse_delay = find_key_value(platform_data,
 			"qcom,power-collapse-delay");
+	res->msm_cvp_firmware_unload_delay = find_key_value(platform_data,
+			"qcom,fw-unload-delay");
 	res->msm_cvp_hw_rsp_timeout = find_key_value(platform_data,
 			"qcom,hw-resp-timeout");
 	res->msm_cvp_dsp_rsp_timeout = find_key_value(platform_data,
 			"qcom,dsp-resp-timeout");
 	res->non_fatal_pagefaults = find_key_value(platform_data,
 			"qcom,domain-attr-non-fatal-faults");
-
-	res->rcg_vnoc_clk_en_low = find_key_value(platform_data,
-			"qcom,rcg_vnoc_clk_en_low");
 
 	res->vpu_ver = platform_data->vpu_ver;
 	res->ubwc_config = platform_data->ubwc_config;
@@ -864,21 +822,13 @@ int cvp_read_platform_resources_from_drv_data(
 }
 
 int cvp_read_platform_resources_from_dt(
-		struct msm_cvp_core *core)
+		struct msm_cvp_platform_resources *res)
 {
-	struct msm_cvp_platform_resources *res;
-	struct platform_device *pdev;
+	struct platform_device *pdev = res->pdev;
 	struct resource *kres = NULL;
 	int rc = 0;
 	uint32_t firmware_base = 0;
 
-	res = &core->resources;
-	if (!res) {
-		dprintk(CVP_ERR, "Resource not allocated\n");
-		return -ENOENT;
-	}
-
-	pdev = res->pdev;
 	if (!pdev->dev.of_node) {
 		dprintk(CVP_ERR, "DT node not found\n");
 		return -ENOENT;
@@ -892,16 +842,9 @@ int cvp_read_platform_resources_from_dt(
 	res->register_base = kres ? kres->start : -1;
 	res->register_size = kres ? (kres->end + 1 - kres->start) : -1;
 
-	res->irq = platform_get_irq(pdev, 0);
+	kres = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
+	res->irq = kres ? kres->start : -1;
 
-	dprintk(CVP_CORE, "%s: res->irq:%d \n",
-		__func__, res->irq);
-
-	//Parsing for WD interrupt
-	res->irq_wd = platform_get_irq(pdev, 1);
-
-	dprintk(CVP_CORE, "%s: res->irq_wd:%d \n",
-		__func__, res->irq_wd);
 	rc = msm_cvp_load_subcache_info(res);
 	if (rc)
 		dprintk(CVP_WARN, "Failed to load subcache info: %d\n", rc);
@@ -916,21 +859,9 @@ int cvp_read_platform_resources_from_dt(
 		goto err_load_reg_table;
 	}
 
-	rc = of_property_read_u32(pdev->dev.of_node, "soc_ver", &core->soc_version);
-	if (rc) {
-		dprintk(CVP_WARN,
-			"%s: %d while reading DT for \"soc_ver\" default to 0x10000\n",
-			__func__, rc);
-		core->soc_version = 0x10000;
-	}
-
 	rc = msm_cvp_load_ipcc_regs(res);
 	if (rc)
 		dprintk(CVP_ERR, "Failed to load IPCC regs: %d\n", rc);
-
-	rc = msm_cvp_load_regspace_mapping(res);
-	if (rc)
-		dprintk(CVP_ERR, "Failed to load reg space mapping: %d\n", rc);
 
 	rc = msm_cvp_load_gcc_regs(res);
 
@@ -990,7 +921,7 @@ static int msm_cvp_setup_context_bank(struct msm_cvp_platform_resources *res,
 		struct context_bank_info *cb, struct device *dev)
 {
 	int rc = 0;
-	const struct bus_type *bus;
+	struct bus_type *bus;
 
 	if (!dev || !cb || !res) {
 		dprintk(CVP_ERR,
@@ -1043,33 +974,21 @@ int msm_cvp_smmu_fault_handler(struct iommu_domain *domain,
 		return -EINVAL;
 	}
 
-	pr_err_ratelimited(CVP_PID_TAG "%s - faulting address: %lx fault cnt %d\n",
-			current->pid, current->tgid, "err",
-			__func__, iova, core->smmu_fault_count);
-
-	mutex_lock(&core->lock);
-	hdev = core->dev_ops->hfi_device_data;
-	if (hdev) {
-		hdev->error = CVP_ERR_NOC_ERROR;
-		if (msm_cvp_smmu_fault_recovery)
-			call_hfi_op(core->dev_ops, debug_hook, hdev);
-	}
-	mutex_unlock(&core->lock);
-
-	if (core->smmu_fault_count > 0) {
-		core->smmu_fault_count++;
-		return -ENOSYS;
-	}
-	mutex_lock(&core->lock);
 	core->smmu_fault_count++;
 	if (!core->last_fault_addr)
 		core->last_fault_addr = iova;
+	dprintk(CVP_ERR, "%s - faulting address: %lx, %d\n",
+		__func__, iova, core->smmu_fault_count);
 
+	mutex_lock(&core->lock);
 	log = (core->log.snapshot_index > 0)? false : true;
 	list_for_each_entry(inst, &core->instances, list) {
 		cvp_print_inst(CVP_ERR, inst);
 		msm_cvp_print_inst_bufs(inst, log);
 	}
+	hdev = core->device->hfi_device_data;
+	if (hdev)
+		hdev->error = CVP_ERR_NOC_ERROR;
 	mutex_unlock(&core->lock);
 	/*
 	 * Return -EINVAL to elicit the default behaviour of smmu driver.
@@ -1099,6 +1018,9 @@ static int msm_cvp_populate_context_bank(struct device *dev,
 		return -ENOMEM;
 	}
 
+	INIT_LIST_HEAD(&cb->list);
+	list_add_tail(&cb->list, &core->resources.context_banks);
+
 	rc = of_property_read_string(np, "label", &cb->name);
 	if (rc) {
 		dprintk(CVP_CORE,
@@ -1106,32 +1028,14 @@ static int msm_cvp_populate_context_bank(struct device *dev,
 		rc = 0;
 	}
 
-	INIT_LIST_HEAD(&cb->list);
-	list_add_tail(&cb->list, &core->resources.context_banks);
-
 	dprintk(CVP_CORE, "%s: context bank has name %s\n", __func__, cb->name);
-	if (!strcmp(cb->name, "cvp_camera")) {
-		cb->is_secure = true;
-		rc = msm_cvp_setup_context_bank(&core->resources, cb, dev);
-		if (rc) {
-			dprintk(CVP_ERR, "Cannot setup context bank %s %d\n",
-					cb->name, rc);
-			goto err_setup_cb;
-		}
-
-		return 0;
-	}
-
-	/* Note: ensure address range match the ranges defined in devicetree */
-	if (!strcmp(cb->name, "cvp_hlos")) {
-		cb->addr_range.start = 0x4b000000;
-		cb->addr_range.size = 0x90000000;
-	} else if (!strcmp(cb->name, "cvp_sec_nonpixel")) {
-		cb->addr_range.start = 0x01000000;
-		cb->addr_range.size = 0x25800000;
-	} else if (!strcmp(cb->name, "cvp_sec_pixel")) {
-		cb->addr_range.start = 0x26800000;
-		cb->addr_range.size = 0x24800000;
+	rc = of_property_read_u32_array(np, "qcom,iommu-dma-addr-pool",
+			(u32 *)&cb->addr_range, 2);
+	if (rc) {
+		dprintk(CVP_ERR,
+			"Could not read addr pool for context bank : %s %d\n",
+			cb->name, rc);
+		goto err_setup_cb;
 	}
 
 	cb->is_secure = of_property_read_bool(np, "qcom,iommu-vmid");

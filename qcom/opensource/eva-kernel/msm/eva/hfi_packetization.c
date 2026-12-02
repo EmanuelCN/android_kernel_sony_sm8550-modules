@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include "hfi_packetization.h"
 #include "msm_cvp_debug.h"
-#include "cvp_presil.h"
 
 /* Set up look-up tables to convert HAL_* to HFI_*.
  *
@@ -52,7 +51,6 @@ int cvp_create_pkt_cmd_sys_debug_config(
 	if (!pkt)
 		return -EINVAL;
 
-	/* sizeof(u32) is for pkt->rg_property_data[0] */
 	pkt->size = sizeof(struct cvp_hfi_cmd_sys_set_property_packet) +
 		sizeof(struct cvp_hfi_debug_config) + sizeof(u32);
 	pkt->packet_type = HFI_CMD_SYS_SET_PROPERTY;
@@ -76,15 +74,14 @@ int cvp_create_pkt_cmd_sys_coverage_config(
 		return -EINVAL;
 	}
 
-	/* 2 * sizeof(u32) is for pkt->rg_property_data[0] and pkt->rg_property_data[1] */
-	pkt->size = sizeof(struct cvp_hfi_cmd_sys_set_property_packet) + 2 * sizeof(u32);
+	pkt->size = sizeof(struct cvp_hfi_cmd_sys_set_property_packet) +
+		sizeof(u32);
 	pkt->packet_type = HFI_CMD_SYS_SET_PROPERTY;
 	pkt->num_properties = 1;
 	pkt->rg_property_data[0] = HFI_PROPERTY_SYS_CONFIG_COVERAGE;
 	pkt->rg_property_data[1] = mode;
 	dprintk(CVP_PKT, "Firmware coverage mode %d\n",
 			pkt->rg_property_data[1]);
-
 	return 0;
 }
 
@@ -97,13 +94,12 @@ int cvp_create_pkt_cmd_sys_set_idle_indicator(
 		return -EINVAL;
 	}
 
-	/* 2 * sizeof(u32) is for pkt->rg_property_data[0] and pkt->rg_property_data[1] */
-	pkt->size = sizeof(struct cvp_hfi_cmd_sys_set_property_packet) + 2 * sizeof(u32);
+	pkt->size = sizeof(struct cvp_hfi_cmd_sys_set_property_packet) +
+		sizeof(u32);
 	pkt->packet_type = HFI_CMD_SYS_SET_PROPERTY;
 	pkt->num_properties = 1;
 	pkt->rg_property_data[0] = HFI_PROPERTY_SYS_IDLE_INDICATOR;
 	pkt->rg_property_data[1] = mode;
-
 	dprintk(CVP_PKT, "Firmware idle indicator mode %d\n",
 			pkt->rg_property_data[1]);
 	return 0;
@@ -125,8 +121,7 @@ int cvp_create_pkt_cmd_sys_set_resource(
 	}
 
 	pkt->packet_type = HFI_CMD_SYS_SET_RESOURCE;
-	/* sizeof(u32) is for rg_subcache_entries[0].num_entries */
-	pkt->size = sizeof(struct cvp_hfi_cmd_sys_set_resource_packet) + sizeof(u32);
+	pkt->size = sizeof(struct cvp_hfi_cmd_sys_set_resource_packet);
 	pkt->resource_handle = hash32_ptr(res_hdr->resource_handle);
 
 	switch (res_hdr->resource_id) {
@@ -233,7 +228,7 @@ static int create_pkt_cmd_sys_ubwc_config(
 
 	if (!pkt)
 		return -EINVAL;
-	/* sizeof(u32) is for pkt->rg_property_data[0] */
+
 	pkt->size = sizeof(struct cvp_hfi_cmd_sys_set_property_packet) +
 		sizeof(struct cvp_hfi_cmd_sys_set_ubwc_config_packet_type)
 		+ sizeof(u32);
@@ -284,24 +279,6 @@ int cvp_create_pkt_cmd_session_cmd(struct cvp_hal_session_cmd_pkt *pkt,
 	return rc;
 }
 
-int cvp_session_cmd_ktid(struct cvp_hfi_cmd_session_hdr *pkt,
-			int pkt_type, struct cvp_hal_session *session,
-			u64 ktid)
-{
-	int rc = 0;
-	struct msm_cvp_inst *inst = session->session_id;
-
-	if (!pkt || !inst)
-		return -EINVAL;
-
-	pkt->size = sizeof(struct cvp_hfi_cmd_session_hdr);
-	pkt->packet_type = pkt_type;
-	pkt->session_id = inst->sess_id;
-	pkt->client_data.kdata = ktid;
-
-	return rc;
-}
-
 int cvp_create_pkt_cmd_sys_power_control(
 	struct cvp_hfi_cmd_sys_set_property_packet *pkt, u32 enable)
 {
@@ -311,7 +288,7 @@ int cvp_create_pkt_cmd_sys_power_control(
 		dprintk(CVP_ERR, "No input packet\n");
 		return -EINVAL;
 	}
-	/* sizeof(u32) is for pkt->rg_property_data[0] */
+
 	pkt->size = sizeof(struct cvp_hfi_cmd_sys_set_property_packet) +
 		sizeof(struct cvp_hfi_enable) + sizeof(u32);
 	pkt->packet_type = HFI_CMD_SYS_SET_PROPERTY;
@@ -338,18 +315,10 @@ int cvp_create_pkt_cmd_session_set_buffers(
 	pkt = (struct cvp_hfi_cmd_session_set_buffers_packet *)cmd;
 	pkt->packet_type = HFI_CMD_SESSION_CVP_SET_BUFFERS;
 	pkt->session_id = inst->sess_id;
-
+	pkt->buf_type.iova = iova;
 	pkt->buf_type.size = size;
 	pkt->size = sizeof(struct cvp_hfi_cmd_session_set_buffers_packet);
 
-#ifdef USE_PRESIL42
-	presil42_set_buf_iova(pkt, iova);
-	dprintk(CVP_DBG,
-		"%s: arp buffer is %x for HFI\n", __func__, iova);
-	return rc;
-#endif
-
-	pkt->buf_type.iova = iova;
 	return rc;
 }
 
@@ -415,7 +384,7 @@ error_hfi_packet:
 
 static int get_hfi_ssr_type(enum hal_ssr_trigger_type type)
 {
-	int rc = type;
+	int rc = HFI_TEST_SSR_HW_WDOG_IRQ;
 
 	switch (type) {
 	case SSR_ERR_FATAL:
@@ -427,18 +396,9 @@ static int get_hfi_ssr_type(enum hal_ssr_trigger_type type)
 	case SSR_HW_WDOG_IRQ:
 		rc = HFI_TEST_SSR_HW_WDOG_IRQ;
 		break;
-	case SSR_SESSION_ERROR:
-		rc = HFI_TEST_SSR_SW_ERR_FATAL;
-		break;
-	case SSR_SESSION_TIMEOUT:
-		rc = HFI_TEST_SSR_SW_ERR_FATAL;
-		break;
-	case SSR_FW_SMMU_FAULT:
-		rc = HFI_TEST_SSR_XTENSA_NOC;
-		break;
 	default:
 		dprintk(CVP_WARN,
-			"SSR trigger type not recognized, using %d\n", rc);
+			"SSR trigger type not recognized, using WDOG.\n");
 	}
 	return rc;
 }
@@ -463,8 +423,7 @@ int cvp_create_pkt_cmd_sys_image_version(
 		dprintk(CVP_ERR, "%s invalid param :%pK\n", __func__, pkt);
 		return -EINVAL;
 	}
-	/* sizeof(u32) is for pkt->rg_property_data[0] */
-	pkt->size = sizeof(struct cvp_hfi_cmd_sys_get_property_packet) + sizeof(u32);
+	pkt->size = sizeof(struct cvp_hfi_cmd_sys_get_property_packet);
 	pkt->packet_type = HFI_CMD_SYS_GET_PROPERTY;
 	pkt->num_properties = 1;
 	pkt->rg_property_data[0] = HFI_PROPERTY_SYS_IMAGE_VERSION;
@@ -485,7 +444,6 @@ static struct cvp_hfi_packetization_ops hfi_default = {
 	.ssr_cmd = cvp_create_pkt_ssr_cmd,
 	.session_init = cvp_create_pkt_cmd_sys_session_init,
 	.session_cmd = cvp_create_pkt_cmd_session_cmd,
-	.session_cmd_ktid = cvp_session_cmd_ktid,
 	.session_set_buffers =
 		cvp_create_pkt_cmd_session_set_buffers,
 	.session_release_buffers =

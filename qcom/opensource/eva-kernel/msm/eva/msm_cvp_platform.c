@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/debugfs.h>
@@ -107,7 +106,7 @@ static struct msm_cvp_common_data sm8550_common_data[] = {
 	},
 	{
 		.key = "qcom,domain-attr-non-fatal-faults",
-		.value = 0,
+		.value = 1,
 	},
 	{
 		.key = "qcom,max-secure-instances",
@@ -200,185 +199,6 @@ static struct msm_cvp_common_data sm8550_tvm_common_data[] = {
 	}
 };
 
-static struct msm_cvp_common_data sm8650_common_data[] = {
-	{
-		.key = "qcom,pm-qos-latency-us",
-		.value = 50,
-	},
-	{
-		.key = "qcom,sw-power-collapse",
-		.value = 0,
-	},
-	{
-		.key = "qcom,domain-attr-non-fatal-faults",
-		.value = 0,
-	},
-	{
-		.key = "qcom,max-secure-instances",
-		.value = 2, /*
-					* As per design driver allows 3rd
-					* instance as well since the secure
-					* flags were updated later for the
-					* current instance. Hence total
-					* secure sessions would be
-					* max-secure-instances + 1.
-					*/
-	},
-	{
-		.key = "qcom,max-ssr-allowed",
-		.value = 1,	/*
-					* Maxinum number of SSR before BUG_ON
-					*/
-	},
-	{
-		.key = "qcom,power-collapse-delay",
-		.value = 3000,
-	},
-	{
-		.key = "qcom,hw-resp-timeout",
-		.value = 100000,
-	},
-	{
-		.key = "qcom,dsp-resp-timeout",
-		.value = 100000,
-	},
-	{
-		.key = "qcom,debug-timeout",
-		.value = 0,
-	},
-	{
-		.key = "qcom,dsp-enabled",
-		.value = 1,
-	}
-};
-
-static struct msm_cvp_common_data sm8750_common_data[] = {
-	{
-		.key = "qcom,pm-qos-latency-us",
-		.value = 50,
-	},
-	{
-		.key = "qcom,sw-power-collapse",
-#ifdef USE_PRESIL
-		.value = 0,
-#else
-		.value = 1,
-#endif
-	},
-	{
-		.key = "qcom,domain-attr-non-fatal-faults",
-		.value = 0,
-	},
-	{
-		.key = "qcom,max-secure-instances",
-		.value = 2, /*
-					* As per design driver allows 3rd
-					* instance as well since the secure
-					* flags were updated later for the
-					* current instance. Hence total
-					* secure sessions would be
-					* max-secure-instances + 1.
-					*/
-	},
-	{
-		.key = "qcom,max-ssr-allowed",
-		.value = 1,	/*
-					* Maxinum number of SSR before BUG_ON
-					*/
-	},
-	{
-		.key = "qcom,power-collapse-delay",
-		.value = 3000,
-	},
-	{
-		.key = "qcom,hw-resp-timeout",
-#ifdef USE_PRESIL
-		.value = 15000000,
-#else
-		.value = 2000,
-#endif
-	},
-	{
-		.key = "qcom,dsp-resp-timeout",
-		.value = 1000,
-	},
-	{
-		.key = "qcom,debug-timeout",
-		.value = 0,
-	},
-	{
-		.key = "qcom,dsp-enabled",
-#ifdef CVP_DSP_ENABLED
-		.value = 1,
-#else
-		.value = 0,
-#endif
-	},
-	{
-		.key = "qcom,rcg_vnoc_clk_en_low",
-		.value = 0x0,
-	},
-};
-
-static struct msm_cvp_common_data sm8735_common_data[] = {
-	{
-		.key = "qcom,pm-qos-latency-us",
-		.value = 50,
-	},
-	{
-		.key = "qcom,sw-power-collapse",
-#ifdef USE_PRESIL
-		.value = 0,
-#else
-		.value = 1,
-#endif
-	},
-	{
-		.key = "qcom,domain-attr-non-fatal-faults",
-		.value = 0,
-	},
-	{
-		.key = "qcom,max-secure-instances",
-		.value = 2,
-	},
-	{
-		.key = "qcom,max-ssr-allowed",
-		.value = 1,
-	},
-	{
-		.key = "qcom,power-collapse-delay",
-		.value = 3000,
-	},
-	{
-		.key = "qcom,hw-resp-timeout",
-#ifdef USE_PRESIL
-		.value = 15000000,
-#else
-		.value = 2000,
-#endif
-	},
-	{
-		.key = "qcom,dsp-resp-timeout",
-		.value = 1000,
-	},
-	{
-		.key = "qcom,debug-timeout",
-		.value = 0,
-	},
-	{
-		.key = "qcom,dsp-enabled",
-#ifdef CVP_DSP_ENABLED
-		.value = 1,
-#else
-		.value = 0,
-#endif
-	},
-	{
-		.key = "qcom,rcg_vnoc_clk_en_low",
-		.value = 0x8,
-	},
-};
-
 /* Default UBWC config for LPDDR5 */
 static struct msm_cvp_ubwc_config_data kona_ubwc_data[] = {
 	UBWC_CONFIG(1, 1, 1, 0, 0, 0, 8, 32, 16, 0, 0),
@@ -392,17 +212,6 @@ static struct msm_cvp_qos_setting waipio_noc_qos = {
 	.dangerlut_low = 0x0,
 	.safelut_low = 0xffff,
 };
-
-static struct msm_cvp_qos_setting pakala_noc_qos = {
-	.axi_qos = 0x99,
-	.prioritylut_low = 0x33333333,
-	.prioritylut_high = 0x33333333,
-	.urgency_low = 0x1033,
-	.urgency_low_ro = 0x1003,
-	.dangerlut_low = 0x0,
-	.safelut_low = 0xffff,
-};
-
 
 static struct msm_cvp_platform_data default_data = {
 	.common_data = default_common_data,
@@ -444,36 +253,6 @@ static struct msm_cvp_platform_data sm8550_tvm_data = {
 	.vm_id = 2,
 };
 
-static struct msm_cvp_platform_data sm8650_data = {
-	.common_data = sm8650_common_data,
-	.common_data_length = ARRAY_SIZE(sm8650_common_data),
-	.sku_version = 0,
-	.vpu_ver = VPU_VERSION_5,
-	.ubwc_config = kona_ubwc_data,	/*Reuse Kona setting*/
-	.noc_qos = &waipio_noc_qos,	/*Reuse Waipio setting*/
-	.vm_id = 1,
-};
-
-static struct msm_cvp_platform_data sm8750_data = {
-	.common_data = sm8750_common_data,
-	.common_data_length = ARRAY_SIZE(sm8650_common_data),
-	.sku_version = 0,
-	.vpu_ver = VPU_VERSION_5,
-	.ubwc_config = kona_ubwc_data,	/*Reuse Kona setting*/
-	.noc_qos = &pakala_noc_qos,	
-	.vm_id = 1,
-};
-
-static struct msm_cvp_platform_data sm8735_data = {
-	.common_data = sm8735_common_data,
-	.common_data_length = ARRAY_SIZE(sm8735_common_data),
-	.sku_version = 0,
-	.vpu_ver = VPU_VERSION_5,
-	.ubwc_config = kona_ubwc_data,	/*Reuse Kona setting*/
-	.noc_qos = &pakala_noc_qos,
-	.vm_id = 1,
-};
-
 static const struct of_device_id msm_cvp_dt_match[] = {
 	{
 		.compatible = "qcom,waipio-cvp",
@@ -486,18 +265,6 @@ static const struct of_device_id msm_cvp_dt_match[] = {
 	{
 		.compatible = "qcom,kalama-cvp-tvm",
 		.data = &sm8550_tvm_data,
-	},
-	{
-		.compatible = "qcom,pineapple-cvp",
-		.data = &sm8650_data,
-	},
-	{
-		.compatible = "qcom,sun-cvp",
-		.data = &sm8750_data,
-	},
-	{
-		.compatible = "qcom,tuna-cvp",
-		.data = &sm8735_data,
 	},
 
 	{},
@@ -526,7 +293,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "DFS_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_SGM_OF_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -543,7 +309,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "SGM_OF_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_WARP_NCC_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -560,7 +325,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "WARP_NCC_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_WARP_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -585,7 +349,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "WARP_FRAME",
-			.force_kernel_fence = true,
 		},
 	[HFI_CMD_SESSION_CVP_DMM_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -610,7 +373,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "DMM_FRAME",
-			.force_kernel_fence = true,
 		},
 	[HFI_CMD_SESSION_CVP_SET_PERSIST_BUFFERS - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -627,14 +389,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "REL_PERSIST",
-		},
-	[HFI_CMD_SESSION_CVP_DS_CONFIG - HFI_CMD_SESSION_CVP_START] =
-		{
-			.size = HFI_DS_CONFIG_CMD_SIZE,
-			.type = HFI_CMD_SESSION_CVP_DS_CONFIG,
-			.is_config_pkt = true,
-			.resp = HAL_NO_RESP,
-			.name = "DS_CONFIG",
 		},
 	[HFI_CMD_SESSION_CVP_DS - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -659,7 +413,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "TME_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_CV_ODT_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -708,7 +461,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "NCC_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_ICA_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -725,7 +477,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "ICA_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_HCD_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -742,7 +493,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "HCD_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_DC_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -759,7 +509,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "DC_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_DCM_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -776,7 +525,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "DCM_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_PYS_HCD_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -793,7 +541,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "PYS_HCD_FRAME",
-			.force_kernel_fence = true,
 		},
 	[HFI_CMD_SESSION_CVP_SET_MODEL_BUFFERS - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -890,7 +637,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "XRA_PATCH_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_XRA_PATCH_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -907,7 +653,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "XRA_MATCH_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_CVP_XRA_MATCH_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -924,7 +669,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "RGE_FRAME",
-			.force_kernel_fence = true,
 		},
 	[HFI_CMD_SESSION_CVP_RGE_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -941,7 +685,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "ITOF_FRAME",
-			.force_kernel_fence = true,
 		},
 	[HFI_CMD_SESSION_EVA_ITOF_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -974,7 +717,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.is_config_pkt = false,
 			.resp = HAL_NO_RESP,
 			.name = "DLFL_FRAME",
-			.force_kernel_fence = false,
 		},
 	[HFI_CMD_SESSION_EVA_DLFL_CONFIG - HFI_CMD_SESSION_CVP_START] =
 		{
@@ -984,32 +726,6 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX] = {
 			.resp = HAL_NO_RESP,
 			.name = "DLFL_CONFIG",
 		},
-	[HFI_CMD_SESSION_CVP_SYNX - HFI_CMD_SESSION_CVP_START] =
-		{
-			.size = 0xFFFFFFFF,
-			.type = HFI_CMD_SESSION_CVP_SYNX,
-			.is_config_pkt = true,
-			.resp = HAL_NO_RESP,
-			.name = "SYNX_TEST",
-		},
-	[HFI_CMD_SESSION_EVA_DME_ONLY_CONFIG - HFI_CMD_SESSION_CVP_START] =
-		{
-			.size = 0xFFFFFFFF,
-			.type = HFI_CMD_SESSION_EVA_DME_ONLY_CONFIG,
-			.is_config_pkt = true,
-			.resp = HAL_NO_RESP,
-			.name = "DME_CONFIG",
-		},
-	[HFI_CMD_SESSION_EVA_DME_ONLY_FRAME - HFI_CMD_SESSION_CVP_START] =
-		{
-			.size = 0xFFFFFFFF,
-			.type = HFI_CMD_SESSION_EVA_DME_ONLY_FRAME,
-			.is_config_pkt = false,
-			.resp = HAL_NO_RESP,
-			.name = "DME_FRAME",
-			.force_kernel_fence = true,
-		},
-
 };
 
 int get_pkt_index(struct cvp_hal_session_cmd_pkt *hdr)
@@ -1023,13 +739,6 @@ int get_pkt_index(struct cvp_hal_session_cmd_pkt *hdr)
 
 	return -EINVAL;
 }
-
-int get_pkt_fenceoverride(struct cvp_hal_session_cmd_pkt* hdr)
-{
-	return cvp_hfi_defs[hdr->packet_type - HFI_CMD_SESSION_CVP_START].force_kernel_fence;
-}
-
-
 
 int get_pkt_index_from_type(u32 pkt_type)
 {

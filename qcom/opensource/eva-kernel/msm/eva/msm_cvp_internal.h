@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _MSM_CVP_INTERNAL_H_
@@ -25,10 +25,9 @@
 #include <media/msm_eva_private.h>
 #include "cvp_hfi_api.h"
 #include "cvp_hfi_helper.h"
+#include <synx_api.h>
 
 #define MAX_SUPPORTED_INSTANCES 16
-#define MAX_CV_INSTANCES 12
-#define MAX_DMM_INSTANCES 8
 #define MAX_DEBUGFS_NAME 50
 #define MAX_DSP_INIT_ATTEMPTS 16
 #define FENCE_WAIT_SIGNAL_TIMEOUT 100
@@ -46,13 +45,9 @@
 #define SYS_MSG_INDEX(__msg) (__msg - SYS_MSG_START)
 #define SESSION_MSG_INDEX(__msg) (__msg - SESSION_MSG_START)
 
-#define SESSION_NAME_MAX_LEN 256
-
 #define ARP_BUF_SIZE 0x300000
 
 #define CVP_RT_PRIO_THRESHOLD 1
-
-#define MAX_CVP_ERROR_COUNT 65535
 
 struct msm_cvp_inst;
 
@@ -60,6 +55,18 @@ enum cvp_core_state {
 	CVP_CORE_UNINIT = 0,
 	CVP_CORE_INIT,
 	CVP_CORE_INIT_DONE,
+};
+
+/*
+ * Do not change the enum values unless
+ * you know what you are doing
+ */
+
+enum hw_block {
+	CVP_FDU = 0x0001,
+	CVP_ICA,
+	CVP_MPU,
+	CVP_OD
 };
 
 enum instance_state {
@@ -99,20 +106,6 @@ enum vpu_version {
 	VPU_VERSION_5,
 };
 
-enum cvp_session_state {
-	SESSION_NORMAL = 0x00,
-	SESSION_ERROR,
-	SECURE_SESSION_ERROR,
-};
-
-enum cvp_session_errorcode {
-	NO_ERROR = 0x00,
-	EVA_SYS_ERROR,
-	EVA_SESSION_ERROR,
-	EVA_SECURE_SESSION_ERROR,
-	EVA_SESSION_TIMEOUT
-};
-
 struct msm_cvp_ubwc_config_data {
 	struct {
 		u32 max_channel_override : 1;
@@ -135,7 +128,6 @@ struct msm_cvp_qos_setting {
 	u32 prioritylut_low;
 	u32 prioritylut_high;
 	u32 urgency_low;
-	u32 urgency_low_ro;
 	u32 dangerlut_low;
 	u32 safelut_low;
 };
@@ -157,7 +149,8 @@ struct cvp_kmem_cache {
 
 struct msm_cvp_drv {
 	struct mutex lock;
-	struct msm_cvp_core *cvp_core;
+	struct list_head cores;
+	int num_cores;
 	struct dentry *debugfs_root;
 	int thermal_level;
 	u32 sku_version;
@@ -191,6 +184,7 @@ struct cvp_clock_data {
 	u32 ddr_bw;
 	u32 sys_cache_bw;
 	u32 operating_rate;
+	u32 core_id;
 	bool low_latency_mode;
 	bool turbo_mode;
 };
@@ -234,6 +228,22 @@ struct cvp_session_queue {
 	wait_queue_head_t wq;
 };
 
+#define CVP_CYCLE_STAT_SIZE		8
+struct cvp_cycle_stat {
+	u32 busy[CVP_CYCLE_STAT_SIZE];
+	u32 total;
+	u32 idx;
+	u32 size;
+};
+
+struct cvp_cycle_info {
+	u32 sum_fps[HFI_MAX_HW_THREADS];
+	u32 hi_ctrl_lim[HFI_MAX_HW_THREADS];
+	u32 lo_ctrl_lim[HFI_MAX_HW_THREADS];
+	struct cvp_cycle_stat cycle[HFI_MAX_HW_THREADS];
+	unsigned long conf_freq;
+};
+
 struct cvp_session_prop {
 	u32 type;
 	u32 kernel_mask;
@@ -241,9 +251,15 @@ struct cvp_session_prop {
 	u32 is_secure;
 	u32 dsp_mask;
 	u32 fthread_nr;
-	u32 cycles[HFI_MAX_HW_THREADS];
+	u32 fdu_cycles;
+	u32 od_cycles;
+	u32 mpu_cycles;
+	u32 ica_cycles;
 	u32 fw_cycles;
-	u32 op_cycles[HFI_MAX_HW_THREADS];
+	u32 fdu_op_cycles;
+	u32 od_op_cycles;
+	u32 mpu_op_cycles;
+	u32 ica_op_cycles;
 	u32 fw_op_cycles;
 	u32 ddr_bw;
 	u32 ddr_op_bw;
@@ -252,12 +268,11 @@ struct cvp_session_prop {
 	u32 fps[HFI_MAX_HW_THREADS];
 	u32 dump_offset;
 	u32 dump_size;
-	char session_name[SESSION_NAME_MAX_LEN];
 };
 
 enum cvp_event_t {
 	CVP_NO_EVENT,
-	EVA_EVENT = 1,
+	CVP_SSR_EVENT = 1,
 	CVP_SYS_ERROR_EVENT,
 	CVP_MAX_CLIENTS_EVENT,
 	CVP_HW_UNSUPPORTED_EVENT,
@@ -337,13 +352,15 @@ struct cvp_debug_log {
 };
 
 struct msm_cvp_core {
+	struct list_head list;
 	struct mutex lock;
 	struct mutex clk_lock;
+	int id;
 	dev_t dev_num;
 	struct cdev cdev;
 	struct class *class;
 	struct device *dev;
-	struct cvp_hfi_ops *dev_ops;
+	struct cvp_hfi_device *device;
 	struct msm_cvp_platform_data *platform_data;
 	struct msm_cvp_synx_ops *synx_ftbl;
 	struct list_head instances;
@@ -356,7 +373,6 @@ struct msm_cvp_core {
 	struct delayed_work fw_unload_work;
 	struct work_struct ssr_work;
 	enum hal_ssr_trigger_type ssr_type;
-	u32 soc_version;
 	u32 smmu_fault_count;
 	u32 last_fault_addr;
 	u32 ssr_count;
@@ -364,7 +380,7 @@ struct msm_cvp_core {
 	bool trigger_ssr;
 	unsigned long curr_freq;
 	unsigned long orig_core_sum;
-	unsigned long bw_sum;
+	struct cvp_cycle_info dyn_clk;
 	atomic64_t kernel_trans_id;
 	struct cvp_debug_log log;
 	struct idr sess_idr;
@@ -377,7 +393,7 @@ struct msm_cvp_inst {
 	struct mutex sync_lock, lock;
 	struct msm_cvp_core *core;
 	enum session_type session_type;
-	u32 dsp_handle;
+	u32 process_id;
 	struct task_struct *task;
 	atomic_t smem_count;
 	struct cvp_session_queue session_queue;
@@ -392,9 +408,6 @@ struct msm_cvp_inst {
 	struct msm_cvp_list cvpdspbufs;
 	struct msm_cvp_list cvpwnccbufs;
 	struct msm_cvp_list frames;
-	struct cvp_frame_bufs last_frame;
-	struct cvp_frame_bufs unused_dsp_bufs;
-	struct cvp_frame_bufs unused_wncc_bufs;
 	u32 cvpwnccbufs_num;
 	struct msm_cvp_wncc_buffer* cvpwnccbufs_table;
 	struct completion completions[SESSION_MSG_END - SESSION_MSG_START + 1];
@@ -406,12 +419,10 @@ struct msm_cvp_inst {
 	struct kref kref;
 	struct cvp_session_prop prop;
 	/* error_code will be cleared after being returned to user mode */
-	u32 hfi_error_code;
+	u32 error_code;
 	/* prev_error_code saves value of error_code before it's cleared */
-	u32 prev_hfi_error_code;
-	/* Stores error codes of enum 'cvp_session_errorcode' queried by UMD using IOCTL  */
-	u32 session_error_code;
-	struct synx_session *synx_session_id;
+	u32 prev_error_code;
+	struct synx_session synx_session_id;
 	struct cvp_fence_queue fence_cmd_queue;
 	char proc_name[TASK_COMM_LEN];
 };
@@ -424,6 +435,7 @@ int msm_cvp_trigger_ssr(struct msm_cvp_core *core,
 int msm_cvp_noc_error_info(struct msm_cvp_core *core);
 void msm_cvp_comm_handle_thermal_event(void);
 
+void msm_cvp_fw_unload_handler(struct work_struct *work);
 void msm_cvp_ssr_handler(struct work_struct *work);
 /*
  * XXX: normally should be in msm_cvp_core.h, but that's meant for public APIs,
@@ -433,5 +445,4 @@ int msm_cvp_destroy(struct msm_cvp_inst *inst);
 void *cvp_get_drv_data(struct device *dev);
 void *cvp_kmem_cache_zalloc(struct cvp_kmem_cache *k, gfp_t flags);
 void cvp_kmem_cache_free(struct cvp_kmem_cache *k, void *obj);
-bool msm_cvp_check_for_inst_overload(struct msm_cvp_core *core, u32 *instance_count);
 #endif

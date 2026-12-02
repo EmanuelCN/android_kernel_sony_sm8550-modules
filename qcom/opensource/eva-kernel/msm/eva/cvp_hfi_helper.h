@@ -1,10 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
-#include "cvp_comm_def.h"
 #ifndef __H_CVP_HFI_HELPER_H__
 #define __H_CVP_HFI_HELPER_H__
 
@@ -124,7 +122,6 @@
 #define HFI_DEBUG_MSG_ERROR					0x00000008
 #define HFI_DEBUG_MSG_FATAL					0x00000010
 #define HFI_DEBUG_MSG_PERF					0x00000020
-#define HFI_DEBUG_MSG_TIME					0x00000080
 
 #define HFI_DEBUG_MODE_QUEUE					0x00000001
 #define HFI_DEBUG_MODE_QDSS					0x00000002
@@ -147,7 +144,7 @@ struct cvp_hfi_resource_subcache_type {
 
 struct cvp_hfi_resource_syscache_info_type {
 	u32 num_entries;
-	struct cvp_hfi_resource_subcache_type rg_subcache_entries[];
+	struct cvp_hfi_resource_subcache_type rg_subcache_entries[1];
 };
 
 #define HFI_CMD_SYS_COMMON_START			\
@@ -191,7 +188,6 @@ struct cvp_hfi_resource_syscache_info_type {
 #define HFI_TEST_SSR_SW_ERR_FATAL	0x1
 #define HFI_TEST_SSR_SW_DIV_BY_ZERO	0x2
 #define HFI_TEST_SSR_HW_WDOG_IRQ	0x3
-#define HFI_TEST_SSR_XTENSA_NOC	0x6
 
 struct cvp_hal_cmd_pkt_hdr {
 	u32 size;
@@ -225,7 +221,7 @@ struct cvp_hfi_cmd_sys_set_resource_packet {
 	u32 packet_type;
 	u32 resource_handle;
 	u32 resource_type;
-	u32 rg_resource_data[];
+	u32 rg_resource_data[1];
 };
 
 struct cvp_hfi_cmd_sys_release_resource_packet {
@@ -239,14 +235,14 @@ struct cvp_hfi_cmd_sys_set_property_packet {
 	u32 size;
 	u32 packet_type;
 	u32 num_properties;
-	u32 rg_property_data[];
+	u32 rg_property_data[1];
 };
 
 struct cvp_hfi_cmd_sys_get_property_packet {
 	u32 size;
 	u32 packet_type;
 	u32 num_properties;
-	u32 rg_property_data[];
+	u32 rg_property_data[1];
 };
 
 struct cvp_hfi_cmd_sys_session_init_packet {
@@ -272,7 +268,7 @@ struct cvp_hfi_cmd_sys_set_buffers_packet {
 	u32 buffer_type;
 	u32 buffer_size;
 	u32 num_buffers;
-	u32 rg_buffer_addr[];
+	u32 rg_buffer_addr[1];
 };
 
 struct cvp_hfi_cmd_sys_set_ubwc_config_packet_type {
@@ -299,7 +295,7 @@ struct cvp_hfi_cmd_session_set_property_packet {
 	u32 packet_type;
 	u32 session_id;
 	u32 num_properties;
-	u32 rg_property_data[];
+	u32 rg_property_data[1];
 };
 
 struct cvp_hfi_client {
@@ -318,11 +314,6 @@ struct cvp_hfi_buf_type {
 	u32 flags;
 	u32 reserved1;
 	u32 reserved2;
-	u32 fence_type;
-	u32 input_handle;
-	u32 output_handle;
-	u32 ndebug_flags;
-	u32 ncrc;
 };
 
 struct cvp_hfi_cmd_session_set_buffers_packet {
@@ -372,18 +363,13 @@ struct cvp_hfi_dumpmsg_session_hdr {
 } __packed;
 
 #define HFI_MAX_HW_ACTIVATIONS_PER_FRAME (6)
+#define HFI_MAX_HW_THREADS (4)
 
 enum hfi_hw_thread {
 	HFI_HW_FDU,
 	HFI_HW_MPU,
 	HFI_HW_OD,
-	HFI_HW_ICA,
-	HFI_HW_VADL,
-	HFI_HW_TOF,
-	HFI_HW_RGE,
-	HFI_HW_XRA,
-	HFI_HW_LSR,
-	HFI_MAX_HW_THREADS
+	HFI_HW_ICA
 };
 
 struct cvp_hfi_msg_session_hdr_ext {
@@ -410,7 +396,7 @@ struct cvp_hfi_cmd_session_sync_process_packet {
 	u32 packet_type;
 	u32 session_id;
 	u32 sync_id;
-	u32 rg_data[];
+	u32 rg_data[1];
 };
 
 struct cvp_hfi_msg_event_notify_packet {
@@ -420,7 +406,7 @@ struct cvp_hfi_msg_event_notify_packet {
 	u32 event_id;
 	u32 event_data1;
 	u32 event_data2;
-	u32 rg_ext_event_data[];
+	u32 rg_ext_event_data[1];
 };
 
 struct cvp_hfi_msg_session_op_cfg_packet {
@@ -438,7 +424,7 @@ struct cvp_hfi_msg_sys_init_done_packet {
 	u32 packet_type;
 	u32 error_type;
 	u32 num_properties;
-	u32 rg_property_data[];
+	u32 rg_property_data[1];
 };
 
 struct cvp_hfi_msg_sys_pc_prep_done_packet {
@@ -460,7 +446,7 @@ struct cvp_hfi_msg_sys_session_init_done_packet {
 	u32 session_id;
 	u32 error_type;
 	u32 num_properties;
-	u32 rg_property_data[];
+	u32 rg_property_data[1];
 };
 
 struct cvp_hfi_msg_sys_session_end_done_packet {
@@ -486,7 +472,7 @@ struct cvp_hfi_msg_sys_debug_packet {
 	u32 msg_size;
 	u32 time_stamp_hi;
 	u32 time_stamp_lo;
-	u8 rg_msg_data[];
+	u8 rg_msg_data[1];
 };
 
 struct cvp_hfi_packet_header {
@@ -496,7 +482,7 @@ struct cvp_hfi_packet_header {
 
 struct cvp_hfi_sfr_struct {
 	u32 bufSize;
-	u8 rg_data[];
+	u8 rg_data[1];
 };
 
 struct cvp_hfi_cmd_sys_test_ssr_packet {
@@ -505,7 +491,7 @@ struct cvp_hfi_cmd_sys_test_ssr_packet {
 	u32 trigger_type;
 };
 
-struct cvp_hfi_msg_sys_session_ctrl_done_packet {
+struct cvp_hfi_msg_sys_session_flush_done_packet {
 	u32 size;
 	u32 packet_type;
 	u32 session_id;

@@ -8,24 +8,12 @@
 #include "cvp_hfi.h"
 #include "cvp_core_hfi.h"
 #include "msm_cvp_buf.h"
-#include "cvp_comm_def.h"
-#include "cvp_power.h"
-#include "cvp_hfi_api.h"
-/*
- * only need #define CREATE_TRACE_POINTS in one source file
- * but every source file which add CVPKERNEL_ATRACE_BEGIN/CVPKERNEL_ATRACE_END
- * should include "msm_cvp_events.h"
- */
-#define CREATE_TRACE_POINTS
-#include "msm_cvp_events.h"
 
-#define TZ_SUBSYS_STATE_SID_EVA      0xCEDE1
-#define TZ_SUBSYS_STATE_SID_CAMERA     0xCEDE2
-
-static int cvp_enqueue_pkt(struct msm_cvp_inst* inst,
-	struct eva_kmd_hfi_packet *in_pkt,
-	unsigned int in_offset,
-	unsigned int in_buf_num);
+struct cvp_power_level {
+	unsigned long core_sum;
+	unsigned long op_core_sum;
+	unsigned long bw_sum;
+};
 
 void *get_sessObj_from_idr(struct msm_cvp_inst *inst)
 {
@@ -54,7 +42,11 @@ u32 get_sessId_from_idr(void *session)
 	u32 sess_id = 0;
 	struct msm_cvp_core *core = NULL;
 
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (!core) {
+		dprintk(CVP_ERR, "%s - invalid core\n", __func__);
+		return -EINVAL;
+	}
 	mutex_lock(&core->idr_mtx);
 	idr_for_each_entry(&core->sess_idr, ptr, sess_id) {
 		if (ptr == session) {
@@ -71,12 +63,20 @@ int msm_cvp_get_session_info(struct msm_cvp_inst *inst, u32 *session)
 	int rc = 0;
 	struct msm_cvp_inst *s;
 
-	if (!inst || !inst->core || !session) {
+	struct msm_cvp_core *core = NULL;
+
+	if (!inst || !session) {
 		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
 		return -EINVAL;
 	}
 
-	s = cvp_get_inst_validate(inst->core, inst);
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (!core) {
+		dprintk(CVP_ERR, "%s: core is NULL", __func__);
+		return -EINVAL;
+	}
+
+	s = cvp_get_inst_validate(core, inst);
 	if (!s)
 		return -ECONNRESET;
 
@@ -92,11 +92,10 @@ int msm_cvp_get_session_info(struct msm_cvp_inst *inst, u32 *session)
 static bool cvp_msg_pending(struct cvp_session_queue *sq,
 				struct cvp_session_msg **msg, u64 *ktid)
 {
-	struct cvp_session_msg *mptr = NULL, *dummy;
+	struct cvp_session_msg *mptr, *dummy;
 	bool result = false;
-	CVPKERNEL_ATRACE_BEGIN("cvp_msg_pending");
-	if (!sq)
-		return false;
+
+	mptr = NULL;
 	spin_lock(&sq->lock);
 	if (sq->state == QUEUE_INIT || sq->state == QUEUE_INVALID) {
 		/* The session is being deleted */
@@ -106,14 +105,12 @@ static bool cvp_msg_pending(struct cvp_session_queue *sq,
 	}
 	result = list_empty(&sq->msgs);
 	if (!result) {
-		mptr = list_first_entry(&sq->msgs,
-				struct cvp_session_msg,
-				node);
 		if (!ktid) {
-			if (mptr) {
-				list_del_init(&mptr->node);
-				sq->msg_count--;
-			}
+			mptr =
+			list_first_entry(&sq->msgs, struct cvp_session_msg,
+					node);
+			list_del_init(&mptr->node);
+			sq->msg_count--;
 		} else {
 			result = true;
 			list_for_each_entry_safe(mptr, dummy, &sq->msgs, node) {
@@ -130,7 +127,6 @@ static bool cvp_msg_pending(struct cvp_session_queue *sq,
 	}
 	spin_unlock(&sq->lock);
 	*msg = mptr;
-	CVPKERNEL_ATRACE_END("cvp_msg_pending");
 	return !result;
 }
 
@@ -142,16 +138,11 @@ static int cvp_wait_process_message(struct msm_cvp_inst *inst,
 	struct cvp_session_msg *msg = NULL;
 	struct cvp_hfi_msg_session_hdr *hdr;
 	int rc = 0;
-	CVPKERNEL_ATRACE_BEGIN("cvp_wait_process_message");
+
 	if (wait_event_timeout(sq->wq,
 		cvp_msg_pending(sq, &msg, ktid), timeout) == 0) {
-		dprintk(CVP_WARN, "session queue wait timeout and session_id = %#x\n",
-					inst->sess_id);
-		if (inst && inst->core && inst->core->dev_ops &&
-				inst->state != MSM_CVP_CORE_INVALID)
-			print_hfi_queue_info(inst->core->dev_ops);
+		dprintk(CVP_WARN, "session queue wait timeout\n");
 		rc = -ETIMEDOUT;
-		handle_session_timeout(inst, true);
 		goto exit;
 	}
 
@@ -176,15 +167,12 @@ static int cvp_wait_process_message(struct msm_cvp_inst *inst,
 	}
 
 	hdr = (struct cvp_hfi_msg_session_hdr *)&msg->pkt;
-	CVPKERNEL_ATRACE_BEGIN("before and after memcpy");
 	memcpy(out, &msg->pkt, get_msg_size(hdr));
-	CVPKERNEL_ATRACE_END("before and after memcpy");
 	if (hdr->client_data.kdata >= ARRAY_SIZE(cvp_hfi_defs))
 		msm_cvp_unmap_frame(inst, hdr->client_data.kdata);
 	cvp_kmem_cache_free(&cvp_driver->msg_cache, msg);
 
 exit:
-	CVPKERNEL_ATRACE_END("cvp_wait_process_message");
 	return rc;
 }
 
@@ -194,30 +182,30 @@ static int msm_cvp_session_receive_hfi(struct msm_cvp_inst *inst,
 	unsigned long wait_time;
 	struct cvp_session_queue *sq;
 	struct msm_cvp_inst *s;
+	struct msm_cvp_core *core = NULL;
 	int rc = 0;
-	struct cvp_hfi_msg_session_hdr *msg_hdr = NULL;
-	CVPKERNEL_ATRACE_BEGIN("msm_cvp_session_receive_hfi");
 
 	if (!inst) {
 		dprintk(CVP_ERR, "%s invalid session\n", __func__);
 		return -EINVAL;
 	}
 
-	s = cvp_get_inst_validate(inst->core, inst);
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (!core) {
+		dprintk(CVP_ERR, "%s: core is NULL", __func__);
+		return -EINVAL;
+	}
+
+	s = cvp_get_inst_validate(core, inst);
 	if (!s)
 		return -ECONNRESET;
 
-	wait_time = msecs_to_jiffies(
-		inst->core->resources.msm_cvp_hw_rsp_timeout);
+	wait_time = msecs_to_jiffies(CVP_MAX_WAIT_TIME);
 	sq = &inst->session_queue;
 
 	rc = cvp_wait_process_message(inst, sq, NULL, wait_time, out_pkt);
 
-	msg_hdr = (struct cvp_hfi_msg_session_hdr *)out_pkt;
-	msm_cvp_msg_tracing_from_sw(msg_hdr, "EVA_KMD_REV_END");
-
 	cvp_put_inst(inst);
-	CVPKERNEL_ATRACE_END("msm_cvp_session_receive_hfi");
 	return rc;
 }
 
@@ -227,48 +215,34 @@ static int msm_cvp_session_process_hfi(
 	unsigned int in_offset,
 	unsigned int in_buf_num)
 {
-	int pkt_idx, rc = 0;
-
+	int pkt_idx, pkt_type, rc = 0, i = 0;
+	struct cvp_hfi_device *hdev;
 	unsigned int offset = 0, buf_num = 0, signal;
 	struct cvp_session_queue *sq;
 	struct msm_cvp_inst *s;
-	struct cvp_hfi_cmd_session_hdr *pkt_hdr;
 	bool is_config_pkt;
-	struct cvp_hfi_cmd_session_hdr *cmd_hdr = NULL;
+	enum buf_map_type map_type = MAP_FRAME;
+	struct cvp_hfi_cmd_session_hdr *cmd_hdr;
+	uint32_t *fd_arr = NULL;
+	struct cvp_buf_type *buf;
+	struct msm_cvp_core *core = NULL;
 
-	CVPKERNEL_ATRACE_BEGIN("msm_cvp_session_process_hfi");
-
-	if (!inst || !inst->core || !in_pkt) {
+	if (!inst || !in_pkt) {
 		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
 		return -EINVAL;
 	}
 
-	if (inst->state == MSM_CVP_CORE_INVALID) {
-		dprintk(CVP_ERR, "sess %pK INVALIDim reject new HFIs\n", inst);
-		return -ECONNRESET;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (!core) {
+		dprintk(CVP_ERR, "%s: core is NULL", __func__);
+		return -EINVAL;
 	}
 
-	s = cvp_get_inst_validate(inst->core, inst);
+	s = cvp_get_inst_validate(core, inst);
 	if (!s)
 		return -ECONNRESET;
 
-	sq = &inst->session_queue;
-	spin_lock(&sq->lock);
-	if (sq->state > QUEUE_STOP) {
-		spin_unlock(&sq->lock);
-		dprintk(CVP_ERR, "Invalid session %pK cannot accept HFI commands\n", inst);
-		rc = -EINVAL;
-		goto exit;
-	}
-	spin_unlock(&sq->lock);
-
-	pkt_hdr = (struct cvp_hfi_cmd_session_hdr *)in_pkt;
-	dprintk(CVP_CMD, "%s: "
-		"pkt_type %08x sess_id %08x trans_id %u ktid %llu\n",
-		__func__, pkt_hdr->packet_type,
-		pkt_hdr->session_id,
-		pkt_hdr->client_data.transaction_id,
-		pkt_hdr->client_data.kdata & (FENCE_BIT - 1));
+	hdev = inst->core->device;
 
 	pkt_idx = get_pkt_index((struct cvp_hal_session_cmd_pkt *)in_pkt);
 	if (pkt_idx < 0) {
@@ -282,14 +256,15 @@ static int msm_cvp_session_process_hfi(
 	}
 
 	if (is_config_pkt)
-		pr_info_ratelimited(CVP_PID_TAG "inst %pK config %s\n",
-			current->pid, current->tgid, "sess",
+		pr_info(CVP_DBG_TAG "inst %pK config %s\n", "sess",
 			inst, cvp_hfi_defs[pkt_idx].name);
 
 	if (signal == HAL_NO_RESP) {
 		/* Frame packets are not allowed before session starts*/
+		sq = &inst->session_queue;
 		spin_lock(&sq->lock);
-		if (sq->state != QUEUE_START && !is_config_pkt) {
+		if ((sq->state != QUEUE_START && !is_config_pkt) ||
+			(sq->state >= QUEUE_INVALID)) {
 			/*
 			 * A init packet is allowed in case of
 			 * QUEUE_ACTIVE, QUEUE_START, QUEUE_STOP
@@ -321,21 +296,64 @@ static int msm_cvp_session_process_hfi(
 		goto exit;
 	}
 
-	cmd_hdr = (struct cvp_hfi_cmd_session_hdr *)in_pkt;
-	msm_cvp_cmd_tracing_from_sw(cmd_hdr, "EVA_KMD_FWD_BEGIN");
+	pkt_type = in_pkt->pkt_data[1];
+	map_type = cvp_find_map_type(pkt_type);
 
-	rc = cvp_enqueue_pkt(inst, in_pkt, offset, buf_num);
-	if (rc) {
-		dprintk(CVP_ERR, "Failed to enqueue pkt, inst %pK "
-			"pkt_type %08x ktid %llu transaction_id %u\n",
-			inst, pkt_hdr->packet_type,
-			pkt_hdr->client_data.kdata,
-			pkt_hdr->client_data.transaction_id);
+	cmd_hdr = (struct cvp_hfi_cmd_session_hdr *)in_pkt;
+	/* The kdata will be overriden by transaction ID if the cmd has buf */
+	cmd_hdr->client_data.kdata = pkt_idx;
+
+	if (map_type == MAP_PERSIST) {
+		fd_arr = vmalloc(sizeof(uint32_t) * in_buf_num);
+		if (!fd_arr) {
+			dprintk(CVP_ERR, "%s: fd array allocation failed\n", __func__);
+			rc = -ENOMEM;
+			goto exit;
+		} else {
+			memset((void *)fd_arr, -1, sizeof(uint32_t) * in_buf_num);
+		}
+		rc = msm_cvp_map_user_persist(inst, in_pkt, offset, buf_num, fd_arr);
 	}
+	else if (map_type == UNMAP_PERSIST) {
+		rc = msm_cvp_unmap_user_persist(inst, in_pkt, offset, buf_num);
+	} else {
+		rc = msm_cvp_map_frame(inst, in_pkt, offset, buf_num);
+	}
+
+	if (rc)
+		goto exit;
+
+	rc = call_hfi_op(hdev, session_send, (void *)inst->session, in_pkt);
+	if (rc) {
+		dprintk(CVP_ERR,
+			"%s: Failed in call_hfi_op %d, %x\n",
+			__func__, in_pkt->pkt_data[0], in_pkt->pkt_data[1]);
+			if (map_type == MAP_FRAME) {
+				msm_cvp_unmap_frame(inst, cmd_hdr->client_data.kdata);
+			} else if (map_type == MAP_PERSIST) {
+				offset = in_offset;
+				for (i = 0; i < in_buf_num; i++) {
+					// Update the in_pkt s.t iova is replaced back with fd
+					buf = (struct cvp_buf_type *)&in_pkt->pkt_data[offset];
+					offset += sizeof(*buf) >> 2;
+					if (!buf->size || fd_arr[i] < 0)
+						continue;
+					buf->fd = fd_arr[i];
+				}
+				rc = msm_cvp_unmap_user_persist(inst,
+						in_pkt, in_offset, in_buf_num);
+			}
+		goto exit;
+	}
+
+	if (signal != HAL_NO_RESP)
+		dprintk(CVP_ERR, "%s signal %d from UMD is not HAL_NO_RESP\n",
+			__func__, signal);
 
 exit:
 	cvp_put_inst(inst);
-	CVPKERNEL_ATRACE_END("msm_cvp_session_process_hfi");
+	if (map_type == MAP_PERSIST)
+		vfree(fd_arr);
 	return rc;
 }
 
@@ -345,14 +363,8 @@ static bool cvp_fence_wait(struct cvp_fence_queue *q,
 {
 	struct cvp_fence_command *f;
 
-	if (!q)
-		return false;
-
 	*fence = NULL;
-
-	while (!mutex_trylock(&q->lock))
-		usleep_range(100, 200);
-
+	mutex_lock(&q->lock);
 	*state = q->state;
 	if (*state != QUEUE_START) {
 		mutex_unlock(&q->lock);
@@ -374,6 +386,173 @@ static bool cvp_fence_wait(struct cvp_fence_queue *q,
 	return true;
 }
 
+static int cvp_readjust_clock(struct msm_cvp_core *core,
+			u32 avg_cycles, enum hfi_hw_thread i)
+{
+	int rc = 0;
+	struct allowed_clock_rates_table *tbl = NULL;
+	unsigned int tbl_size = 0;
+	unsigned int cvp_min_rate = 0, cvp_max_rate = 0;
+	unsigned long tmp = core->curr_freq;
+	unsigned long lo_freq = 0;
+	u32 j;
+
+	tbl = core->resources.allowed_clks_tbl;
+	tbl_size = core->resources.allowed_clks_tbl_size;
+	cvp_min_rate = tbl[0].clock_rate;
+	cvp_max_rate = tbl[tbl_size - 1].clock_rate;
+
+	if (!((avg_cycles > core->dyn_clk.hi_ctrl_lim[i] &&
+			 core->curr_freq != cvp_max_rate) ||
+			(avg_cycles <= core->dyn_clk.lo_ctrl_lim[i] &&
+			 core->curr_freq != cvp_min_rate))) {
+		return rc;
+	}
+
+	core->curr_freq = ((avg_cycles * core->dyn_clk.sum_fps[i]) << 1)/3;
+	dprintk(CVP_PWR,
+		"%s - cycles tot %u, avg %u. sum_fps %u, cur_freq %u\n",
+		__func__,
+		core->dyn_clk.cycle[i].total,
+		avg_cycles,
+		core->dyn_clk.sum_fps[i],
+		core->curr_freq);
+
+	if (core->curr_freq > cvp_max_rate) {
+		core->curr_freq = cvp_max_rate;
+		lo_freq = (tbl_size > 1) ?
+			tbl[tbl_size - 2].clock_rate :
+			cvp_min_rate;
+	} else  if (core->curr_freq <= cvp_min_rate) {
+		core->curr_freq = cvp_min_rate;
+		lo_freq = cvp_min_rate;
+	} else {
+		for (j = 1; j < tbl_size; j++)
+			if (core->curr_freq <= tbl[j].clock_rate)
+				break;
+		core->curr_freq = tbl[j].clock_rate;
+		lo_freq = tbl[j-1].clock_rate;
+	}
+
+	if (core->orig_core_sum > core->curr_freq) {
+		dprintk(CVP_PWR,
+			"%s - %d - Cancel readjust, core %u, freq %u\n",
+			__func__, i, core->orig_core_sum, core->curr_freq);
+		core->curr_freq = tmp;
+		return rc;
+	}
+
+	dprintk(CVP_PWR,
+			"%s:%d - %d - Readjust to %u\n",
+			__func__, __LINE__, i, core->curr_freq);
+	rc = msm_cvp_set_clocks(core);
+	if (rc) {
+		dprintk(CVP_ERR,
+			"Failed to set clock rate %u: %d %s\n",
+			core->curr_freq, rc, __func__);
+		core->curr_freq = tmp;
+	} else {
+		lo_freq = (lo_freq < core->dyn_clk.conf_freq) ?
+			core->dyn_clk.conf_freq : lo_freq;
+		core->dyn_clk.hi_ctrl_lim[i] = core->dyn_clk.sum_fps[i] ?
+			((core->curr_freq*3)>>1)/core->dyn_clk.sum_fps[i] : 0;
+		core->dyn_clk.lo_ctrl_lim[i] =
+			core->dyn_clk.sum_fps[i] ?
+			((lo_freq*3)>>1)/core->dyn_clk.sum_fps[i] : 0;
+
+		dprintk(CVP_PWR,
+			"%s - Readjust clk to %u. New lim [%d] hi %u lo %u\n",
+			__func__, core->curr_freq, i,
+			core->dyn_clk.hi_ctrl_lim[i],
+			core->dyn_clk.lo_ctrl_lim[i]);
+	}
+
+	return rc;
+}
+
+static int cvp_check_clock(struct msm_cvp_inst *inst,
+			struct cvp_hfi_msg_session_hdr_ext *hdr)
+{
+	int rc = 0;
+	u32 i, j;
+	u32 hw_cycles[HFI_MAX_HW_THREADS] = {0};
+	u32 fw_cycles = 0;
+	struct msm_cvp_core *core = inst->core;
+
+	for (i = 0; i < HFI_MAX_HW_ACTIVATIONS_PER_FRAME; ++i)
+		fw_cycles += hdr->fw_cycles[i];
+
+	for (i = 0; i < HFI_MAX_HW_THREADS; ++i)
+		for (j = 0; j < HFI_MAX_HW_ACTIVATIONS_PER_FRAME; ++j)
+			hw_cycles[i] += hdr->hw_cycles[i][j];
+
+	dprintk(CVP_PWR, "%s - cycles fw %u. FDU %d MPU %d ODU %d ICA %d\n",
+		__func__, fw_cycles, hw_cycles[0],
+		hw_cycles[1], hw_cycles[2], hw_cycles[3]);
+
+	mutex_lock(&core->clk_lock);
+	for (i = 0; i < HFI_MAX_HW_THREADS; ++i) {
+		dprintk(CVP_PWR, "%s - %d: hw_cycles %u, tens_thresh %u\n",
+			__func__, i, hw_cycles[i],
+			core->dyn_clk.hi_ctrl_lim[i]);
+		if (core->dyn_clk.hi_ctrl_lim[i]) {
+			if (core->dyn_clk.cycle[i].size < CVP_CYCLE_STAT_SIZE)
+				core->dyn_clk.cycle[i].size++;
+			else
+				core->dyn_clk.cycle[i].total -=
+					core->dyn_clk.cycle[i].busy[
+					core->dyn_clk.cycle[i].idx];
+			if (hw_cycles[i]) {
+				core->dyn_clk.cycle[i].busy[
+					core->dyn_clk.cycle[i].idx]
+					= hw_cycles[i] + fw_cycles;
+				core->dyn_clk.cycle[i].total
+					+= hw_cycles[i] + fw_cycles;
+				dprintk(CVP_PWR,
+					"%s: busy (hw + fw) cycles = %u\n",
+					__func__,
+					core->dyn_clk.cycle[i].busy[
+						core->dyn_clk.cycle[i].idx]);
+				dprintk(CVP_PWR, "total cycles %u\n",
+					core->dyn_clk.cycle[i].total);
+			} else {
+				core->dyn_clk.cycle[i].busy[
+					core->dyn_clk.cycle[i].idx] =
+					hdr->busy_cycles;
+				core->dyn_clk.cycle[i].total +=
+					hdr->busy_cycles;
+				dprintk(CVP_PWR,
+					"%s - busy cycles = %u total %u\n",
+					__func__,
+					core->dyn_clk.cycle[i].busy[
+						core->dyn_clk.cycle[i].idx],
+					core->dyn_clk.cycle[i].total);
+			}
+
+			core->dyn_clk.cycle[i].idx =
+				(core->dyn_clk.cycle[i].idx ==
+				  CVP_CYCLE_STAT_SIZE-1) ?
+				0 : core->dyn_clk.cycle[i].idx+1;
+
+			dprintk(CVP_PWR, "%s - %d: size %u, tens_thresh %u\n",
+				__func__, i, core->dyn_clk.cycle[i].size,
+				core->dyn_clk.hi_ctrl_lim[i]);
+			if (core->dyn_clk.cycle[i].size == CVP_CYCLE_STAT_SIZE
+				&& core->dyn_clk.hi_ctrl_lim[i] != 0) {
+				u32 avg_cycles =
+					core->dyn_clk.cycle[i].total>>3;
+
+				rc = cvp_readjust_clock(core,
+							avg_cycles,
+							i);
+			}
+		}
+	}
+	mutex_unlock(&core->clk_lock);
+
+	return rc;
+}
+
 static int cvp_fence_proc(struct msm_cvp_inst *inst,
 			struct cvp_fence_command *fc,
 			struct cvp_hfi_cmd_session_hdr *pkt)
@@ -382,55 +561,70 @@ static int cvp_fence_proc(struct msm_cvp_inst *inst,
 	unsigned long timeout;
 	u64 ktid;
 	int synx_state = SYNX_STATE_SIGNALED_SUCCESS;
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *hdev;
 	struct cvp_session_queue *sq;
 	u32 hfi_err = HFI_ERR_NONE;
 	struct cvp_hfi_msg_session_hdr_ext hdr;
-	CVPKERNEL_ATRACE_BEGIN("cvp_fence_proc");
+	bool clock_check = false;
 
 	dprintk(CVP_SYNX, "%s %s\n", current->comm, __func__);
 
 	if (!inst || !inst->core)
 		return -EINVAL;
 
-	ops_tbl = inst->core->dev_ops;
+	hdev = inst->core->device;
 	sq = &inst->session_queue_fence;
 	ktid = pkt->client_data.kdata;
 
-	CVPKERNEL_ATRACE_BEGIN("cvp_synx_ops CVP_INPUT_SYNX");
 	rc = inst->core->synx_ftbl->cvp_synx_ops(inst, CVP_INPUT_SYNX,
 			fc, &synx_state);
-	CVPKERNEL_ATRACE_END("cvp_synx_ops CVP_INPUT_SYNX");
 	if (rc) {
 		msm_cvp_unmap_frame(inst, pkt->client_data.kdata);
 		goto exit;
 	}
-	CVPKERNEL_ATRACE_BEGIN("call_hfi_op -- session_send");
-	rc = call_hfi_op(ops_tbl, session_send, (void *)inst->session,
+
+	rc = call_hfi_op(hdev, session_send, (void *)inst->session,
 			(struct eva_kmd_hfi_packet *)pkt);
-	CVPKERNEL_ATRACE_END("call_hfi_op -- session_send");
 	if (rc) {
 		dprintk(CVP_ERR, "%s %s: Failed in call_hfi_op %d, %x\n",
 			current->comm, __func__, pkt->size, pkt->packet_type);
-		synx_state = SYNX_STATE_SIGNALED_CANCEL;
+		synx_state = SYNX_STATE_SIGNALED_ERROR;
 		goto exit;
 	}
 
-	timeout = msecs_to_jiffies(
-			inst->core->resources.msm_cvp_hw_rsp_timeout);
+	timeout = msecs_to_jiffies(CVP_MAX_WAIT_TIME);
 	rc = cvp_wait_process_message(inst, sq, &ktid, timeout,
 				(struct eva_kmd_hfi_packet *)&hdr);
 
+	/* Only FD support dcvs at certain FW */
+	if (!msm_cvp_dcvs_disable &&
+		hdr.packet_type == HFI_MSG_SESSION_CVP_FD) {
+		if (hdr.size == sizeof(struct cvp_hfi_msg_session_hdr_ext)
+			+ sizeof(struct cvp_hfi_buf_type)) {
+			struct cvp_hfi_msg_session_hdr_ext *fhdr =
+				(struct cvp_hfi_msg_session_hdr_ext *)&hdr;
+			struct msm_cvp_core *core = inst->core;
+
+			dprintk(CVP_PWR, "busy cycle %d, total %d\n",
+				fhdr->busy_cycles, fhdr->total_cycles);
+
+			if (core->dyn_clk.sum_fps[HFI_HW_FDU] ||
+				core->dyn_clk.sum_fps[HFI_HW_MPU] ||
+				core->dyn_clk.sum_fps[HFI_HW_OD] ||
+				core->dyn_clk.sum_fps[HFI_HW_ICA]) {
+				clock_check = true;
+			}
+		} else {
+			dprintk(CVP_WARN, "dcvs is disabled, %d != %d + %d\n",
+				hdr.size, sizeof(struct cvp_hfi_msg_session_hdr_ext),
+				sizeof(struct cvp_hfi_buf_type));
+		}
+	}
 	hfi_err = hdr.error_type;
 	if (rc) {
-		dprintk(CVP_ERR, "%s %s: msg timeout rc: %d, sess_id: 0x%x, tran_id: %d",
-			current->comm, __func__, rc,
-			pkt->session_id, pkt->client_data.data1);
-
-		dprintk(CVP_ERR, "pkt_type: 0x%x, frame_id: %llu, ktid: %llu\n",
-			pkt->packet_type, pkt->client_data.transaction_id, ktid);
-
-		synx_state = SYNX_STATE_SIGNALED_CANCEL;
+		dprintk(CVP_ERR, "%s %s: cvp_wait_process_message rc %d\n",
+			current->comm, __func__, rc);
+		synx_state = SYNX_STATE_SIGNALED_ERROR;
 		goto exit;
 	}
 	if (hfi_err == HFI_ERR_SESSION_FLUSHED) {
@@ -448,12 +642,11 @@ static int cvp_fence_proc(struct msm_cvp_inst *inst,
 	}
 
 exit:
-	CVPKERNEL_ATRACE_BEGIN("cvp_synx_ops CVP_OUTPUT_SYNX");
-	fc->msg_pkt = (struct cvp_hfi_msg_session_hdr *)(&hdr);
 	rc = inst->core->synx_ftbl->cvp_synx_ops(inst, CVP_OUTPUT_SYNX,
 			fc, &synx_state);
-	CVPKERNEL_ATRACE_END("cvp_synx_ops CVP_OUTPUT_SYNX");
-	CVPKERNEL_ATRACE_END("cvp_fence_proc");
+	if (clock_check)
+		cvp_check_clock(inst,
+			(struct cvp_hfi_msg_session_hdr_ext *)&hdr);
 	return rc;
 }
 
@@ -487,19 +680,19 @@ static void cvp_free_fence_data(struct cvp_fence_command *f)
 
 static int cvp_fence_thread(void *data)
 {
-	int rc = 0, num_fences;
+	int rc = 0;
 	struct msm_cvp_inst *inst;
 	struct cvp_fence_queue *q;
 	enum queue_state state;
 	struct cvp_fence_command *f;
 	struct cvp_hfi_cmd_session_hdr *pkt;
 	u32 *synx;
-	u64 ktid = 0;
-	CVPKERNEL_ATRACE_BEGIN("cvp_fence_thread");
+	u64 ktid;
+
 	dprintk(CVP_SYNX, "Enter %s\n", current->comm);
 
 	inst = (struct msm_cvp_inst *)data;
-	if (!inst || !inst->core || !inst->core->dev_ops) {
+	if (!inst || !inst->core || !inst->core->device) {
 		dprintk(CVP_ERR, "%s invalid inst %pK\n", current->comm, inst);
 		rc = -EINVAL;
 		goto exit;
@@ -515,22 +708,13 @@ wait:
 	if (state != QUEUE_START)
 		goto exit;
 
-	if (!f) {
-		usleep_range(100, 200);
+	if (!f)
 		goto wait;
-	}
 
 	pkt = f->pkt;
 	synx = (u32 *)f->synx;
 
-	num_fences = f->num_fences - f->output_index;
-	/*
-	 * If there is output fence, go through fence path
-	 * Otherwise, go through non-fenced path
-	 */
-	if (num_fences)
-		ktid = pkt->client_data.kdata & (FENCE_BIT - 1);
-
+	ktid = pkt->client_data.kdata & (FENCE_BIT - 1);
 	dprintk(CVP_SYNX, "%s pkt type %d on ktid %llu frameID %llu\n",
 		current->comm, pkt->packet_type, ktid, f->frame_id);
 
@@ -555,48 +739,47 @@ wait:
 exit:
 	dprintk(CVP_SYNX, "%s exit\n", current->comm);
 	cvp_put_inst(inst);
-	CVPKERNEL_ATRACE_END("cvp_fence_thread");
+	do_exit(rc);
 	return rc;
 }
 
 static int msm_cvp_session_process_hfi_fence(struct msm_cvp_inst *inst,
 					struct eva_kmd_arg *arg)
 {
-	dprintk(CVP_WARN, "Deprecated IOCTL command %s\n", __func__);
-	return -EINVAL;
-}
-
-
-static int cvp_populate_fences( struct eva_kmd_hfi_packet *in_pkt,
-	unsigned int offset, unsigned int num, struct msm_cvp_inst *inst)
-{
-	u32 i, buf_offset, fence_cnt;
-	struct eva_kmd_fence fences[MAX_HFI_FENCE_SIZE];
-	struct cvp_fence_command *f;
-	struct cvp_hfi_cmd_session_hdr *cmd_hdr;
-	struct cvp_fence_queue *q;
-	enum op_mode mode;
-	struct cvp_buf_type *buf;
-	bool override;
-	unsigned int total_fence_count = 0;
-
-	cmd_hdr = (struct cvp_hfi_cmd_session_hdr *)in_pkt;
 	int rc = 0;
-	CVPKERNEL_ATRACE_BEGIN("cvp_populate_fences");
+	int idx;
+	struct eva_kmd_hfi_fence_packet *fence_pkt;
+	struct eva_kmd_hfi_synx_packet *synx_pkt;
+	struct eva_kmd_fence_ctrl *kfc;
+	struct cvp_hfi_cmd_session_hdr *pkt;
+	unsigned int offset = 0, buf_num = 0, in_offset, in_buf_num;
+	struct cvp_fence_command *f;
+	struct cvp_fence_queue *q;
+	u32 *fence;
+	enum op_mode mode;
+	bool is_config_pkt;
+        struct msm_cvp_core *core = NULL;
 
-	if (!offset || !num)
-		return 0;
+	if (!inst  || !arg ) {
+		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
+		return -EINVAL;
+	}
 
-	if (offset < (sizeof(struct cvp_hfi_cmd_session_hdr)/sizeof(u32))) {
-		dprintk(CVP_ERR, "%s: Incorrect offset in cmd %d\n", __func__, offset);
-		rc = -EINVAL;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (!core) {
+		dprintk(CVP_ERR, "%s: core is NULL", __func__);
+		return -EINVAL;
+	}
+
+	inst = cvp_get_inst_validate(core, inst);
+	if (!inst)
+		return -ECONNRESET;
+
+	if (inst->state == MSM_CVP_CORE_INVALID) {
+		dprintk(CVP_ERR, "sess %pK INVALID reject new HFIs\n", inst);
+		rc = -ECONNRESET;
 		goto exit;
 	}
-	override = get_pkt_fenceoverride((struct cvp_hal_session_cmd_pkt*)in_pkt);
-
-	dprintk(CVP_SYNX, "%s:Fence Override is %d\n",__func__, override);
-	dprintk(CVP_SYNX, "%s:Kernel Fence is %d\n", __func__, cvp_kernel_fence_enabled);
-
 	q = &inst->fence_cmd_queue;
 
 	mutex_lock(&q->lock);
@@ -604,130 +787,88 @@ static int cvp_populate_fences( struct eva_kmd_hfi_packet *in_pkt,
 	mutex_unlock(&q->lock);
 
 	if (mode == OP_DRAINING) {
-		dprintk(CVP_WARN, "%s: flush in progress\n", __func__);
+		dprintk(CVP_SYNX, "%s: flush in progress\n", __func__);
 		rc = -EBUSY;
 		goto exit;
 	}
 
-	rc = cvp_alloc_fence_data((&f), cmd_hdr->size);
-	if (rc) {
-		dprintk(CVP_ERR,"%s: Failed to alloc fence data", __func__);
+	in_offset = arg->buf_offset;
+	in_buf_num = arg->buf_num;
+
+	fence_pkt = &arg->data.hfi_fence_pkt;
+	pkt = (struct cvp_hfi_cmd_session_hdr *)&fence_pkt->pkt_data;
+	idx = get_pkt_index((struct cvp_hal_session_cmd_pkt *)pkt);
+
+	if (idx < 0 ||
+		(pkt->size > MAX_HFI_FENCE_OFFSET * sizeof(unsigned int))) {
+		dprintk(CVP_ERR, "%s incorrect packet %d %#x\n", __func__,
+				pkt->size, pkt->packet_type);
+		goto exit;
+	} else {
+		is_config_pkt = cvp_hfi_defs[idx].is_config_pkt;
+	}
+
+	if (in_offset && in_buf_num) {
+		offset = in_offset;
+		buf_num = in_buf_num;
+	}
+
+	if (!is_buf_param_valid(buf_num, offset)) {
+		dprintk(CVP_ERR, "Incorrect buf num and offset in cmd\n");
 		goto exit;
 	}
 
-	f->type = cmd_hdr->packet_type;
+	if (is_config_pkt)
+		pr_info(CVP_DBG_TAG "inst %pK config %s\n", "pkt",
+			inst, cvp_hfi_defs[idx].name);
+
+	rc = msm_cvp_map_frame(inst, (struct eva_kmd_hfi_packet *)pkt, offset,
+				buf_num);
+	if (rc)
+		goto exit;
+
+	rc = cvp_alloc_fence_data(&f, pkt->size);
+	if (rc)
+		goto exit;
+
+	f->type = cvp_hfi_defs[idx].type;
 	f->mode = OP_NORMAL;
-	f->signature = 0xFEEDFACE;
-	f->num_fences = 0;
-	f->output_index = 0;
-	buf_offset = offset;
 
-	if (cvp_kernel_fence_enabled == 0)
-	{
-		goto soc_fence;
-	}
-	else if (cvp_kernel_fence_enabled == 1)
-	{
-		goto kernel_fence;
-	}
-	else if (cvp_kernel_fence_enabled == 2)
-	{
-		if (override == true)
-			goto kernel_fence;
-		else if (override == false)
-			goto soc_fence;
-		else
-		{
-			dprintk(CVP_ERR, "%s: invalid params", __func__);
-			rc = -EINVAL;
-			goto free_exit;
-		}
-	}
-	else
-	{
-		dprintk(CVP_ERR, "%s: invalid params", __func__);
-		rc = -EINVAL;
-		goto free_exit;
+	synx_pkt = &arg->data.hfi_synx_pkt;
+	if (synx_pkt->fence_data[0] != 0xFEEDFACE) {
+		dprintk(CVP_ERR, "%s deprecated synx path\n", __func__);
+		cvp_free_fence_data(f);
+		msm_cvp_unmap_frame(inst, pkt->client_data.kdata);
+		goto exit;
+	} else {
+		kfc = &synx_pkt->fc;
+		fence = (u32 *)&kfc->fences;
+		f->frame_id = kfc->frame_id;
+		f->signature = 0xFEEDFACE;
+		f->num_fences = kfc->num_fences;
+		f->output_index = kfc->output_index;
 	}
 
-soc_fence:
-	for (i = 0; i < num; i++) {
-		buf = (struct cvp_buf_type*)&in_pkt->pkt_data[buf_offset];
-		buf_offset += sizeof(*buf) >> 2;
-
-		if (buf->input_handle || buf->output_handle) {
-			f->num_fences++;
-			if (buf->input_handle)
-				f->output_index++;
-		}
-	}
-	f->signature = 0xB0BABABE;
-	if (f->num_fences)
-		goto fence_cmd_queue;
-
-	goto free_exit;
-
-
-kernel_fence:
-	/* First pass to find INPUT synx handles */
-	for (i = 0; i < num; i++) {
-		buf = (struct cvp_buf_type *)&in_pkt->pkt_data[buf_offset];
-		buf_offset += sizeof(*buf) >> 2;
-
-		if (buf->input_handle) {
-			/* Check fence_type? */
-			fences[f->num_fences].h_synx = buf->input_handle;
-			f->num_fences++;
-			buf->fence_type &= ~INPUT_FENCE_BITMASK;
-			buf->input_handle = 0;
-			total_fence_count++;
-		}
-		if (buf->output_handle)
-			total_fence_count++;
-	}
-	if (total_fence_count > MAX_HFI_FENCE_SIZE) {
-		dprintk(CVP_ERR, "Invalid total_fence_count %d\n", total_fence_count);
-		rc = -EINVAL;
-		goto free_exit;
-	}
-	f->output_index = f->num_fences;
-
-	dprintk(CVP_SYNX, "%s:Input Fence passed - Number of Fences is %d\n",
-			__func__, f->num_fences);
-
-	/*
-	 * Second pass to find OUTPUT synx handle
-	 * If no of fences is 0 dont execute the below portion until line 911, return 0
-	 */
-	buf_offset = offset;
-	for (i = 0; i < num; i++) {
-		buf = (struct cvp_buf_type*)&in_pkt->pkt_data[buf_offset];
-		buf_offset += sizeof(*buf) >> 2;
-
-		if (buf->output_handle) {
-			/* Check fence_type? */
-			fences[f->num_fences].h_synx = buf->output_handle;
-			f->num_fences++;
-			buf->fence_type &= ~OUTPUT_FENCE_BITMASK;
-			buf->output_handle = 0;
-		}
-	}
-	dprintk(CVP_SYNX, "%s:Output Fence passed - Number of Fences is %d\n",
-			__func__, f->num_fences);
-
-	if (f->num_fences == 0)
-		goto free_exit;
-
-	rc = inst->core->synx_ftbl->cvp_import_synx(inst, f, (u32*)fences);
-	if (rc) {
-		dprintk(CVP_ERR,"%s: Failed to import fences", __func__);
-		goto free_exit;
+	if (f->num_fences >= (MAX_HFI_FENCE_SIZE / 2)) {
+		dprintk(CVP_ERR, "%s: Max number of fences exceeded! Max number supported: %d",
+				__func__, (MAX_HFI_FENCE_SIZE / 2));
+		cvp_free_fence_data(f);
+		msm_cvp_unmap_frame(inst, pkt->client_data.kdata);
+		goto exit;
 	}
 
-fence_cmd_queue:
-	fence_cnt = f->num_fences;
-	memcpy(f->pkt, cmd_hdr, cmd_hdr->size);
+	dprintk(CVP_SYNX, "%s: frameID %llu ktid %llu\n",
+			__func__, f->frame_id, pkt->client_data.kdata);
+
+	memcpy(f->pkt, pkt, pkt->size);
+
 	f->pkt->client_data.kdata |= FENCE_BIT;
+
+	rc = inst->core->synx_ftbl->cvp_import_synx(inst, f, fence);
+	if (rc) {
+		kfree(f);
+		goto exit;
+	}
 
 	mutex_lock(&q->lock);
 	list_add_tail(&f->list, &inst->fence_cmd_queue.wait_list);
@@ -735,118 +876,8 @@ fence_cmd_queue:
 
 	wake_up(&inst->fence_cmd_queue.wq);
 
-	return fence_cnt;
-
-free_exit:
-	cvp_free_fence_data(f);
 exit:
-	CVPKERNEL_ATRACE_END("cvp_populate_fences");
-	return rc;
-}
-
-
-static int cvp_enqueue_pkt(struct msm_cvp_inst* inst,
-	struct eva_kmd_hfi_packet *in_pkt,
-	unsigned int in_offset,
-	unsigned int in_buf_num)
-{
-	struct cvp_hfi_ops *ops_tbl;
-	struct cvp_hfi_cmd_session_hdr *cmd_hdr;
-	int pkt_type, rc = 0, i = 0;
-	enum buf_map_type map_type;
-	uint32_t *fd_arr = NULL;
-	unsigned int offset = 0;
-	struct cvp_buf_type *buf;
-
-	CVPKERNEL_ATRACE_BEGIN("cvp_enqueue_pkt");
-
-	ops_tbl = inst->core->dev_ops;
-
-	pkt_type = in_pkt->pkt_data[1];
-	map_type = cvp_find_map_type(pkt_type);
-
-	cmd_hdr = (struct cvp_hfi_cmd_session_hdr *)in_pkt;
-	/* The kdata will be overriden by transaction ID if the cmd has buf */
-	cmd_hdr->client_data.kdata = 0;
-	dprintk(CVP_CMD, "%s: "
-		"pkt_type %08x sess_id %08x trans_id %u ktid %llu\n",
-		__func__, cmd_hdr->packet_type,
-		cmd_hdr->session_id,
-		cmd_hdr->client_data.transaction_id,
-		cmd_hdr->client_data.kdata & (FENCE_BIT - 1));
-
-	if (map_type == MAP_PERSIST) {
-		fd_arr = vmalloc(sizeof(uint32_t) * in_buf_num);
-		if (!fd_arr) {
-			dprintk(CVP_ERR, "%s: fd array allocation failed\n", __func__);
-			rc = -ENOMEM;
-			goto exit;
-		} else {
-			memset((void *)fd_arr, -1, sizeof(uint32_t) * in_buf_num);
-		}
-		rc = msm_cvp_map_user_persist(inst, in_pkt, in_offset, in_buf_num, fd_arr);
-	} else if (map_type == UNMAP_PERSIST) {
-		rc = msm_cvp_unmap_user_persist(inst, in_pkt, in_offset, in_buf_num);
-	} else {
-		rc = msm_cvp_map_frame(inst, in_pkt, in_offset, in_buf_num);
-	}
-
-	if (rc)
-		goto exit;
-
-	rc = cvp_populate_fences(in_pkt, in_offset, in_buf_num, inst);
-	if (rc == 0) {
-		CVPKERNEL_ATRACE_BEGIN(" call_hfi_op  -- session_send");
-		rc = call_hfi_op(ops_tbl, session_send, (void *)inst->session,
-			in_pkt);
-		CVPKERNEL_ATRACE_END(" call_hfi_op  -- session_send");
-		if (rc) {
-			dprintk(CVP_ERR,"%s: Failed in call_hfi_op %d, %x\n",
-					__func__, in_pkt->pkt_data[0],
-					in_pkt->pkt_data[1]);
-			if (map_type == MAP_FRAME) {
-				msm_cvp_unmap_frame(inst, cmd_hdr->client_data.kdata);
-			} else if (map_type == MAP_PERSIST) {
-				offset = in_offset;
-				for (i = 0; i < in_buf_num; i++) {
-					// Update the in_pkt s.t iova is replaced back with fd
-					buf = (struct cvp_buf_type *)&in_pkt->pkt_data[offset];
-					offset += sizeof(*buf) >> 2;
-					if (!buf->size || fd_arr[i] < 0)
-						continue;
-					buf->fd = fd_arr[i];
-				}
-				rc = msm_cvp_unmap_user_persist(inst,
-						in_pkt, in_offset, in_buf_num);
-			}
-		}
-	} else if (rc > 0) {
-		dprintk(CVP_SYNX, "Going fenced path\n");
-		rc = 0;
-	} else {
-		dprintk(CVP_ERR,"%s: Failed to populate fences\n",
-			__func__);
-		if (map_type == MAP_FRAME) {
-			msm_cvp_unmap_frame(inst, cmd_hdr->client_data.kdata);
-		} else if (map_type == MAP_PERSIST) {
-			offset = in_offset;
-			for (i = 0; i < in_buf_num; i++) {
-				// Update the in_pkt s.t iova is replaced back with fd
-				buf = (struct cvp_buf_type *)&in_pkt->pkt_data[offset];
-				offset += sizeof(*buf) >> 2;
-				if (!buf->size || fd_arr[i] < 0)
-					continue;
-				buf->fd = fd_arr[i];
-			}
-			rc = msm_cvp_unmap_user_persist(inst,
-					in_pkt, in_offset, in_buf_num);
-		}
-	}
-
-exit:
-	CVPKERNEL_ATRACE_END("cvp_enqueue_pkt");
-	if (map_type == MAP_PERSIST)
-		vfree(fd_arr);
+	cvp_put_inst(inst);
 	return rc;
 }
 
@@ -857,151 +888,287 @@ static inline int div_by_1dot5(unsigned int a)
 	return (unsigned int) i/3;
 }
 
+static inline int max_3(unsigned int a, unsigned int b, unsigned int c)
+{
+	return (a >= b) ? ((a >= c) ? a : c) : ((b >= c) ? b : c);
+}
+
+static bool is_subblock_profile_existed(struct msm_cvp_inst *inst)
+{
+	return (inst->prop.od_cycles ||
+			inst->prop.mpu_cycles ||
+			inst->prop.fdu_cycles ||
+			inst->prop.ica_cycles);
+}
+
+static void aggregate_power_update(struct msm_cvp_core *core,
+	struct cvp_power_level *nrt_pwr,
+	struct cvp_power_level *rt_pwr,
+	unsigned int max_clk_rate)
+{
+	struct msm_cvp_inst *inst;
+	int i;
+	unsigned long fdu_sum[2] = {0}, od_sum[2] = {0}, mpu_sum[2] = {0};
+	unsigned long ica_sum[2] = {0}, fw_sum[2] = {0};
+	unsigned long op_fdu_max[2] = {0}, op_od_max[2] = {0};
+	unsigned long op_mpu_max[2] = {0}, op_ica_max[2] = {0};
+	unsigned long op_fw_max[2] = {0}, bw_sum[2] = {0}, op_bw_max[2] = {0};
+	core->dyn_clk.sum_fps[HFI_HW_FDU] = 0;
+	core->dyn_clk.sum_fps[HFI_HW_MPU] = 0;
+	core->dyn_clk.sum_fps[HFI_HW_OD]  = 0;
+	core->dyn_clk.sum_fps[HFI_HW_ICA] = 0;
+
+	list_for_each_entry(inst, &core->instances, list) {
+		if (inst->state == MSM_CVP_CORE_INVALID ||
+			inst->state == MSM_CVP_CORE_UNINIT ||
+			!is_subblock_profile_existed(inst))
+			continue;
+		if (inst->prop.priority <= CVP_RT_PRIO_THRESHOLD) {
+			/* Non-realtime session use index 0 */
+			i = 0;
+		} else {
+			i = 1;
+		}
+		dprintk(CVP_PROF, "pwrUpdate fdu %u od %u mpu %u ica %u\n",
+			inst->prop.fdu_cycles,
+			inst->prop.od_cycles,
+			inst->prop.mpu_cycles,
+			inst->prop.ica_cycles);
+
+		dprintk(CVP_PROF, "pwrUpdate fw %u fdu_o %u od_o %u mpu_o %u\n",
+			inst->prop.fw_cycles,
+			inst->prop.fdu_op_cycles,
+			inst->prop.od_op_cycles,
+			inst->prop.mpu_op_cycles);
+
+		dprintk(CVP_PROF, "pwrUpdate ica_o %u fw_o %u bw %u bw_o %u\n",
+			inst->prop.ica_op_cycles,
+			inst->prop.fw_op_cycles,
+			inst->prop.ddr_bw,
+			inst->prop.ddr_op_bw);
+
+		fdu_sum[i] += inst->prop.fdu_cycles;
+		od_sum[i] += inst->prop.od_cycles;
+		mpu_sum[i] += inst->prop.mpu_cycles;
+		ica_sum[i] += inst->prop.ica_cycles;
+		fw_sum[i] += inst->prop.fw_cycles;
+		op_fdu_max[i] =
+			(op_fdu_max[i] >= inst->prop.fdu_op_cycles) ?
+			op_fdu_max[i] : inst->prop.fdu_op_cycles;
+		op_od_max[i] =
+			(op_od_max[i] >= inst->prop.od_op_cycles) ?
+			op_od_max[i] : inst->prop.od_op_cycles;
+		op_mpu_max[i] =
+			(op_mpu_max[i] >= inst->prop.mpu_op_cycles) ?
+			op_mpu_max[i] : inst->prop.mpu_op_cycles;
+		op_ica_max[i] =
+			(op_ica_max[i] >= inst->prop.ica_op_cycles) ?
+			op_ica_max[i] : inst->prop.ica_op_cycles;
+		op_fw_max[i] =
+			(op_fw_max[i] >= inst->prop.fw_op_cycles) ?
+			op_fw_max[i] : inst->prop.fw_op_cycles;
+		bw_sum[i] += inst->prop.ddr_bw;
+		op_bw_max[i] =
+			(op_bw_max[i] >= inst->prop.ddr_op_bw) ?
+			op_bw_max[i] : inst->prop.ddr_op_bw;
+
+		dprintk(CVP_PWR, "%s:%d - fps fdu %d mpu %d od %d ica %d\n",
+			__func__, __LINE__,
+			inst->prop.fps[HFI_HW_FDU], inst->prop.fps[HFI_HW_MPU],
+			inst->prop.fps[HFI_HW_OD], inst->prop.fps[HFI_HW_ICA]);
+		core->dyn_clk.sum_fps[HFI_HW_FDU] += inst->prop.fps[HFI_HW_FDU];
+		core->dyn_clk.sum_fps[HFI_HW_MPU] += inst->prop.fps[HFI_HW_MPU];
+		core->dyn_clk.sum_fps[HFI_HW_OD] += inst->prop.fps[HFI_HW_OD];
+		core->dyn_clk.sum_fps[HFI_HW_ICA] += inst->prop.fps[HFI_HW_ICA];
+		dprintk(CVP_PWR, "%s:%d - sum_fps fdu %d mpu %d od %d ica %d\n",
+			__func__, __LINE__,
+			core->dyn_clk.sum_fps[HFI_HW_FDU],
+			core->dyn_clk.sum_fps[HFI_HW_MPU],
+			core->dyn_clk.sum_fps[HFI_HW_OD],
+			core->dyn_clk.sum_fps[HFI_HW_ICA]);
+	}
+
+	for (i = 0; i < 2; i++) {
+		fdu_sum[i] = max_3(fdu_sum[i], od_sum[i], mpu_sum[i]);
+		fdu_sum[i] = max_3(fdu_sum[i], ica_sum[i], fw_sum[i]);
+
+		op_fdu_max[i] = max_3(op_fdu_max[i], op_od_max[i],
+			op_mpu_max[i]);
+		op_fdu_max[i] = max_3(op_fdu_max[i],
+			op_ica_max[i], op_fw_max[i]);
+		op_fdu_max[i] =
+			(op_fdu_max[i] > max_clk_rate) ?
+			max_clk_rate : op_fdu_max[i];
+		bw_sum[i] = (bw_sum[i] >= op_bw_max[i]) ?
+			bw_sum[i] : op_bw_max[i];
+	}
+
+	nrt_pwr->core_sum += fdu_sum[0];
+	nrt_pwr->op_core_sum = (nrt_pwr->op_core_sum >= op_fdu_max[0]) ?
+			nrt_pwr->op_core_sum : op_fdu_max[0];
+	nrt_pwr->bw_sum += bw_sum[0];
+	rt_pwr->core_sum += fdu_sum[1];
+	rt_pwr->op_core_sum = (rt_pwr->op_core_sum >= op_fdu_max[1]) ?
+			rt_pwr->op_core_sum : op_fdu_max[1];
+	rt_pwr->bw_sum += bw_sum[1];
+}
+
+/**
+ * adjust_bw_freqs(): calculate CVP clock freq and bw required to sustain
+ * required use case.
+ * Bandwidth vote will be best-effort, not returning error if the request
+ * b/w exceeds max limit.
+ * Clock vote from non-realtime sessions will be best effort, not returning
+ * error if the aggreated session clock request exceeds max limit.
+ * Clock vote from realtime session will be hard request. If aggregated
+ * session clock request exceeds max limit, the function will return
+ * error.
+ *
+ * Ensure caller acquires clk_lock!
+ */
+static int adjust_bw_freqs(void)
+{
+	struct msm_cvp_core *core;
+	struct iris_hfi_device *hdev;
+	struct bus_info *bus = NULL;
+	struct clock_set *clocks;
+	struct clock_info *cl;
+	struct allowed_clock_rates_table *tbl = NULL;
+	unsigned int tbl_size;
+	unsigned int cvp_min_rate, cvp_max_rate, max_bw = 0, min_bw = 0;
+	struct cvp_power_level rt_pwr = {0}, nrt_pwr = {0};
+	unsigned long tmp, core_sum, op_core_sum, bw_sum;
+	int i, rc = 0, bus_count = 0;
+	unsigned long ctrl_freq;
+
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+
+	hdev = core->device->hfi_device_data;
+	clocks = &core->resources.clock_set;
+	cl = &clocks->clock_tbl[clocks->count - 1];
+	tbl = core->resources.allowed_clks_tbl;
+	tbl_size = core->resources.allowed_clks_tbl_size;
+	cvp_min_rate = tbl[0].clock_rate;
+	cvp_max_rate = tbl[tbl_size - 1].clock_rate;
+
+	for (bus_count = 0; bus_count < core->resources.bus_set.count; bus_count++) {
+		if (!strcmp(core->resources.bus_set.bus_tbl[bus_count].name, "cvp-ddr")) {
+			bus = &core->resources.bus_set.bus_tbl[bus_count];
+			max_bw = bus->range[1];
+			min_bw = max_bw/10;
+		}
+	}
+	if (!bus) {
+		dprintk(CVP_ERR, "bus node is NULL for cvp-ddr\n");
+		return -EINVAL;
+	}
+
+	aggregate_power_update(core, &nrt_pwr, &rt_pwr, cvp_max_rate);
+	dprintk(CVP_PROF, "PwrUpdate nrt %u %u rt %u %u\n",
+		nrt_pwr.core_sum, nrt_pwr.op_core_sum,
+		rt_pwr.core_sum, rt_pwr.op_core_sum);
+
+	if (rt_pwr.core_sum > cvp_max_rate) {
+		dprintk(CVP_WARN, "%s clk vote out of range %lld\n",
+			__func__, rt_pwr.core_sum);
+		return -ENOTSUPP;
+	}
+
+	core_sum = rt_pwr.core_sum + nrt_pwr.core_sum;
+	op_core_sum = (rt_pwr.op_core_sum >= nrt_pwr.op_core_sum) ?
+		rt_pwr.op_core_sum : nrt_pwr.op_core_sum;
+
+	core_sum = (core_sum >= op_core_sum) ?
+		core_sum : op_core_sum;
+
+	if (core_sum > cvp_max_rate) {
+		core_sum = cvp_max_rate;
+	} else  if (core_sum <= cvp_min_rate) {
+		core_sum = cvp_min_rate;
+	} else {
+		for (i = 1; i < tbl_size; i++)
+			if (core_sum <= tbl[i].clock_rate)
+				break;
+		core_sum = tbl[i].clock_rate;
+	}
+
+	bw_sum = rt_pwr.bw_sum + nrt_pwr.bw_sum;
+	bw_sum = bw_sum >> 10;
+	bw_sum = (bw_sum > max_bw) ? max_bw : bw_sum;
+	bw_sum = (bw_sum < min_bw) ? min_bw : bw_sum;
+
+	dprintk(CVP_PROF, "%s %lld %lld\n", __func__,
+		core_sum, bw_sum);
+	if (!cl->has_scaling) {
+		dprintk(CVP_ERR, "Cannot scale CVP clock\n");
+		return -EINVAL;
+	}
+
+	tmp = core->curr_freq;
+	core->curr_freq = core_sum;
+	core->orig_core_sum = core_sum;
+	rc = msm_cvp_set_clocks(core);
+	if (rc) {
+		dprintk(CVP_ERR,
+			"Failed to set clock rate %u %s: %d %s\n",
+			core_sum, cl->name, rc, __func__);
+		core->curr_freq = tmp;
+		return rc;
+	}
+
+	ctrl_freq = (core->curr_freq*3)>>1;
+	core->dyn_clk.conf_freq = core->curr_freq;
+	for (i = 0; i < HFI_MAX_HW_THREADS; ++i) {
+		core->dyn_clk.hi_ctrl_lim[i] = core->dyn_clk.sum_fps[i] ?
+			ctrl_freq/core->dyn_clk.sum_fps[i] : 0;
+		core->dyn_clk.lo_ctrl_lim[i] =
+			core->dyn_clk.hi_ctrl_lim[i];
+	}
+
+	hdev->clk_freq = core->curr_freq;
+	rc = msm_cvp_set_bw(bus, bw_sum);
+
+	return rc;
+}
+
+int msm_cvp_update_power(struct msm_cvp_inst *inst)
+{
+	int rc = 0;
+	struct msm_cvp_core *core;
+	struct msm_cvp_inst *s;
+
+	if (!inst) {
+		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
+		return -EINVAL;
+	}
+
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (!core) {
+		dprintk(CVP_ERR, "%s: core is NULL", __func__);
+		return -EINVAL;
+	}
+
+	s = cvp_get_inst_validate(core, inst);
+	if (!s)
+		return -ECONNRESET;
+
+	mutex_lock(&core->clk_lock);
+	rc = adjust_bw_freqs();
+	mutex_unlock(&core->clk_lock);
+	cvp_put_inst(s);
+
+	return rc;
+}
+
 int msm_cvp_session_delete(struct msm_cvp_inst *inst)
 {
 	return 0;
 }
 
-#ifdef CVP_TZ
-static void msm_cvp_secure_concurrency_stop(struct msm_cvp_inst *inst,
-		enum cvp_session_state sess_state)
-{
-	struct cvp_hfi_ops *ops_tbl;
-	struct msm_cvp_core *core = NULL;
-	int stop_status = 0;
-	enum cvp_session_errorcode sess_ecode;
-	unsigned long flags = 0;
-	u64 ktid;
-
-	dprintk(CVP_WARN,
-		"Tear EVA secure sess, create secure CAM sess\n");
-	core = inst->core;
-	if (sess_state != SECURE_SESSION_ERROR) {
-		ops_tbl = core->dev_ops;
-		ktid = atomic64_inc_return(&inst->core->kernel_trans_id);
-		ktid &= (FENCE_BIT - 1);
-		stop_status = call_hfi_op(ops_tbl, session_stop,
-			(void *)inst->session, ktid);
-		if (stop_status)
-			dprintk(CVP_WARN,
-				"%s: stop session failed\n",
-				__func__, stop_status);
-		else {
-			//unlock mutex while waiting for stop response
-			//As core lock is used elsewhere.
-			mutex_unlock(&core->lock);
-			stop_status = wait_for_sess_signal_receipt(
-				inst,
-				HAL_SESSION_STOP_DONE);
-			if (stop_status) {
-				dprintk(CVP_WARN,
-					"%s: wait sess_stop fail rc %d\n",
-					__func__, stop_status);
-			}
-			//lock it back again.
-			mutex_lock(&core->lock);
-		}
-		//UMD to be informed irrespective of stop status to skip cmds from stale session
-		sess_state = SECURE_SESSION_ERROR;
-		sess_ecode = EVA_SECURE_SESSION_ERROR;
-		inst->session_error_code = (sess_state << 28) |
-			(sess_ecode << 16);
-		spin_lock_irqsave(&inst->event_handler.lock,
-			flags);
-		inst->event_handler.event = EVA_EVENT;
-		spin_unlock_irqrestore(
-			&inst->event_handler.lock,
-			flags);
-		wake_up_all(&inst->event_handler.wq);
-	} else {
-		dprintk(CVP_SESS,
-			"Session already stopped\n");
-	}
-}
-#endif
-
-static int msm_cvp_secure_sess_check(struct msm_cvp_inst *inst)
-{
-	int rc = 0;
-#ifdef CVP_TZ
-	struct msm_cvp_core *core = NULL;
-	struct msm_cvp_inst *active_inst = NULL;
-	enum cvp_session_state s_state;
-
-	if (!inst || !inst->core)
-		return -EINVAL;
-
-	if (inst->prop.is_secure) {
-		if (inst->prop.type == HFI_SESSION_CV) {
-			dprintk(CVP_WARN,
-				"Secure CV, failing create session");
-			rc = -EINVAL;
-			goto exit;
-		} else {
-			core = inst->core;
-			mutex_lock(&core->lock);
-			list_for_each_entry(active_inst, &core->instances, list) {
-				if (active_inst->prop.is_secure) {
-					s_state = (0xF0000000 &
-						active_inst->session_error_code) >> 28;
-					dprintk(CVP_SESS, "%s: s_state is %d\n",
-						__func__, s_state);
-					if (s_state == SECURE_SESSION_ERROR) {
-						dprintk(CVP_SESS,
-							"Invalid secure session");
-						continue;
-					}
-
-					if (inst->prop.type == active_inst->prop.type) {
-						dprintk(CVP_SESS,
-							"Allow new sess create, type %d\n",
-							inst->prop.type);
-						break;
-					} else if (inst->prop.type == HFI_SESSION_CV &&
-						active_inst->prop.type == HFI_SESSION_DMM) {
-						dprintk(CVP_WARN,
-							"Skip EVA secure, active secure CAM sess");
-						rc = -EINVAL;
-						break;
-					} else if (inst->prop.type == HFI_SESSION_DMM &&
-						active_inst->prop.type == HFI_SESSION_CV) {
-						msm_cvp_secure_concurrency_stop(active_inst,
-										s_state);
-					}
-				}
-			}
-			mutex_unlock(&core->lock);
-
-			if (rc == 0) {
-				dprintk(CVP_CORE, "Calling TZ SID begin with secure flag %d",
-					inst->prop.is_secure);
-				if (inst->prop.type == HFI_SESSION_CV) {
-					dprintk(CVP_CORE, "Calling TZ SID for OF");
-					__tzbsp_set_cvp_state(TZ_SUBSYS_STATE_SID_EVA);
-				} else if (inst->prop.type == HFI_SESSION_DMM) {
-					dprintk(CVP_CORE, "Calling TZ SID for DMM ");
-					__tzbsp_set_cvp_state(TZ_SUBSYS_STATE_SID_CAMERA);
-				}
-				dprintk(CVP_CORE, "Calling TZ SID end ");
-			}
-		}
-	}
-exit:
-#endif
-	return rc;
-}
-
 int msm_cvp_session_create(struct msm_cvp_inst *inst)
 {
-	int rc = 0, rc1 = 0;
+	int rc = 0;
 	struct cvp_session_queue *sq;
-	u32 instance_count;
-
-	struct msm_cvp_core *core = NULL;
-
-	core = cvp_driver->cvp_core;
-
-	CVPKERNEL_ATRACE_BEGIN("msm_cvp_session_create");
 
 	if (!inst || !inst->core)
 		return -EINVAL;
@@ -1017,34 +1184,11 @@ int msm_cvp_session_create(struct msm_cvp_inst *inst)
 		return -EINVAL;
 	}
 
-	if (msm_cvp_check_for_inst_overload(inst->core, &rc)) {
-		dprintk(CVP_ERR, "Instance num reached Max, rejecting session");
-		mutex_lock(&core->lock);
-		list_for_each_entry(inst, &core->instances, list)
-			cvp_print_inst(CVP_ERR, inst);
-		mutex_unlock(&core->lock);
-		return -ENOSPC;
-	}
-
 	rc = msm_cvp_comm_try_state(inst, MSM_CVP_OPEN_DONE);
 	if (rc) {
 		dprintk(CVP_ERR,
 			"Failed to move instance to open done state\n");
-		if (msm_cvp_check_for_inst_overload(core, &instance_count)) {
-			dprintk(CVP_ERR, "Instance num reached Max, rejecting session");
-			mutex_lock(&core->lock);
-			list_for_each_entry(inst, &core->instances, list)
-				cvp_print_inst(CVP_ERR, inst);
-			mutex_unlock(&core->lock);
-		}
-		goto fail_create;
-	}
-
-	rc = msm_cvp_secure_sess_check(inst);
-	if (rc) {
-		dprintk(CVP_WARN,
-			"%s: Failed to create session\n", __func__);
-		goto fail_create;
+		goto fail_init;
 	}
 
 	rc = cvp_comm_set_arp_buffers(inst);
@@ -1059,14 +1203,8 @@ int msm_cvp_session_create(struct msm_cvp_inst *inst)
 	spin_lock(&sq->lock);
 	sq->state = QUEUE_ACTIVE;
 	spin_unlock(&sq->lock);
-	CVPKERNEL_ATRACE_END("msm_cvp_session_create");
-	return rc;
 
 fail_init:
-	rc1 = msm_cvp_comm_try_state(inst, MSM_CVP_CLOSE_DONE);
-	if (rc1)
-		dprintk(CVP_ERR, "%s: close failed\n", __func__);
-fail_create:
 	return rc;
 }
 
@@ -1091,9 +1229,27 @@ static int cvp_fence_thread_start(struct msm_cvp_inst *inst)
 	struct task_struct *thread;
 	struct cvp_fence_queue *q;
 	struct cvp_session_queue *sq;
+	struct msm_cvp_core *core = NULL;
 
-	if (!inst->prop.fthread_nr)
+	if (!inst) {
+		dprintk(CVP_ERR, "%s: invalid inst param\n", __func__);
+		return -EINVAL;
+	}
+
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (!core) {
+		dprintk(CVP_ERR, "%s: core is NULL", __func__);
+		return -EINVAL;
+	}
+
+	inst = cvp_get_inst_validate(core, inst);
+	if (!inst)
+		return -EINVAL;
+
+	if (!inst->prop.fthread_nr) {
+		cvp_put_inst(inst);
 		return 0;
+	}
 
 	q = &inst->fence_cmd_queue;
 	mutex_lock(&q->lock);
@@ -1101,7 +1257,7 @@ static int cvp_fence_thread_start(struct msm_cvp_inst *inst)
 	mutex_unlock(&q->lock);
 
 	for (i = 0; i < inst->prop.fthread_nr; ++i) {
-		if (!cvp_get_inst_validate(inst->core, inst)) {
+		if (!cvp_get_inst_validate(core, inst)) {
 			rc = -ECONNRESET;
 			goto exit;
 		}
@@ -1127,6 +1283,7 @@ exit:
 		mutex_unlock(&q->lock);
 		wake_up_all(&q->wq);
 	}
+	cvp_put_inst(inst);
 	return rc;
 }
 
@@ -1155,21 +1312,11 @@ static int cvp_fence_thread_stop(struct msm_cvp_inst *inst)
 	return 0;
 }
 
-int msm_cvp_session_start(struct msm_cvp_inst *inst,
+static int msm_cvp_session_start(struct msm_cvp_inst *inst,
 		struct eva_kmd_arg *arg)
 {
 	struct cvp_session_queue *sq;
-	struct cvp_hfi_ops *ops_tbl;
-	int rc;
-	enum queue_state old_state;
-	u64 ktid;
-
-	CVPKERNEL_ATRACE_BEGIN("msm_cvp_session_start");
-
-	if (!inst || !inst->core) {
-		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
-		return -EINVAL;
-	}
+	struct cvp_hfi_device *hdev;
 
 	sq = &inst->session_queue;
 	spin_lock(&sq->lock);
@@ -1177,231 +1324,47 @@ int msm_cvp_session_start(struct msm_cvp_inst *inst,
 		dprintk(CVP_ERR, "session start failed queue not empty%d\n",
 			sq->msg_count);
 		spin_unlock(&sq->lock);
-		rc = -EINVAL;
-		goto exit;
+		return -EINVAL;
 	}
-	old_state = sq->state;
 	sq->state = QUEUE_START;
 	spin_unlock(&sq->lock);
 
-	ops_tbl = inst->core->dev_ops;
 	if (inst->prop.type == HFI_SESSION_FD
 		|| inst->prop.type == HFI_SESSION_DMM) {
 		spin_lock(&inst->core->resources.pm_qos.lock);
 		inst->core->resources.pm_qos.off_vote_cnt++;
 		spin_unlock(&inst->core->resources.pm_qos.lock);
-		call_hfi_op(ops_tbl, pm_qos_update, ops_tbl->hfi_device_data);
+		hdev = inst->core->device;
+		call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data);
 	}
-	/*
-	 * cvp_fence_thread_start will increment reference to instance.
-	 * It guarantees the EVA session won't be deleted. Use of session
-	 * functions, such as session_start requires the session to be valid.
-	 */
-	rc = cvp_fence_thread_start(inst);
-	if (rc)
-		goto restore_state;
-
-	/* Send SESSION_START command */
-	ktid = atomic64_inc_return(&inst->core->kernel_trans_id);
-	ktid &= (FENCE_BIT - 1);
-	rc = call_hfi_op(ops_tbl, session_start, (void *)inst->session, ktid);
-	if (rc) {
-		dprintk(CVP_WARN, "%s: session start failed rc %d\n",
-				__func__, rc);
-		goto stop_thread;
-	}
-
-	/* Wait for FW response */
-	rc = wait_for_sess_signal_receipt(inst, HAL_SESSION_START_DONE);
-	if (rc) {
-		dprintk(CVP_WARN, "%s: wait for signal failed, rc %d\n",
-				__func__, rc);
-		goto stop_thread;
-	}
-
-	pr_info_ratelimited(CVP_PID_TAG "session %llx (%#x) started\n",
-		current->pid, current->tgid, "sess", inst, inst->sess_id);
-	CVPKERNEL_ATRACE_END("msm_cvp_session_start");
-
-	return 0;
-
-stop_thread:
-	cvp_fence_thread_stop(inst);
-restore_state:
-	spin_lock(&sq->lock);
-	sq->state = old_state;
-	spin_unlock(&sq->lock);
-exit:
-	return rc;
+	return cvp_fence_thread_start(inst);
 }
 
-int msm_cvp_session_flush_stop(struct msm_cvp_inst *inst)
-{
-	struct cvp_session_queue *sq;
-	struct msm_cvp_inst *s;
-	struct cvp_hfi_ops *ops_tbl;
-	u64 ktid;
-	int rc;
-
-	if (!inst || !inst->core) {
-		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
-		return -EINVAL;
-	}
-
-	s = cvp_get_inst_validate(inst->core, inst);
-	if (!s)
-		return -ECONNRESET;
-
-	sq = &inst->session_queue;
-
-	spin_lock(&sq->lock);
-
-	if (sq->state == QUEUE_STOP) {
-		dprintk(CVP_WARN, "Session %llx (%#x) already stopped\n",
-			inst, inst->sess_id);
-		spin_unlock(&sq->lock);
-		rc = 0;
-		goto exit;
-	}
-
-	spin_unlock(&sq->lock);
-
-	ops_tbl = inst->core->dev_ops;
-
-	/*Flush all pending cmds for the error EVA session*/
-	pr_info_ratelimited(CVP_PID_TAG "flush stop session: %pK session_id = %#x\n",
-		current->pid, current->tgid, "sess",
-		inst, inst->sess_id);
-	rc = cvp_session_flush_all(inst);
-	if (rc) {
-		dprintk(CVP_ERR,
-			"%s: cannot flush session %llx (%#x) rc %d\n",
-			__func__, inst, inst->sess_id, rc);
-		goto stop_thread;
-	}
-
-	/* Send SESSION_STOP command */
-	ktid = atomic64_inc_return(&inst->core->kernel_trans_id);
-	ktid &= (FENCE_BIT - 1);
-	rc = call_hfi_op(ops_tbl, session_stop, (void *)inst->session, ktid);
-	if (rc) {
-		dprintk(CVP_WARN, "%s: session stop failed rc %d\n",
-				__func__, rc);
-		goto stop_thread;
-	}
-
-	/* Wait for FW response */
-	rc = wait_for_sess_signal_receipt(inst, HAL_SESSION_STOP_DONE);
-	if (rc) {
-		dprintk(CVP_WARN, "%s: wait for signal failed, rc %d and session_id = %#x\n",
-				__func__, rc, inst->sess_id);
-		goto stop_thread;
-	}
-
-stop_thread:
-	spin_lock(&sq->lock);
-	if (!rc)
-		sq->state = QUEUE_STOP;
-	else
-		sq->state = QUEUE_INVALID;
-	spin_unlock(&sq->lock);
-
-	wake_up_all(&inst->session_queue.wq);
-
-	cvp_fence_thread_stop(inst);
-
-exit:
-	cvp_put_inst(s);
-	return rc;
-}
-
-
-int msm_cvp_session_stop(struct msm_cvp_inst *inst,
+static int msm_cvp_session_stop(struct msm_cvp_inst *inst,
 		struct eva_kmd_arg *arg)
 {
 	struct cvp_session_queue *sq;
-	struct eva_kmd_session_control *sc = NULL;
-	struct msm_cvp_inst *s;
-	struct cvp_hfi_ops *ops_tbl;
-	u64 ktid;
-	int rc;
-
-	CVPKERNEL_ATRACE_BEGIN("msm_cvp_session_stop");
-
-	if (!inst || !inst->core) {
-		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
-		return -EINVAL;
-	}
-
-	if (arg)
-		sc = &arg->data.session_ctrl;
-
-	s = cvp_get_inst_validate(inst->core, inst);
-	if (!s)
-		return -ECONNRESET;
+	struct eva_kmd_session_control *sc = &arg->data.session_ctrl;
 
 	sq = &inst->session_queue;
 
 	spin_lock(&sq->lock);
-	if (sq->state == QUEUE_STOP) {
-		dprintk(CVP_WARN, "Session %llx (%#x) already stopped\n",
-			inst, inst->sess_id);
-		spin_unlock(&sq->lock);
-		rc = 0;
-		goto exit;
-	}
-	if (sq->state != QUEUE_INVALID && sq->msg_count) {
+	if (sq->msg_count) {
 		dprintk(CVP_ERR, "session stop incorrect: queue not empty%d\n",
 			sq->msg_count);
-		if (sc)
-			sc->ctrl_data[0] = sq->msg_count;
+		sc->ctrl_data[0] = sq->msg_count;
 		spin_unlock(&sq->lock);
-		rc = -EUCLEAN;
-		goto exit;
+		return -EUCLEAN;
 	}
+	sq->state = QUEUE_STOP;
 
-	pr_info_ratelimited(CVP_PID_TAG "Stop session: %pK session_id = %#x\n",
-			current->pid, current->tgid, "sess",
+	dprintk(CVP_SESS, "Stop session: %pK session_id = %d\n",
 			inst, inst->sess_id);
-	spin_unlock(&sq->lock);
-
-	ops_tbl = inst->core->dev_ops;
-
-	/* Send SESSION_STOP command */
-	ktid = atomic64_inc_return(&inst->core->kernel_trans_id);
-	ktid &= (FENCE_BIT - 1);
-	rc = call_hfi_op(ops_tbl, session_stop, (void *)inst->session, ktid);
-	if (rc) {
-		dprintk(CVP_WARN, "%s: session stop failed rc %d\n",
-				__func__, rc);
-		goto stop_thread;
-	}
-
-	/* Wait for FW response */
-	rc = wait_for_sess_signal_receipt(inst, HAL_SESSION_STOP_DONE);
-	if (rc) {
-		dprintk(CVP_WARN,
-			"%s: wait for signal failed, rc %d and session_id = %#x, retry flush_stop\n",
-			__func__, rc, inst->sess_id);
-		rc = msm_cvp_session_flush_stop(inst);
-		goto exit;
-	}
-stop_thread:
-	spin_lock(&sq->lock);
-	if (!rc)
-		sq->state = QUEUE_STOP;
-	else
-		sq->state = QUEUE_INVALID;
 	spin_unlock(&sq->lock);
 
 	wake_up_all(&inst->session_queue.wq);
 
-	cvp_fence_thread_stop(inst);
-
-exit:
-	cvp_put_inst(s);
-	CVPKERNEL_ATRACE_END("msm_cvp_session_stop");
-	return rc;
+	return cvp_fence_thread_stop(inst);
 }
 
 int msm_cvp_session_queue_stop(struct msm_cvp_inst *inst)
@@ -1419,7 +1382,7 @@ int msm_cvp_session_queue_stop(struct msm_cvp_inst *inst)
 
 	sq->state = QUEUE_STOP;
 
-	dprintk(CVP_SESS, "Stop session queue: %pK session_id = %#x\n",
+	dprintk(CVP_SESS, "Stop session queue: %pK session_id = %d\n",
 			inst, inst->sess_id);
 	spin_unlock(&sq->lock);
 
@@ -1434,7 +1397,6 @@ static int msm_cvp_session_ctrl(struct msm_cvp_inst *inst,
 	struct eva_kmd_session_control *ctrl = &arg->data.session_ctrl;
 	int rc = 0;
 	unsigned int ctrl_type;
-	CVPKERNEL_ATRACE_BEGIN("msm_cvp_session_ctrl");
 
 	ctrl_type = ctrl->ctrl_type;
 
@@ -1462,26 +1424,76 @@ static int msm_cvp_session_ctrl(struct msm_cvp_inst *inst,
 			__func__, ctrl->ctrl_type);
 		rc = -EINVAL;
 	}
-	CVPKERNEL_ATRACE_END("msm_cvp_session_ctrl");
 	return rc;
+}
+
+static unsigned int msm_cvp_get_hw_aggregate_cycles(enum hw_block hwblk)
+{
+	struct msm_cvp_core *core;
+	struct msm_cvp_inst *inst;
+	unsigned long cycles_sum = 0;
+
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+
+	if (!core) {
+		dprintk(CVP_ERR, "%s: invalid core\n", __func__);
+		return -EINVAL;
+	}
+
+	mutex_lock(&core->clk_lock);
+	list_for_each_entry(inst, &core->instances, list) {
+		if (inst->state == MSM_CVP_CORE_INVALID ||
+			inst->state == MSM_CVP_CORE_UNINIT ||
+			!is_subblock_profile_existed(inst))
+			continue;
+		switch (hwblk) {
+		case CVP_FDU:
+		{
+			cycles_sum += inst->prop.fdu_cycles;
+			break;
+		}
+		case CVP_ICA:
+		{
+			cycles_sum += inst->prop.ica_cycles;
+			break;
+		}
+		case CVP_MPU:
+		{
+			cycles_sum += inst->prop.mpu_cycles;
+			break;
+		}
+		case CVP_OD:
+		{
+			cycles_sum += inst->prop.od_cycles;
+			break;
+		}
+		default:
+			dprintk(CVP_ERR, "unrecognized hw block %d\n",
+				hwblk);
+			break;
+		}
+	}
+	mutex_unlock(&core->clk_lock);
+	cycles_sum = cycles_sum&0xFFFFFFFF;
+	return (unsigned int)cycles_sum;
 }
 
 static int msm_cvp_get_sysprop(struct msm_cvp_inst *inst,
 		struct eva_kmd_arg *arg)
 {
 	struct eva_kmd_sys_properties *props = &arg->data.sys_properties;
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *hdev;
 	struct iris_hfi_device *hfi;
 	struct cvp_session_prop *session_prop;
 	int i, rc = 0;
 
-	if (!inst || !inst->core || !inst->core->dev_ops) {
+	if (!inst || !inst->core || !inst->core->device) {
 		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
 		return -EINVAL;
 	}
 
-	ops_tbl = inst->core->dev_ops;
-	hfi = ops_tbl->hfi_device_data;
+	hdev = inst->core->device;
+	hfi = hdev->hfi_device_data;
 
 	if (props->prop_num > MAX_KMD_PROP_NUM_PER_PACKET) {
 		dprintk(CVP_ERR, "Too many properties %d to get\n",
@@ -1510,77 +1522,28 @@ static int msm_cvp_get_sysprop(struct msm_cvp_inst *inst,
 				session_prop->dump_size;
 			break;
 		}
-		case EVA_KMD_PROP_SESSION_ERROR:
-		{
-			get_dma_buf(hfi->sfr.mem_data.dma_buf);
-			rc = dma_buf_fd(hfi->sfr.mem_data.dma_buf, O_RDONLY | O_CLOEXEC);
-			if (rc < 0) {
-				dprintk(CVP_WARN, "Failed get dma_buf fd %d\n", rc);
-				dma_buf_put(hfi->sfr.mem_data.dma_buf);
-				break;
-			}
-
-			props->prop_data[i].data = rc;
-			rc = 0;
-			break;
-		}
-		case EVA_KMD_PROP_SESSION_STATE:
-		{
-			props->prop_data[i].data = inst->session_error_code;
-			break;
-		}
 		case EVA_KMD_PROP_PWR_FDU:
 		{
 			props->prop_data[i].data =
-				msm_cvp_get_hw_aggregate_cycles(HFI_HW_FDU);
+				msm_cvp_get_hw_aggregate_cycles(CVP_FDU);
 			break;
 		}
 		case EVA_KMD_PROP_PWR_ICA:
 		{
 			props->prop_data[i].data =
-				msm_cvp_get_hw_aggregate_cycles(HFI_HW_ICA);
+				msm_cvp_get_hw_aggregate_cycles(CVP_ICA);
 			break;
 		}
 		case EVA_KMD_PROP_PWR_OD:
 		{
 			props->prop_data[i].data =
-				msm_cvp_get_hw_aggregate_cycles(HFI_HW_OD);
+				msm_cvp_get_hw_aggregate_cycles(CVP_OD);
 			break;
 		}
 		case EVA_KMD_PROP_PWR_MPU:
 		{
 			props->prop_data[i].data =
-				msm_cvp_get_hw_aggregate_cycles(HFI_HW_MPU);
-			break;
-		}
-		case EVA_KMD_PROP_PWR_VADL:
-		{
-			props->prop_data[i].data =
-				msm_cvp_get_hw_aggregate_cycles(HFI_HW_VADL);
-			break;
-		}
-		case EVA_KMD_PROP_PWR_TOF:
-		{
-			props->prop_data[i].data =
-				msm_cvp_get_hw_aggregate_cycles(HFI_HW_TOF);
-			break;
-		}
-		case EVA_KMD_PROP_PWR_RGE:
-		{
-			props->prop_data[i].data =
-				msm_cvp_get_hw_aggregate_cycles(HFI_HW_RGE);
-			break;
-		}
-		case EVA_KMD_PROP_PWR_XRA:
-		{
-			props->prop_data[i].data =
-				msm_cvp_get_hw_aggregate_cycles(HFI_HW_XRA);
-			break;
-		}
-		case EVA_KMD_PROP_PWR_LSR:
-		{
-			props->prop_data[i].data =
-				msm_cvp_get_hw_aggregate_cycles(HFI_HW_LSR);
+				msm_cvp_get_hw_aggregate_cycles(CVP_MPU);
 			break;
 		}
 		default:
@@ -1588,24 +1551,6 @@ static int msm_cvp_get_sysprop(struct msm_cvp_inst *inst,
 				props->prop_data[i].prop_type);
 			rc = -EFAULT;
 		}
-	}
-	return rc;
-}
-
-static int cvp_session_name_copy_u32(u32 idx,
-		struct cvp_session_prop *session_prop,
-		u32 *val)
-{
-	int rc = 0;
-
-	if (idx > SESSION_NAME_MAX_LEN - 4) {
-		dprintk(CVP_ERR, "Session name exceed maximum length %d\n",
-				SESSION_NAME_MAX_LEN);
-		memset(session_prop->session_name, 0x00, SESSION_NAME_MAX_LEN);
-		rc = -E2BIG;
-	} else {
-		memcpy(&session_prop->session_name[idx],
-			val, sizeof(u32));
 	}
 	return rc;
 }
@@ -1650,32 +1595,17 @@ static int msm_cvp_set_sysprop(struct msm_cvp_inst *inst,
 			session_prop->dsp_mask = prop_array[i].data;
 			break;
 		case EVA_KMD_PROP_PWR_FDU:
-			session_prop->cycles[HFI_HW_FDU] = prop_array[i].data;
+			session_prop->fdu_cycles = prop_array[i].data;
 			break;
 		case EVA_KMD_PROP_PWR_ICA:
-			session_prop->cycles[HFI_HW_ICA] =
+			session_prop->ica_cycles =
 				div_by_1dot5(prop_array[i].data);
 			break;
 		case EVA_KMD_PROP_PWR_OD:
-			session_prop->cycles[HFI_HW_OD] = prop_array[i].data;
+			session_prop->od_cycles = prop_array[i].data;
 			break;
 		case EVA_KMD_PROP_PWR_MPU:
-			session_prop->cycles[HFI_HW_MPU] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_VADL:
-			session_prop->cycles[HFI_HW_VADL] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_TOF:
-			session_prop->cycles[HFI_HW_TOF] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_RGE:
-			session_prop->cycles[HFI_HW_RGE] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_XRA:
-			session_prop->cycles[HFI_HW_XRA] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_LSR:
-			session_prop->cycles[HFI_HW_LSR] = prop_array[i].data;
+			session_prop->mpu_cycles = prop_array[i].data;
 			break;
 		case EVA_KMD_PROP_PWR_FW:
 			session_prop->fw_cycles =
@@ -1688,32 +1618,17 @@ static int msm_cvp_set_sysprop(struct msm_cvp_inst *inst,
 			session_prop->ddr_cache = prop_array[i].data;
 			break;
 		case EVA_KMD_PROP_PWR_FDU_OP:
-			session_prop->op_cycles[HFI_HW_FDU] = prop_array[i].data;
+			session_prop->fdu_op_cycles = prop_array[i].data;
 			break;
 		case EVA_KMD_PROP_PWR_ICA_OP:
-			session_prop->op_cycles[HFI_HW_ICA] =
+			session_prop->ica_op_cycles =
 				div_by_1dot5(prop_array[i].data);
 			break;
 		case EVA_KMD_PROP_PWR_OD_OP:
-			session_prop->op_cycles[HFI_HW_OD] = prop_array[i].data;
+			session_prop->od_op_cycles = prop_array[i].data;
 			break;
 		case EVA_KMD_PROP_PWR_MPU_OP:
-			session_prop->op_cycles[HFI_HW_MPU] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_VADL_OP:
-			session_prop->op_cycles[HFI_HW_VADL] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_TOF_OP:
-			session_prop->op_cycles[HFI_HW_TOF] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_RGE_OP:
-			session_prop->op_cycles[HFI_HW_RGE] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_XRA_OP:
-			session_prop->op_cycles[HFI_HW_XRA] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_LSR_OP:
-			session_prop->op_cycles[HFI_HW_LSR] = prop_array[i].data;
+			session_prop->mpu_op_cycles = prop_array[i].data;
 			break;
 		case EVA_KMD_PROP_PWR_FW_OP:
 			session_prop->fw_op_cycles =
@@ -1737,35 +1652,12 @@ static int msm_cvp_set_sysprop(struct msm_cvp_inst *inst,
 		case EVA_KMD_PROP_PWR_FPS_ICA:
 			session_prop->fps[HFI_HW_ICA] = prop_array[i].data;
 			break;
-		case EVA_KMD_PROP_PWR_FPS_VADL:
-			session_prop->fps[HFI_HW_VADL] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_FPS_TOF:
-			session_prop->fps[HFI_HW_TOF] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_FPS_RGE:
-			session_prop->fps[HFI_HW_RGE] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_FPS_XRA:
-			session_prop->fps[HFI_HW_XRA] = prop_array[i].data;
-			break;
-		case EVA_KMD_PROP_PWR_FPS_LSR:
-			session_prop->fps[HFI_HW_LSR] = prop_array[i].data;
-			break;
 		case EVA_KMD_PROP_SESSION_DUMPOFFSET:
 			session_prop->dump_offset = prop_array[i].data;
 			break;
 		case EVA_KMD_PROP_SESSION_DUMPSIZE:
 			session_prop->dump_size = prop_array[i].data;
 			break;
-		case EVA_KMD_PROP_SET_NAME:
-		{
-			u32 idx = i * 4;
-
-			rc = cvp_session_name_copy_u32(idx, session_prop,
-								(u32 *)&(prop_array[i].data));
-			break;
-		}
 		default:
 			dprintk(CVP_ERR,
 				"unrecognized sys property to set %d\n",
@@ -1773,7 +1665,6 @@ static int msm_cvp_set_sysprop(struct msm_cvp_inst *inst,
 			rc = -EFAULT;
 		}
 	}
-
 	return rc;
 }
 
@@ -1788,12 +1679,6 @@ static int cvp_drain_fence_sched_list(struct msm_cvp_inst *inst)
 
 	q = &inst->fence_cmd_queue;
 
-	if (!q)
-		return -EINVAL;
-
-	if (list_empty(&q->sched_list))
-		return rc;
-
 	mutex_lock(&q->lock);
 	list_for_each_entry(f, &q->sched_list, list) {
 		ktid = f->pkt->client_data.kdata & (FENCE_BIT - 1);
@@ -1802,8 +1687,7 @@ static int cvp_drain_fence_sched_list(struct msm_cvp_inst *inst)
 		++count;
 	}
 	mutex_unlock(&q->lock);
-	wait_time = count * 1000;
-	wait_time *= inst->core->resources.msm_cvp_hw_rsp_timeout;
+	wait_time = count * CVP_MAX_WAIT_TIME * 1000;
 
 	dprintk(CVP_SYNX, "%s: wait %d us for %d fence command\n",
 			__func__, wait_time, count);
@@ -1839,14 +1723,8 @@ static void cvp_clean_fence_queue(struct msm_cvp_inst *inst, int synx_state)
 
 	q = &inst->fence_cmd_queue;
 
-	if (!q)
-		return;
-
 	mutex_lock(&q->lock);
 	q->mode = OP_DRAINING;
-
-	if (list_empty(&q->wait_list))
-		goto check_sched;
 
 	list_for_each_entry_safe(f, d, &q->wait_list, list) {
 		ktid = f->pkt->client_data.kdata & (FENCE_BIT - 1);
@@ -1860,12 +1738,6 @@ static void cvp_clean_fence_queue(struct msm_cvp_inst *inst, int synx_state)
 			f, synx_state);
 		inst->core->synx_ftbl->cvp_release_synx(inst, f);
 		cvp_free_fence_data(f);
-	}
-
-check_sched:
-	if (list_empty(&q->sched_list)) {
-		mutex_unlock(&q->lock);
-		return;
 	}
 
 	list_for_each_entry(f, &q->sched_list, list) {
@@ -1883,13 +1755,14 @@ check_sched:
 int cvp_clean_session_queues(struct msm_cvp_inst *inst)
 {
 	struct cvp_fence_queue *q;
+	struct cvp_session_queue *sq;
 	u32 count = 0, max_retries = 100;
 
 	q = &inst->fence_cmd_queue;
 	mutex_lock(&q->lock);
-	if (q->state == QUEUE_START || q->state == QUEUE_ACTIVE) {
+	if (q->state == QUEUE_START) {
 		mutex_unlock(&q->lock);
-		cvp_clean_fence_queue(inst, SYNX_STATE_SIGNALED_CANCEL);
+	cvp_clean_fence_queue(inst, SYNX_STATE_SIGNALED_ERROR);
 	} else {
 		dprintk(CVP_WARN, "Incorrect fence cmd queue state %d\n",
 			q->state);
@@ -1911,31 +1784,38 @@ retry:
 		return -EBUSY;
 
 	goto retry;
+
+	sq = &inst->session_queue_fence;
+	spin_lock(&sq->lock);
+	sq->state = QUEUE_INVALID;
+	spin_unlock(&sq->lock);
 }
 
-int cvp_session_flush_all(struct msm_cvp_inst *inst)
+static int cvp_flush_all(struct msm_cvp_inst *inst)
 {
 	int rc = 0;
 	struct msm_cvp_inst *s;
 	struct cvp_fence_queue *q;
-	struct cvp_hfi_ops *ops_tbl;
-	u64 ktid;
+	struct cvp_hfi_device *hdev;
+	struct msm_cvp_core *core = NULL;
 
-	CVPKERNEL_ATRACE_BEGIN("cvp_session_flush_all");
-
-	if (!inst || !inst->core) {
+	if (!inst) {
 		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
 		return -EINVAL;
 	}
-
-	s = cvp_get_inst_validate(inst->core, inst);
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (!core) {
+		dprintk(CVP_ERR, "%s: core is NULL", __func__);
+		return -EINVAL;
+	}
+	s = cvp_get_inst_validate(core, inst);
 	if (!s)
 		return -ECONNRESET;
 
 	dprintk(CVP_SESS, "session %llx (%#x)flush all starts\n",
 			inst, inst->sess_id);
 	q = &inst->fence_cmd_queue;
-	ops_tbl = inst->core->dev_ops;
+	hdev = inst->core->device;
 
 	cvp_clean_fence_queue(inst, SYNX_STATE_SIGNALED_CANCEL);
 
@@ -1943,11 +1823,9 @@ int cvp_session_flush_all(struct msm_cvp_inst *inst)
 			__func__, inst->sess_id);
 
 	/* Send flush to FW */
-	ktid = atomic64_inc_return(&inst->core->kernel_trans_id);
-	ktid &= (FENCE_BIT - 1);
-	rc = call_hfi_op(ops_tbl, session_flush, (void *)inst->session, ktid);
+	rc = call_hfi_op(hdev, session_flush, (void *)inst->session);
 	if (rc) {
-		dprintk(CVP_ERR, "%s: continue flush without fw. rc %d\n",
+		dprintk(CVP_WARN, "%s: continue flush without fw. rc %d\n",
 		__func__, rc);
 		goto exit;
 	}
@@ -1955,29 +1833,26 @@ int cvp_session_flush_all(struct msm_cvp_inst *inst)
 	/* Wait for FW response */
 	rc = wait_for_sess_signal_receipt(inst, HAL_SESSION_FLUSH_DONE);
 	if (rc)
-		dprintk(CVP_ERR, "%s: wait for signal failed, rc %d\n",
-			__func__, rc);
-	else
-		dprintk(CVP_SESS, "%s: (%#x) received flush from fw\n",
+		dprintk(CVP_WARN, "%s: wait for signal failed, rc %d\n",
+		__func__, rc);
+
+	dprintk(CVP_SESS, "%s: (%#x) received flush from fw\n",
 			__func__, inst->sess_id);
 
 exit:
-	if (!rc) {
-		rc = cvp_drain_fence_sched_list(inst);
+	rc = cvp_drain_fence_sched_list(inst);
 
-		mutex_lock(&q->lock);
-		q->mode = OP_NORMAL;
-		mutex_unlock(&q->lock);
-	}
+	mutex_lock(&q->lock);
+	q->mode = OP_NORMAL;
+	mutex_unlock(&q->lock);
+
 	cvp_put_inst(s);
-	CVPKERNEL_ATRACE_END("cvp_session_flush_all");
 	return rc;
 }
 
 int msm_cvp_handle_syscall(struct msm_cvp_inst *inst, struct eva_kmd_arg *arg)
 {
 	int rc = 0;
-	CVPKERNEL_ATRACE_BEGIN("msm_cvp_handle_syscall");
 
 	if (!inst || !arg) {
 		dprintk(CVP_ERR, "%s: invalid args\n", __func__);
@@ -2059,7 +1934,7 @@ int msm_cvp_handle_syscall(struct msm_cvp_inst *inst, struct eva_kmd_arg *arg)
 		rc = msm_cvp_set_sysprop(inst, arg);
 		break;
 	case EVA_KMD_FLUSH_ALL:
-		rc = cvp_session_flush_all(inst);
+		rc = cvp_flush_all(inst);
 		break;
 	case EVA_KMD_FLUSH_FRAME:
 		dprintk(CVP_WARN, "EVA_KMD_FLUSH_FRAME IOCTL deprecated\n");
@@ -2071,7 +1946,6 @@ int msm_cvp_handle_syscall(struct msm_cvp_inst *inst, struct eva_kmd_arg *arg)
 		rc = -ENOTSUPP;
 		break;
 	}
-	CVPKERNEL_ATRACE_END("msm_cvp_handle_syscall");
 
 	return rc;
 }
@@ -2088,8 +1962,8 @@ int msm_cvp_session_deinit(struct msm_cvp_inst *inst)
 	dprintk(CVP_SESS, "%s: inst %pK (%#x)\n", __func__,
 		inst, inst->sess_id);
 
-	session = (struct cvp_hal_session *)get_sessObj_from_idr(inst);
-	if (!session || session != inst->session)
+	session = (struct cvp_hal_session *)inst->session;
+	if (!session || session == (void *)0xdeadbeef)
 		return rc;
 
 	rc = msm_cvp_comm_try_state(inst, MSM_CVP_CLOSE_DONE);
@@ -2113,6 +1987,7 @@ int msm_cvp_session_init(struct msm_cvp_inst *inst)
 		inst, inst->sess_id);
 
 	/* set default frequency */
+	inst->clk_data.core_id = 0;
 	inst->clk_data.min_freq = 1000;
 	inst->clk_data.ddr_bw = 1000;
 	inst->clk_data.sys_cache_bw = 1000;

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef __MSM_CVP_RESOURCES_H__
@@ -69,7 +68,9 @@ struct clock_set {
 };
 
 struct bus_info {
-	const char *name;
+	char *name;
+	int master;
+	int slave;
 	unsigned int range[2];
 	const char *governor;
 	struct device *dev;
@@ -84,21 +85,16 @@ struct bus_set {
 	u32 count;
 };
 
-enum action_stage {
-	CVP_ON_INIT,
-	CVP_ON_USE,
-	CVP_ON_INVALID,
-};
-enum reset_clk_state {
-	RESET_INIT,
-	RESET_ACQUIRED,
-	RESET_RELEASED,
+enum power_state {
+	CVP_POWER_INIT,
+	CVP_POWER_ON,
+	CVP_POWER_OFF,
+	CVP_POWER_IGNORED,
 };
 
 struct reset_info {
 	struct reset_control *rst;
-	enum action_stage required_stage;
-	enum reset_clk_state state;
+	enum power_state required_state;
 	const char *name;
 };
 
@@ -139,10 +135,9 @@ struct msm_cvp_mem_cdsp {
 	struct device *dev;
 };
 
-#define MAX_SILVER_CORE_NUM 2
+#define MAX_SILVER_CORE_NUM 8
 #define HFI_SESSION_FD 4
 #define HFI_SESSION_DMM 2
-#define HFI_SESSION_CV 1
 
 struct cvp_pm_qos {
 	u32 silver_count;
@@ -153,21 +148,6 @@ struct cvp_pm_qos {
 	struct dev_pm_qos_request *pm_qos_hdls;
 };
 
-struct cvp_fw_reg_mappings {
-	phys_addr_t ipclite_iova;
-	phys_addr_t ipclite_phyaddr;
-	uint32_t ipclite_size;
-	phys_addr_t hwmutex_iova;
-	phys_addr_t hwmutex_phyaddr;
-	uint32_t hwmutex_size;
-	phys_addr_t aon_iova;
-	phys_addr_t aon_phyaddr;
-	uint32_t aon_size;
-	phys_addr_t timer_iova;
-	phys_addr_t timer_phyaddr;
-	uint32_t timer_size;
-};
-
 struct msm_cvp_platform_resources {
 	phys_addr_t firmware_base;
 	phys_addr_t register_base;
@@ -176,10 +156,7 @@ struct msm_cvp_platform_resources {
 	uint32_t register_size;
 	uint32_t ipcc_reg_size;
 	uint32_t gcc_reg_size;
-	uint32_t ipcc_reg_base_iova;
-	struct cvp_fw_reg_mappings reg_mappings;
 	uint32_t irq;
-	uint32_t irq_wd;
 	uint32_t sku_version;
 	struct allowed_clock_rates_table *allowed_clks_tbl;
 	u32 allowed_clks_tbl_size;
@@ -208,6 +185,7 @@ struct msm_cvp_platform_resources {
 	uint32_t max_secure_inst_count;
 	int msm_cvp_hw_rsp_timeout;
 	int msm_cvp_dsp_rsp_timeout;
+	int msm_cvp_firmware_unload_delay;
 	uint32_t msm_cvp_pwr_collapse_delay;
 	bool non_fatal_pagefaults;
 	bool fatal_ssr;
@@ -215,7 +193,6 @@ struct msm_cvp_platform_resources {
 	uint32_t vpu_ver;
 	uint32_t fw_cycles;
 	struct msm_cvp_ubwc_config_data *ubwc_config;
-	uint32_t rcg_vnoc_clk_en_low;
 };
 
 static inline bool is_iommu_present(struct msm_cvp_platform_resources *res)

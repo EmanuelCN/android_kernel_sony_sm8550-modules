@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  *
  * Copyright (c) 2022, Qualcomm Innovation Center, Inc. All rights reserved.
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/kthread.h>
@@ -188,10 +188,10 @@ static int cvp_msgq_cb(struct notifier_block *nb,
 	if (vm_status_payload->vm_status != GH_RM_VM_STATUS_READY)
 		return -12;
 
-	if (ghd_rm_get_vmid(msgq_config->peer_id, &peer_vmid))
+	if (gh_rm_get_vmid(msgq_config->peer_id, &peer_vmid))
 		return -13;
 
-	if (ghd_rm_get_vmid(GH_PRIMARY_VM, &self_vmid))
+	if (gh_rm_get_vmid(GH_PRIMARY_VM, &self_vmid))
 		return -14;
 
 	if (peer_vmid != vm_status_payload->vmid)

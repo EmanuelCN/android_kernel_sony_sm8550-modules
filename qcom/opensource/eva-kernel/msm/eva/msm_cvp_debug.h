@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2024-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef __MSM_CVP_DEBUG__
@@ -16,7 +15,6 @@
 #endif
 
 #define CVP_DBG_TAG CVP_DBG_LABEL ": %4s: "
-#define CVP_PID_TAG "[%d,%d] " CVP_DBG_LABEL ": %4s: "
 
 /* To enable messages OR these values and
  * echo the result to debugfs file.
@@ -28,7 +26,6 @@ enum cvp_msg_prio {
 	CVP_ERR  = 0x000001,
 	CVP_WARN = 0x000002,
 	CVP_INFO = 0x000004,
-	CVP_CMD  = 0x000008,
 	CVP_PROF = 0x000010,
 	CVP_PKT  = 0x000020,
 	CVP_MEM  = 0x000040,
@@ -41,8 +38,7 @@ enum cvp_msg_prio {
 	CVP_SESS = 0x002000,
 	CVP_HFI  = 0x004000,
 	CVP_VM   = 0x008000,
-	CVP_TRACE = 0x0010000,
-	CVP_DBG  = CVP_MEM | CVP_SYNX | CVP_CORE | CVP_REG | CVP_CMD |
+	CVP_DBG  = CVP_MEM | CVP_SYNX | CVP_CORE | CVP_REG |
 		CVP_PWR | CVP_DSP | CVP_SESS | CVP_HFI | CVP_PKT | CVP_VM,
 };
 
@@ -68,41 +64,16 @@ extern bool msm_cvp_thermal_mitigation_disabled;
 extern bool msm_cvp_cacheop_disabled;
 extern int msm_cvp_clock_voting;
 extern bool msm_cvp_syscache_disable;
-extern bool msm_cvp_probe_allowed;
 extern bool msm_cvp_dsp_disable;
 extern bool msm_cvp_mmrm_enabled;
 extern bool msm_cvp_dcvs_disable;
 extern int msm_cvp_minidump_enable;
-extern int cvp_kernel_fence_enabled;
-extern int msm_cvp_hw_wd_recovery;
-extern int msm_cvp_smmu_fault_recovery;
-extern int msm_cvp_session_error_recovery;
 
 #define dprintk(__level, __fmt, arg...)	\
 	do { \
 		if (msm_cvp_debug & __level) { \
 			if (msm_cvp_debug_out == CVP_OUT_PRINTK) { \
-				if (__level == CVP_ERR || __level == CVP_WARN) { \
-					pr_info(CVP_PID_TAG __fmt, \
-						current->pid, current->tgid, \
-						get_debug_level_str(__level), \
-						## arg); \
-				} \
-				else { \
-					pr_info(CVP_DBG_TAG __fmt, \
-						get_debug_level_str(__level), \
-						## arg); \
-				} \
-			} \
-		} \
-	} while (0)
-
-/* dprintk_rl is designed for printing frequent recurring errors */
-#define dprintk_rl(__level, __fmt, arg...)	\
-	do { \
-		if (msm_cvp_debug & __level) { \
-			if (msm_cvp_debug_out == CVP_OUT_PRINTK) { \
-				pr_info_ratelimited(CVP_DBG_TAG __fmt, \
+				pr_info(CVP_DBG_TAG __fmt, \
 					get_debug_level_str(__level),   \
 					## arg); \
 			} \
@@ -132,8 +103,6 @@ static inline char *get_debug_level_str(int level)
 		return "warn";
 	case CVP_INFO:
 		return "info";
-	case CVP_CMD:
-		return "cmd";
 	case CVP_DBG:
 		return "dbg";
 	case CVP_PROF:

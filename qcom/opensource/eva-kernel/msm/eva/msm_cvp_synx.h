@@ -1,26 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
-//#ifndef _MSM_CVP_SYNX_H_
+#ifndef _MSM_CVP_SYNX_H_
 #define _MSM_CVP_SYNX_H_
 
 #include <linux/types.h>
 #include <media/msm_eva_private.h>
 #include "cvp_comm_def.h"
-
-#ifdef CVP_SYNX_ENABLED
-#include <synx_api.h>
-#else
-#define SYNX_STATE_SIGNALED_SUCCESS 0
-#define SYNX_STATE_SIGNALED_ERROR 0
-#define SYNX_STATE_SIGNALED_CANCEL 0
-struct synx_session {
-	u32 client_id;
-};
-#endif /* end of CVP_SYNX_ENABLED */
 
 struct msm_cvp_core;
 
@@ -33,6 +21,11 @@ struct cvp_fence_queue {
 	struct list_head sched_list;
 };
 
+struct cvp_fence_type {
+	s32 h_synx;
+	u32 secure_key;
+};
+
 struct cvp_fence_command {
 	struct list_head list;
 	u64 frame_id;
@@ -41,9 +34,8 @@ struct cvp_fence_command {
 	u32 num_fences;
 	u32 output_index;
 	u32 type;
-	u32 synx[MAX_HFI_FENCE_SIZE];
+	u32 synx[MAX_HFI_FENCE_SIZE/2];
 	struct cvp_hfi_cmd_session_hdr *pkt;
-	struct cvp_hfi_msg_session_hdr *msg_pkt;
 };
 
 enum cvp_synx_type {
@@ -73,4 +65,4 @@ struct msm_cvp_synx_ops {
 };
 
 void cvp_synx_ftbl_init(struct msm_cvp_core *core);
-//#endif
+#endif

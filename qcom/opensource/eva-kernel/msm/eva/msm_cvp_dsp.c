@@ -1,18 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #include <linux/module.h>
 #include <linux/rpmsg.h>
 #include <linux/of_platform.h>
 #include <linux/of_fdt.h>
-#include <linux/version.h>
-#if (KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE)
-#include <linux/firmware/qcom/qcom_scm.h>
-#else
-#include <linux/qcom_scm.h>
-#endif
 #include <soc/qcom/secure_buffer.h>
 #include "msm_cvp_core.h"
 #include "msm_cvp.h"
@@ -21,6 +14,11 @@
 
 static atomic_t nr_maps;
 struct cvp_dsp_apps gfa_cv;
+static int hlosVM[HLOS_VM_NUM] = {VMID_HLOS};
+static int dspVM[DSP_VM_NUM] = {VMID_HLOS, VMID_CDSP_Q6};
+static int dspVMperm[DSP_VM_NUM] = { PERM_READ | PERM_WRITE | PERM_EXEC,
+				PERM_READ | PERM_WRITE | PERM_EXEC };
+static int hlosVMperm[HLOS_VM_NUM] = { PERM_READ | PERM_WRITE | PERM_EXEC };
 
 static int cvp_reinit_dsp(void);
 
@@ -42,18 +40,19 @@ static void __fastrpc_driver_unregister(struct fastrpc_driver *driver)
 #endif
 }
 
-#ifdef CVP_FASTRPC_ENABLED
 static int __fastrpc_driver_invoke(struct fastrpc_device *dev,
 				enum fastrpc_driver_invoke_nums invoke_num,
 				unsigned long invoke_param)
 {
+#ifdef CVP_FASTRPC_ENABLED
 	return fastrpc_driver_invoke(dev, invoke_num, invoke_param);
+#else
+	return -ENODEV;
+#endif
 }
-#endif	/* End of CVP_FASTRPC_ENABLED */
 
 static int cvp_dsp_send_cmd(struct cvp_dsp_cmd_msg *cmd, uint32_t len)
 {
-#ifdef CVP_DSP_ENABLED
 	int rc = 0;
 	struct cvp_dsp_apps *me = &gfa_cv;
 
@@ -68,17 +67,11 @@ static int cvp_dsp_send_cmd(struct cvp_dsp_cmd_msg *cmd, uint32_t len)
 	if (rc) {
 		dprintk(CVP_ERR, "%s: DSP rpmsg_send failed rc=%d\n",
 			__func__, rc);
-		dprintk(CVP_ERR, "%s: CDSP SSR received\n",
-			__func__);
-		rc = -EINVAL;
 		goto exit;
 	}
 
 exit:
 	return rc;
-#else
-	return -ENODEV;
-#endif /* End of CVP_DSP_ENABLED */
 }
 
 static int cvp_dsp_send_cmd_sync(struct cvp_dsp_cmd_msg *cmd,
@@ -150,14 +143,9 @@ static int cvp_hyp_assign_to_dsp(uint64_t addr, uint32_t size)
 	int rc = 0;
 	struct cvp_dsp_apps *me = &gfa_cv;
 
-	uint64_t hlosVMid = BIT(VMID_HLOS);
-	struct qcom_scm_vmperm dspVM[DSP_VM_NUM] = {
-		{VMID_HLOS, PERM_READ | PERM_WRITE | PERM_EXEC},
-		{VMID_CDSP_Q6, PERM_READ | PERM_WRITE | PERM_EXEC}
-	};
-
 	if (!me->hyp_assigned) {
-		rc = qcom_scm_assign_mem(addr, size, &hlosVMid, dspVM, DSP_VM_NUM);
+		rc = hyp_assign_phys(addr, size, hlosVM, HLOS_VM_NUM, dspVM,
+			dspVMperm, DSP_VM_NUM);
 		if (rc) {
 			dprintk(CVP_ERR, "%s failed. rc=%d\n", __func__, rc);
 			return rc;
@@ -175,13 +163,9 @@ static int cvp_hyp_assign_from_dsp(void)
 	int rc = 0;
 	struct cvp_dsp_apps *me = &gfa_cv;
 
-	uint64_t dspVMids = BIT(VMID_HLOS) | BIT(VMID_CDSP_Q6);
-	struct qcom_scm_vmperm hlosVM[HLOS_VM_NUM] = {
-		{VMID_HLOS, PERM_READ | PERM_WRITE | PERM_EXEC},
-	};
-
 	if (me->hyp_assigned) {
-		rc = qcom_scm_assign_mem(me->addr, me->size, &dspVMids, hlosVM, HLOS_VM_NUM);
+		rc = hyp_assign_phys(me->addr, me->size, dspVM, DSP_VM_NUM,
+				hlosVM, hlosVMperm, HLOS_VM_NUM);
 		if (rc) {
 			dprintk(CVP_ERR, "%s failed. rc=%d\n", __func__, rc);
 			return rc;
@@ -219,7 +203,6 @@ static int cvp_dsp_rpmsg_probe(struct rpmsg_device *rpdev)
 	me->state = DSP_PROBED;
 	mutex_unlock(&me->tx_lock);
 	complete(&me->completions[CPU2DSP_MAX_CMD]);
-	dprintk(CVP_DSP, "glink probed, DSP driver ready!\n");
 
 	return ret;
 }
@@ -235,7 +218,7 @@ static int delete_dsp_session(struct msm_cvp_inst *inst,
 	struct list_head *ptr_dsp_buf = NULL, *next_dsp_buf = NULL;
 	struct cvp_internal_buf *buf = NULL;
 	struct task_struct *task = NULL;
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *hdev;
 	int rc;
 
 	if (!inst)
@@ -246,8 +229,6 @@ static int delete_dsp_session(struct msm_cvp_inst *inst,
 	mutex_lock(&buf_list->lock);
 	ptr_dsp_buf = &buf_list->list;
 	list_for_each_safe(ptr_dsp_buf, next_dsp_buf, &buf_list->list) {
-		if (!ptr_dsp_buf)
-			break;
 		buf = list_entry(ptr_dsp_buf, struct cvp_internal_buf, list);
 		if (buf) {
 			dprintk(CVP_DSP, "fd in list 0x%x\n", buf->fd);
@@ -264,7 +245,7 @@ static int delete_dsp_session(struct msm_cvp_inst *inst,
 					frpc_node->cvp_fastrpc_device,
 					buf);
 			if (rc)
-				dprintk_rl(CVP_WARN,
+				dprintk(CVP_WARN,
 					"%s Failed to unmap buffer 0x%x\n",
 					__func__, rc);
 
@@ -293,8 +274,8 @@ static int delete_dsp_session(struct msm_cvp_inst *inst,
 			inst->core->resources.pm_qos.off_vote_cnt);
 	spin_unlock(&inst->core->resources.pm_qos.lock);
 
-	ops_tbl = inst->core->dev_ops;
-	call_hfi_op(ops_tbl, pm_qos_update, ops_tbl->hfi_device_data);
+	hdev = inst->core->device;
+	call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data);
 
 	rc = msm_cvp_close(inst);
 	if (rc)
@@ -361,9 +342,8 @@ search_again:
 				mutex_unlock(&me->fastrpc_driver_list.lock);
 				usleep_range(5000, 10000);
 				if (max_count-- == 0) {
-					dprintk(CVP_ERR, "%s timeout %d\n",
-						__func__, refcount);
-					WARN_ON(true);
+					dprintk(CVP_ERR, "%s timeout\n",
+							__func__);
 					goto exit;
 				}
 				goto search_again;
@@ -395,8 +375,6 @@ search_again:
 
 	mutex_lock(&me->fastrpc_driver_list.lock);
 	list_for_each_safe(ptr, next, &me->fastrpc_driver_list.list) {
-		if (!ptr)
-			break;
 		frpc_node = list_entry(ptr,
 			struct cvp_dsp_fastrpc_driver_entry, list);
 
@@ -454,8 +432,6 @@ static void cvp_dsp_rpmsg_remove(struct rpmsg_device *rpdev)
 	mutex_unlock(&me->tx_lock);
 	mutex_unlock(&me->rx_lock);
 
-	/* Wait HW finish current frame processing */
-	usleep_range(20000, 50000);
 	cvp_remove_dsp_sessions();
 
 	dprintk(CVP_WARN, "%s: CDSP SSR handled nr_maps %d\n", __func__,
@@ -482,19 +458,18 @@ static int cvp_dsp_rpmsg_callback(struct rpmsg_device *rpdev,
 					me->pending_dsp2cpu_rsp.type);
 			goto exit;
 		}
-	} else if (rsp->type < CVP_DSP_MAX_CMD
-			&& len == sizeof(struct cvp_dsp2cpu_cmd)
-			) {
+	} else if (rsp->type < CVP_DSP_MAX_CMD &&
+			len == sizeof(struct cvp_dsp2cpu_cmd_msg)) {
 		if (me->pending_dsp2cpu_cmd.type != CVP_INVALID_RPMSG_TYPE) {
 			dprintk(CVP_ERR,
 				"%s: DSP2CPU cmd:%d pending %d %d expect %d\n",
 					__func__, rsp->type,
 				me->pending_dsp2cpu_cmd.type, len,
-				sizeof(struct cvp_dsp2cpu_cmd));
+				sizeof(struct cvp_dsp2cpu_cmd_msg));
 			goto exit;
 		}
 		memcpy(&me->pending_dsp2cpu_cmd, rsp,
-			sizeof(struct cvp_dsp2cpu_cmd));
+			sizeof(struct cvp_dsp2cpu_cmd_msg));
 		complete(&me->completions[CPU2DSP_MAX_CMD]);
 	} else {
 		dprintk(CVP_ERR, "%s: Invalid type: %d\n", __func__, rsp->type);
@@ -509,40 +484,13 @@ exit:
 	return 0;
 }
 
-static bool dsp_session_exist(void)
-{
-	struct msm_cvp_core *core;
-	struct msm_cvp_inst *inst = NULL;
-
-	core = cvp_driver->cvp_core;
-	if (core) {
-		mutex_lock(&core->lock);
-		list_for_each_entry(inst, &core->instances, list) {
-			if (inst->session_type == MSM_CVP_DSP) {
-				mutex_unlock(&core->lock);
-				return true;
-			}
-		}
-		mutex_unlock(&core->lock);
-	}
-
-	return false;
-}
-
-int cvp_dsp_suspend(bool force)
+int cvp_dsp_suspend(uint32_t session_flag)
 {
 	int rc = 0;
 	struct cvp_dsp_cmd_msg cmd;
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct cvp_dsp_rsp_msg rsp;
 	bool retried = false;
-
-
-	/* If not forced to suspend, check if DSP requested PC earlier */
-	if (force == false)
-		if (dsp_session_exist())
-			if (me->state != DSP_SUSPEND)
-				return -EBUSY;
 
 	cmd.type = CPU2DSP_SUSPEND;
 
@@ -595,7 +543,7 @@ exit:
 	return rc;
 }
 
-int cvp_dsp_resume(void)
+int cvp_dsp_resume(uint32_t session_flag)
 {
 	int rc = 0;
 	struct cvp_dsp_cmd_msg cmd;
@@ -622,20 +570,19 @@ static void cvp_remove_dsp_sessions(void)
 
 	while ((frpc_node = pop_frpc_node())) {
 		s = &frpc_node->dsp_sessions.list;
-		if (!s || !(s->next))
+		if (!s)
 			return;
+
 		list_for_each_safe(s, next_s,
 				&frpc_node->dsp_sessions.list) {
-			if (!s || !next_s)
-				return;
 			inst = list_entry(s, struct msm_cvp_inst,
 					dsp_list);
 			if (inst) {
+				delete_dsp_session(inst, frpc_node);
 				mutex_lock(&frpc_node->dsp_sessions.lock);
 				list_del(&inst->dsp_list);
 				frpc_node->session_cnt--;
 				mutex_unlock(&frpc_node->dsp_sessions.lock);
-				delete_dsp_session(inst, frpc_node);
 			}
 		}
 
@@ -659,7 +606,7 @@ static void cvp_remove_dsp_sessions(void)
 	dprintk(CVP_WARN, "%s: EVA SSR handled for CDSP\n", __func__);
 }
 
-int cvp_dsp_shutdown(void)
+int cvp_dsp_shutdown(uint32_t session_flag)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	int rc = 0;
@@ -689,6 +636,146 @@ exit:
 	return rc;
 }
 
+int cvp_dsp_register_buffer(uint32_t session_id, uint32_t buff_fd,
+			uint32_t buff_fd_size, uint32_t buff_size,
+			uint32_t buff_offset, uint32_t buff_index,
+			uint32_t buff_fd_iova)
+{
+	struct cvp_dsp_cmd_msg cmd;
+	int rc;
+	struct cvp_dsp_apps *me = &gfa_cv;
+	struct cvp_dsp_rsp_msg rsp;
+	bool retried = false;
+
+	cmd.type = CPU2DSP_REGISTER_BUFFER;
+	cmd.session_id = session_id;
+	cmd.buff_fd = buff_fd;
+	cmd.buff_fd_size = buff_fd_size;
+	cmd.buff_size = buff_size;
+	cmd.buff_offset = buff_offset;
+	cmd.buff_index = buff_index;
+	cmd.buff_fd_iova = buff_fd_iova;
+
+	dprintk(CVP_DSP,
+		"%s: type=0x%x, buff_fd_iova=0x%x buff_index=0x%x\n",
+		__func__, cmd.type, buff_fd_iova,
+		cmd.buff_index);
+	dprintk(CVP_DSP, "%s: buff_size=0x%x session_id=0x%x\n",
+		__func__, cmd.buff_size, cmd.session_id);
+
+	mutex_lock(&me->tx_lock);
+retry:
+	rc = cvp_dsp_send_cmd_sync(&cmd, sizeof(struct cvp_dsp_cmd_msg), &rsp);
+	if (rc) {
+		dprintk(CVP_ERR, "%s send failed rc = %d\n", __func__, rc);
+		goto exit;
+	}
+
+	if (rsp.ret == CPU2DSP_EFAIL || rsp.ret == CPU2DSP_EUNSUPPORTED) {
+		dprintk(CVP_WARN, "%s, DSP return err %d\n", __func__, rsp.ret);
+		rc = -EINVAL;
+		goto exit;
+	}
+
+	if (rsp.ret == CPU2DSP_EUNAVAILABLE)
+		goto fatal_exit;
+
+	if (rsp.ret == CPU2DSP_EFATAL) {
+		if (!retried) {
+			mutex_unlock(&me->tx_lock);
+			retried = true;
+			rc = cvp_reinit_dsp();
+			mutex_lock(&me->tx_lock);
+			if (rc)
+				goto fatal_exit;
+			else
+				goto retry;
+		} else {
+			goto fatal_exit;
+		}
+	}
+
+	goto exit;
+
+fatal_exit:
+	me->state = DSP_INVALID;
+	cvp_hyp_assign_from_dsp();
+	rc = -ENOTSUPP;
+exit:
+	mutex_unlock(&me->tx_lock);
+	return rc;
+}
+
+int cvp_dsp_deregister_buffer(uint32_t session_id, uint32_t buff_fd,
+			uint32_t buff_fd_size, uint32_t buff_size,
+			uint32_t buff_offset, uint32_t buff_index,
+			uint32_t buff_fd_iova)
+{
+	struct cvp_dsp_cmd_msg cmd;
+	int rc;
+	struct cvp_dsp_apps *me = &gfa_cv;
+	struct cvp_dsp_rsp_msg rsp;
+	bool retried = false;
+
+	cmd.type = CPU2DSP_DEREGISTER_BUFFER;
+	cmd.session_id = session_id;
+	cmd.buff_fd = buff_fd;
+	cmd.buff_fd_size = buff_fd_size;
+	cmd.buff_size = buff_size;
+	cmd.buff_offset = buff_offset;
+	cmd.buff_index = buff_index;
+	cmd.buff_fd_iova = buff_fd_iova;
+
+	dprintk(CVP_DSP,
+		"%s: type=0x%x, buff_fd_iova=0x%x buff_index=0x%x\n",
+		__func__, cmd.type, buff_fd_iova,
+		cmd.buff_index);
+	dprintk(CVP_DSP, "%s: buff_size=0x%x session_id=0x%x\n",
+		__func__, cmd.buff_size, cmd.session_id);
+
+	mutex_lock(&me->tx_lock);
+retry:
+	rc = cvp_dsp_send_cmd_sync(&cmd, sizeof(struct cvp_dsp_cmd_msg), &rsp);
+	if (rc) {
+		dprintk(CVP_ERR, "%s send failed rc = %d\n", __func__, rc);
+		goto exit;
+	}
+
+	if (rsp.ret == CPU2DSP_EFAIL || rsp.ret == CPU2DSP_EUNSUPPORTED) {
+		dprintk(CVP_WARN, "%s, DSP return err %d\n", __func__, rsp.ret);
+		rc = -EINVAL;
+		goto exit;
+	}
+
+	if (rsp.ret == CPU2DSP_EUNAVAILABLE)
+		goto fatal_exit;
+
+	if (rsp.ret == CPU2DSP_EFATAL) {
+		if (!retried) {
+			mutex_unlock(&me->tx_lock);
+			retried = true;
+			rc = cvp_reinit_dsp();
+			mutex_lock(&me->tx_lock);
+			if (rc)
+				goto fatal_exit;
+			else
+				goto retry;
+		} else {
+			goto fatal_exit;
+		}
+	}
+
+	goto exit;
+
+fatal_exit:
+	me->state = DSP_INVALID;
+	cvp_hyp_assign_from_dsp();
+	rc = -ENOTSUPP;
+exit:
+	mutex_unlock(&me->tx_lock);
+	return rc;
+}
+
 static const struct rpmsg_device_id cvp_dsp_rpmsg_match[] = {
 	{ CVP_APPS_DSP_GLINK_GUID },
 	{ },
@@ -703,22 +790,6 @@ static struct rpmsg_driver cvp_dsp_rpmsg_client = {
 		.name = "qcom,msm_cvp_dsp_rpmsg",
 	},
 };
-
-static int cvp_register_rpmsg_driver(struct rpmsg_driver *rpmsg_driver)
-{
-#ifdef CVP_DSP_ENABLED
-	return register_rpmsg_driver(rpmsg_driver);
-#else
-	return -ENODEV;
-#endif /* End of CVP_DSP_ENABLED */
-}
-
-static void cvp_unregister_rpmsg_driver(struct rpmsg_driver *rpmsg_driver)
-{
-#ifdef CVP_DSP_ENABLED
-	return unregister_rpmsg_driver(rpmsg_driver);
-#endif /* End of CVP_DSP_ENABLED */
-}
 
 static void cvp_dsp_set_queue_hdr_defaults(struct cvp_hfi_queue_header *q_hdr)
 {
@@ -785,6 +856,7 @@ void cvp_dsp_init_hfi_queue_hdr(struct iris_hfi_device *device)
 static int __reinit_dsp(void)
 {
 	int rc;
+	uint32_t flag = 0;
 	uint64_t addr;
 	uint32_t size;
 	struct cvp_dsp_apps *me = &gfa_cv;
@@ -792,9 +864,9 @@ static int __reinit_dsp(void)
 	struct msm_cvp_core *core;
 	struct iris_hfi_device *device;
 
-	core = cvp_driver->cvp_core;
-	if (core && core->dev_ops)
-		device = core->dev_ops->hfi_device_data;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (core && core->device)
+		device = core->device->hfi_device_data;
 	else
 		return -EINVAL;
 
@@ -804,7 +876,7 @@ static int __reinit_dsp(void)
 	}
 
 	/* Force shutdown DSP */
-	rc = cvp_dsp_shutdown();
+	rc = cvp_dsp_shutdown(flag);
 	if (rc)
 		return rc;
 	/*
@@ -886,8 +958,6 @@ static struct cvp_dsp_fastrpc_driver_entry *cvp_get_fastrpc_node_with_handle(
 
 	mutex_lock(&me->fastrpc_driver_list.lock);
 	list_for_each_safe(ptr, next, &me->fastrpc_driver_list.list) {
-		if (!ptr)
-			break;
 		tmp_node = list_entry(ptr,
 				struct cvp_dsp_fastrpc_driver_entry, list);
 		if (handle == tmp_node->handle) {
@@ -917,6 +987,7 @@ static int cvp_fastrpc_probe(struct fastrpc_device *rpc_dev)
 	frpc_node = cvp_get_fastrpc_node_with_handle(rpc_dev->handle);
 	if (frpc_node) {
 		frpc_node->cvp_fastrpc_device = rpc_dev;
+		// static structure with signal and pid
 		complete(&frpc_node->fastrpc_probe_completion);
 		cvp_put_fastrpc_node(frpc_node);
 	}
@@ -951,7 +1022,6 @@ static int eva_fastrpc_dev_map_dma(struct fastrpc_device *frpc_device,
 			uint32_t dsp_remote_map,
 			uint64_t *v_dsp_addr)
 {
-#ifdef CVP_FASTRPC_ENABLED
 	struct fastrpc_dev_map_dma frpc_map_buf = {0};
 	int rc = 0;
 
@@ -980,15 +1050,11 @@ static int eva_fastrpc_dev_map_dma(struct fastrpc_device *frpc_device,
 	}
 
 	return rc;
-#else
-	return -ENODEV;
-#endif	/* End of CVP_FASTRPC_ENABLED */
 }
 
 static int eva_fastrpc_dev_unmap_dma(struct fastrpc_device *frpc_device,
 			struct cvp_internal_buf *buf)
 {
-#ifdef CVP_FASTRPC_ENABLED
 	struct fastrpc_dev_unmap_dma frpc_unmap_buf = {0};
 	int rc = 0;
 
@@ -998,7 +1064,7 @@ static int eva_fastrpc_dev_unmap_dma(struct fastrpc_device *frpc_device,
 		rc = __fastrpc_driver_invoke(frpc_device, FASTRPC_DEV_UNMAP_DMA,
 				(unsigned long)(&frpc_unmap_buf));
 		if (rc) {
-			dprintk_rl(CVP_ERR, "%s Failed to unmap buffer %d\n",
+			dprintk(CVP_ERR, "%s Failed to unmap buffer 0x%x\n",
 				__func__, rc);
 			return rc;
 		}
@@ -1009,30 +1075,6 @@ static int eva_fastrpc_dev_unmap_dma(struct fastrpc_device *frpc_device,
 	}
 
 	return rc;
-#else
-	return -ENODEV;
-#endif	/* End of CVP_FASTRPC_ENABLED */
-}
-
-static int eva_fastrpc_dev_get_pid(struct fastrpc_device *frpc_device, int *pid)
-{
-#ifdef CVP_FASTRPC_ENABLED
-	struct fastrpc_dev_get_hlos_pid get_pid = {0};
-	int rc = 0;
-
-	rc = __fastrpc_driver_invoke(frpc_device, FASTRPC_DEV_GET_HLOS_PID,
-				(unsigned long)(&get_pid));
-	if (rc) {
-		dprintk(CVP_ERR, "%s Failed to get PID %x\n",
-				__func__, rc);
-		return rc;
-	}
-	*pid = get_pid.hlos_pid;
-
-	return rc;
-#else
-	return -ENODEV;
-#endif	/* End of CVP_FASTRPC_ENABLED */
 }
 
 static void eva_fastrpc_driver_add_sess(
@@ -1049,16 +1091,16 @@ static void eva_fastrpc_driver_add_sess(
 	dprintk(CVP_DSP, "add dsp sess %pK fastrpc_driver %pK\n", inst, frpc);
 }
 
-int cvp_dsp_fastrpc_unmap(uint32_t handle, struct cvp_internal_buf *buf)
+int cvp_dsp_fastrpc_unmap(uint32_t process_id, struct cvp_internal_buf *buf)
 {
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
 	struct fastrpc_device *frpc_device = NULL;
 	int rc = 0;
 
-	frpc_node = cvp_get_fastrpc_node_with_handle(handle);
+	frpc_node = cvp_get_fastrpc_node_with_handle(process_id);
 	if (!frpc_node) {
-		dprintk(CVP_ERR, "%s no frpc node for dsp handle %d\n",
-			__func__, handle);
+		dprintk(CVP_ERR, "%s no frpc node for process id %d\n",
+			__func__, process_id);
 		return -EINVAL;
 	}
 	frpc_device = frpc_node->cvp_fastrpc_device;
@@ -1071,23 +1113,21 @@ int cvp_dsp_fastrpc_unmap(uint32_t handle, struct cvp_internal_buf *buf)
 	return rc;
 }
 
-int cvp_dsp_del_sess(uint32_t handle, struct msm_cvp_inst *inst)
+int cvp_dsp_del_sess(uint32_t process_id, struct msm_cvp_inst *inst)
 {
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
 	struct list_head *ptr = NULL, *next = NULL;
 	struct msm_cvp_inst *sess;
 	bool found = false;
 
-	frpc_node = cvp_get_fastrpc_node_with_handle(handle);
+	frpc_node = cvp_get_fastrpc_node_with_handle(process_id);
 	if (!frpc_node) {
-		dprintk(CVP_ERR, "%s no frpc node for dsp handle %d\n",
-				__func__, handle);
+		dprintk(CVP_ERR, "%s no frpc node for process id %d\n",
+				__func__, process_id);
 		return -EINVAL;
 	}
 	mutex_lock(&frpc_node->dsp_sessions.lock);
 	list_for_each_safe(ptr, next, &frpc_node->dsp_sessions.list) {
-		if (!ptr)
-			break;
 		sess = list_entry(ptr, struct msm_cvp_inst, dsp_list);
 		if (sess == inst) {
 			dprintk(CVP_DSP, "%s Find sess %pK to be deleted\n",
@@ -1114,12 +1154,12 @@ static int eva_fastrpc_driver_register(uint32_t handle)
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
 	bool skip_deregister = true;
 
-	dprintk(CVP_DSP, "%s -> cvp_get_fastrpc_node_with_handle hdl 0x%x\n",
+	dprintk(CVP_DSP, "%s -> cvp_get_fastrpc_node_with_handle pid 0x%x\n",
 			__func__, handle);
 	frpc_node = cvp_get_fastrpc_node_with_handle(handle);
 
 	if (frpc_node == NULL) {
-		dprintk(CVP_DSP, "%s new fastrpc node hdl 0x%x\n",
+		dprintk(CVP_DSP, "%s new fastrpc node pid 0x%x\n",
 				__func__, handle);
 		frpc_node = kzalloc(sizeof(*frpc_node), GFP_KERNEL);
 		if (!frpc_node) {
@@ -1171,7 +1211,7 @@ static int eva_fastrpc_driver_register(uint32_t handle)
 			goto fail_fastrpc_driver_register;
 		}
 	} else {
-		dprintk(CVP_DSP, "%s fastrpc probe frpc_node %pK hdl 0x%x\n",
+		dprintk(CVP_DSP, "%s fastrpc probe hndl %pK pid 0x%x\n",
 			__func__, frpc_node, handle);
 		cvp_put_fastrpc_node(frpc_node);
 	}
@@ -1195,9 +1235,9 @@ static void eva_fastrpc_driver_unregister(uint32_t handle, bool force_exit)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
+	struct cvp_dsp2cpu_cmd_msg *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
 
-	dprintk(CVP_DSP, "%s Unregister fastrpc driver hdl %#x hdl %#x, f %d\n",
+	dprintk(CVP_DSP, "%s Unregister fastrpc driver hdl %#x pid %#x, f %d\n",
 		__func__, handle, dsp2cpu_cmd->pid, (uint32_t)force_exit);
 
 	if (handle != dsp2cpu_cmd->pid)
@@ -1265,9 +1305,9 @@ void cvp_dsp_send_hfi_queue(void)
 	uint32_t size;
 	int rc;
 
-	core = cvp_driver->cvp_core;
-	if (core && core->dev_ops)
-		device = core->dev_ops->hfi_device_data;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (core && core->device)
+		device = core->device->hfi_device_data;
 	else
 		return;
 
@@ -1294,14 +1334,8 @@ void cvp_dsp_send_hfi_queue(void)
 		goto exit;
 	}
 
-	if (me->state != DSP_PROBED && me->state != DSP_INACTIVE) {
-		dprintk(CVP_DSP,
-			"%s: DSP is not probed or  not in proper state. me->state = %d\n",
-			__func__, me->state);
+	if (me->state != DSP_PROBED && me->state != DSP_INACTIVE)
 		goto exit;
-	}
-
-	dprintk(CVP_DSP, "DSP probed successfully, me->state = %d\n", me->state);
 
 	rc = cvp_hyp_assign_to_dsp(addr, size);
 	if (rc) {
@@ -1331,8 +1365,8 @@ void cvp_dsp_send_hfi_queue(void)
 	}
 
 	if (rsp.ret == CPU2DSP_EFATAL || rsp.ret == CPU2DSP_EUNAVAILABLE) {
-		dprintk(CVP_ERR, "%s fatal error returned %d %d\n",
-				__func__, rsp.dsp_state, rsp.ret);
+		dprintk(CVP_ERR, "%s fatal error returned %d\n",
+				__func__, rsp.dsp_state);
 		me->state = DSP_INVALID;
 		cvp_hyp_assign_from_dsp();
 		goto exit;
@@ -1356,10 +1390,8 @@ exit:
 	mutex_unlock(&device->lock);
 }
 /* 32 or 64 bit CPU Side Ptr <-> 2 32 bit DSP Pointers. Dirty Fix. */
-static void *get_inst_from_dsp(uint32_t session_cpu_high, uint32_t session_cpu_low)
+static void *ptr_dsp2cpu(uint32_t session_cpu_high, uint32_t session_cpu_low)
 {
-	struct msm_cvp_core *core;
-	struct msm_cvp_inst *sess_inst;
 	void *inst;
 
 	if ((session_cpu_high == 0) && (sizeof(void *) == BITPTRSIZE32)) {
@@ -1372,26 +1404,7 @@ static void *get_inst_from_dsp(uint32_t session_cpu_high, uint32_t session_cpu_l
 			"%s Invalid _cpu_high = 0x%x _cpu_low = 0x%x\n",
 				__func__, session_cpu_high, session_cpu_low);
 		inst = NULL;
-		return inst;
 	}
-
-	core = cvp_driver->cvp_core;
-	if (core) {
-		mutex_lock(&core->lock);
-		list_for_each_entry(sess_inst, &core->instances, list) {
-			if (sess_inst->session_type == MSM_CVP_DSP) {
-				if (sess_inst == (struct msm_cvp_inst *)inst) {
-					mutex_unlock(&core->lock);
-					return inst;
-				}
-			}
-		}
-		mutex_unlock(&core->lock);
-		inst = NULL;
-	} else {
-		return NULL;
-	}
-
 	return inst;
 }
 
@@ -1413,88 +1426,69 @@ static void print_power(const struct eva_power_req *pwr_req)
 	}
 }
 
-void __dsp_cvp_sess_create(struct cvp_dsp_cmd_msg *cmd)
+static void __dsp_cvp_sess_create(struct cvp_dsp_cmd_msg *cmd)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct msm_cvp_inst *inst = NULL;
 	uint64_t inst_handle = 0;
-	uint32_t pid;
 	int rc = 0;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
+	struct cvp_dsp2cpu_cmd_msg *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
 	struct pid *pid_s = NULL;
 	struct task_struct *task = NULL;
-	struct cvp_hfi_ops *ops_tbl;
-	struct fastrpc_device *frpc_device;
+	struct cvp_hfi_device *hdev;
 
 	cmd->ret = 0;
 
 	dprintk(CVP_DSP,
-		"%s sess Type %d Mask %d Prio %d Sec %d hdl 0x%x\n",
+		"%s sess Type %d Mask %d Prio %d Sec %d pid 0x%x\n",
 		__func__, dsp2cpu_cmd->session_type,
 		dsp2cpu_cmd->kernel_mask,
 		dsp2cpu_cmd->session_prio,
 		dsp2cpu_cmd->is_secure,
 		dsp2cpu_cmd->pid);
 
-	rc = eva_fastrpc_driver_register(dsp2cpu_cmd->pid);
-	if (rc) {
-		dprintk(CVP_ERR, "%s Register fastrpc driver fail\n", __func__);
+	pid_s = find_get_pid(dsp2cpu_cmd->pid);
+	if (pid_s == NULL) {
+		dprintk(CVP_WARN, "%s incorrect pid\n", __func__);
 		cmd->ret = -1;
 		return;
 	}
-	frpc_node = cvp_get_fastrpc_node_with_handle(dsp2cpu_cmd->pid);
-	if (!frpc_node) {
-		dprintk(CVP_WARN, "%s cannot get fastrpc node from pid %x\n",
-				__func__, dsp2cpu_cmd->pid);
-		goto fail_lookup;
-	}
-	if (!frpc_node->cvp_fastrpc_device) {
-		dprintk(CVP_WARN, "%s invalid fastrpc device from pid %x\n",
-				__func__, dsp2cpu_cmd->pid);
-		goto fail_pid;
-	}
-
-	frpc_device = frpc_node->cvp_fastrpc_device;
-
-	rc = eva_fastrpc_dev_get_pid(frpc_device, &pid);
-	if (rc) {
-		dprintk(CVP_ERR,
-			"%s Failed to map buffer 0x%x\n", __func__, rc);
-		goto fail_pid;
-	}
-	pid_s = find_get_pid(pid);
-	if (pid_s == NULL) {
-		dprintk(CVP_WARN, "%s incorrect pid %x\n", __func__, pid);
-		goto fail_pid;
-	}
-	dprintk(CVP_DSP, "%s get pid_s 0x%x from hdl 0x%x\n", __func__,
+	dprintk(CVP_DSP, "%s get pid_s 0x%x from pidA 0x%x\n", __func__,
 			pid_s, dsp2cpu_cmd->pid);
 
 	task = get_pid_task(pid_s, PIDTYPE_TGID);
 	if (!task) {
 		dprintk(CVP_WARN, "%s task doesn't exist\n", __func__);
-		goto fail_pid;
+		cmd->ret = -1;
+		return;
 	}
 
-	inst = msm_cvp_open(MSM_CVP_DSP, task);
+	rc = eva_fastrpc_driver_register(dsp2cpu_cmd->pid);
+	if (rc) {
+		dprintk(CVP_ERR, "%s Register fastrpc driver fail\n", __func__);
+		put_task_struct(task);
+		cmd->ret = -1;
+		return;
+	}
+
+	inst = msm_cvp_open(MSM_CORE_CVP, MSM_CVP_DSP, task);
 	if (!inst) {
 		dprintk(CVP_ERR, "%s Failed create instance\n", __func__);
 		goto fail_msm_cvp_open;
 	}
 
-	inst->dsp_handle = dsp2cpu_cmd->pid;
+	inst->process_id = dsp2cpu_cmd->pid;
 	inst->prop.kernel_mask = dsp2cpu_cmd->kernel_mask;
 	inst->prop.type =  dsp2cpu_cmd->session_type;
 	inst->prop.priority = dsp2cpu_cmd->session_prio;
 	inst->prop.is_secure = dsp2cpu_cmd->is_secure;
 	inst->prop.dsp_mask = dsp2cpu_cmd->dsp_access_mask;
 
-	eva_fastrpc_driver_add_sess(frpc_node, inst);
 	rc = msm_cvp_session_create(inst);
 	if (rc) {
 		dprintk(CVP_ERR, "Warning: send Session Create failed\n");
-		goto fail_get_session_info;
+		goto fail_session_create;
 	} else {
 		dprintk(CVP_DSP, "%s DSP Session Create done\n", __func__);
 	}
@@ -1510,43 +1504,45 @@ void __dsp_cvp_sess_create(struct cvp_dsp_cmd_msg *cmd)
 	cmd->session_cpu_high = (uint32_t)((inst_handle & HIGH32) >> 32);
 	cmd->session_cpu_low = (uint32_t)(inst_handle & LOW32);
 
-	cvp_put_fastrpc_node(frpc_node);
+	frpc_node = cvp_get_fastrpc_node_with_handle(dsp2cpu_cmd->pid);
+	if (frpc_node) {
+		eva_fastrpc_driver_add_sess(frpc_node, inst);
+		cvp_put_fastrpc_node(frpc_node);
+	}
 
 	inst->task = task;
 	dprintk(CVP_DSP,
-		"%s CREATE_SESS id 0x%x, cpu_low 0x%x, cpu_high 0x%x inst %pK, inst->session %pK\n",
+		"%s CREATE_SESS id 0x%x, cpu_low 0x%x, cpu_high 0x%x\n",
 		__func__, cmd->session_id, cmd->session_cpu_low,
-		cmd->session_cpu_high, inst, inst->session);
+		cmd->session_cpu_high);
 
 	spin_lock(&inst->core->resources.pm_qos.lock);
 	inst->core->resources.pm_qos.off_vote_cnt++;
 	spin_unlock(&inst->core->resources.pm_qos.lock);
-	ops_tbl = inst->core->dev_ops;
-	call_hfi_op(ops_tbl, pm_qos_update, ops_tbl->hfi_device_data);
+	hdev = inst->core->device;
+	call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data);
 
 	return;
 
 fail_get_session_info:
+fail_session_create:
 	msm_cvp_close(inst);
 fail_msm_cvp_open:
-	put_task_struct(task);
-fail_pid:
-	cvp_put_fastrpc_node(frpc_node);
-fail_lookup:
 	/* unregister fastrpc driver */
 	eva_fastrpc_driver_unregister(dsp2cpu_cmd->pid, false);
+	put_task_struct(task);
 	cmd->ret = -1;
 }
 
-void __dsp_cvp_sess_delete(struct cvp_dsp_cmd_msg *cmd)
+static void __dsp_cvp_sess_delete(struct cvp_dsp_cmd_msg *cmd)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct msm_cvp_inst *inst;
 	int rc;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
+	struct cvp_dsp2cpu_cmd_msg *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
 	struct task_struct *task = NULL;
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *hdev;
 
 	cmd->ret = 0;
 
@@ -1557,26 +1553,24 @@ void __dsp_cvp_sess_delete(struct cvp_dsp_cmd_msg *cmd)
 		dsp2cpu_cmd->session_cpu_high,
 		dsp2cpu_cmd->pid);
 
-	inst = (struct msm_cvp_inst *)get_inst_from_dsp(
+	inst = (struct msm_cvp_inst *)ptr_dsp2cpu(
 			dsp2cpu_cmd->session_cpu_high,
 			dsp2cpu_cmd->session_cpu_low);
-	if (!inst) {
+	if (!inst || !is_cvp_inst_valid(inst)) {
 		dprintk(CVP_ERR, "%s incorrect session ID\n", __func__);
 		cmd->ret = -1;
-		goto dsp_fail_delete;
+		return;
 	}
 
 	frpc_node = cvp_get_fastrpc_node_with_handle(dsp2cpu_cmd->pid);
 	if (!frpc_node) {
-		dprintk(CVP_ERR,
-			"%s pid 0x%x not registered with fastrpc, but allow delete session\n",
+		dprintk(CVP_ERR, "%s pid 0x%x not registered with fastrpc\n",
 			__func__, dsp2cpu_cmd->pid);
-		// cmd->ret = -1;
-		// return;
+		cmd->ret = -1;
+		return;
 	}
 
-	if (frpc_node)
-		cvp_put_fastrpc_node(frpc_node);
+	cvp_put_fastrpc_node(frpc_node);
 
 	task = inst->task;
 
@@ -1589,8 +1583,8 @@ void __dsp_cvp_sess_delete(struct cvp_dsp_cmd_msg *cmd)
 			inst->core->resources.pm_qos.off_vote_cnt);
 	spin_unlock(&inst->core->resources.pm_qos.lock);
 
-	ops_tbl = inst->core->dev_ops;
-	call_hfi_op(ops_tbl, pm_qos_update, ops_tbl->hfi_device_data);
+	hdev = inst->core->device;
+	call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data);
 
 	rc = msm_cvp_close(inst);
 	if (rc) {
@@ -1600,8 +1594,7 @@ void __dsp_cvp_sess_delete(struct cvp_dsp_cmd_msg *cmd)
 	}
 
 	/* unregister fastrpc driver */
-	if (frpc_node)
-		eva_fastrpc_driver_unregister(dsp2cpu_cmd->pid, false);
+	eva_fastrpc_driver_unregister(dsp2cpu_cmd->pid, false);
 
 	if (task)
 		put_task_struct(task);
@@ -1612,12 +1605,12 @@ dsp_fail_delete:
 	return;
 }
 
-void __dsp_cvp_power_req(struct cvp_dsp_cmd_msg *cmd)
+static void __dsp_cvp_power_req(struct cvp_dsp_cmd_msg *cmd)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct msm_cvp_inst *inst;
 	int rc;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
+	struct cvp_dsp2cpu_cmd_msg *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
 
 	cmd->ret = 0;
 	dprintk(CVP_DSP,
@@ -1626,28 +1619,29 @@ void __dsp_cvp_power_req(struct cvp_dsp_cmd_msg *cmd)
 		dsp2cpu_cmd->session_cpu_low,
 		dsp2cpu_cmd->session_cpu_high);
 
-	inst = (struct msm_cvp_inst *)get_inst_from_dsp(
+	inst = (struct msm_cvp_inst *)ptr_dsp2cpu(
 			dsp2cpu_cmd->session_cpu_high,
 			dsp2cpu_cmd->session_cpu_low);
 
-	if (!inst) {
+	if (!inst || !is_cvp_inst_valid(inst)) {
+		dprintk(CVP_ERR, "%s incorrect session ID %llx\n", __func__, inst);
 		cmd->ret = -1;
 		goto dsp_fail_power_req;
 	}
 
 	print_power(&dsp2cpu_cmd->power_req);
 
-	inst->prop.cycles[HFI_HW_FDU] = dsp2cpu_cmd->power_req.clock_fdu;
-	inst->prop.cycles[HFI_HW_ICA] = dsp2cpu_cmd->power_req.clock_ica;
-	inst->prop.cycles[HFI_HW_OD] = dsp2cpu_cmd->power_req.clock_od;
-	inst->prop.cycles[HFI_HW_MPU] = dsp2cpu_cmd->power_req.clock_mpu;
+	inst->prop.fdu_cycles = dsp2cpu_cmd->power_req.clock_fdu;
+	inst->prop.ica_cycles =	dsp2cpu_cmd->power_req.clock_ica;
+	inst->prop.od_cycles =	dsp2cpu_cmd->power_req.clock_od;
+	inst->prop.mpu_cycles =	dsp2cpu_cmd->power_req.clock_mpu;
 	inst->prop.fw_cycles = dsp2cpu_cmd->power_req.clock_fw;
 	inst->prop.ddr_bw = dsp2cpu_cmd->power_req.bw_ddr;
 	inst->prop.ddr_cache = dsp2cpu_cmd->power_req.bw_sys_cache;
-	inst->prop.op_cycles[HFI_HW_FDU] = dsp2cpu_cmd->power_req.op_clock_fdu;
-	inst->prop.op_cycles[HFI_HW_ICA] = dsp2cpu_cmd->power_req.op_clock_ica;
-	inst->prop.op_cycles[HFI_HW_OD] = dsp2cpu_cmd->power_req.op_clock_od;
-	inst->prop.op_cycles[HFI_HW_MPU] = dsp2cpu_cmd->power_req.op_clock_mpu;
+	inst->prop.fdu_op_cycles = dsp2cpu_cmd->power_req.op_clock_fdu;
+	inst->prop.ica_op_cycles = dsp2cpu_cmd->power_req.op_clock_ica;
+	inst->prop.od_op_cycles = dsp2cpu_cmd->power_req.op_clock_od;
+	inst->prop.mpu_op_cycles = dsp2cpu_cmd->power_req.op_clock_mpu;
 	inst->prop.fw_op_cycles = dsp2cpu_cmd->power_req.op_clock_fw;
 	inst->prop.ddr_op_bw = dsp2cpu_cmd->power_req.op_bw_ddr;
 	inst->prop.ddr_op_cache = dsp2cpu_cmd->power_req.op_bw_sys_cache;
@@ -1668,14 +1662,14 @@ dsp_fail_power_req:
 	return;
 }
 
-void __dsp_cvp_buf_register(struct cvp_dsp_cmd_msg *cmd)
+static void __dsp_cvp_buf_register(struct cvp_dsp_cmd_msg *cmd)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct msm_cvp_inst *inst;
 	struct eva_kmd_arg *kmd;
 	struct eva_kmd_buffer *kmd_buf;
 	int rc;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
+	struct cvp_dsp2cpu_cmd_msg *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
 
 	cmd->ret = 0;
 
@@ -1686,17 +1680,17 @@ void __dsp_cvp_buf_register(struct cvp_dsp_cmd_msg *cmd)
 		dsp2cpu_cmd->session_cpu_high,
 		dsp2cpu_cmd->pid);
 
-	inst = (struct msm_cvp_inst *)get_inst_from_dsp(
+	inst = (struct msm_cvp_inst *)ptr_dsp2cpu(
 			dsp2cpu_cmd->session_cpu_high,
 			dsp2cpu_cmd->session_cpu_low);
-	if (!inst) {
+	if (!inst || !is_cvp_inst_valid(inst)) {
 		dprintk(CVP_ERR, "%s incorrect session ID\n", __func__);
 		cmd->ret = -1;
 		return;
 	}
 
 	kmd = kzalloc(sizeof(*kmd), GFP_KERNEL);
-	if (!kmd) {
+        if (!kmd) {
 		dprintk(CVP_ERR, "%s kzalloc failure\n", __func__);
 		cmd->ret = -1;
 		return;
@@ -1731,28 +1725,28 @@ dsp_fail_buf_reg:
 	kfree(kmd);
 }
 
-void __dsp_cvp_buf_deregister(struct cvp_dsp_cmd_msg *cmd)
+static void __dsp_cvp_buf_deregister(struct cvp_dsp_cmd_msg *cmd)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct msm_cvp_inst *inst;
 	struct eva_kmd_arg *kmd;
 	struct eva_kmd_buffer *kmd_buf;
 	int rc;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
+	struct cvp_dsp2cpu_cmd_msg *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
 
 	cmd->ret = 0;
 
 	dprintk(CVP_DSP,
-		"%s : sess id 0x%x, low 0x%x, high 0x%x, hdl 0x%x\n",
+		"%s : sess id 0x%x, low 0x%x, high 0x%x, pid 0x%x\n",
 		__func__, dsp2cpu_cmd->session_id,
 		dsp2cpu_cmd->session_cpu_low,
 		dsp2cpu_cmd->session_cpu_high,
 		dsp2cpu_cmd->pid);
 
-	inst = (struct msm_cvp_inst *)get_inst_from_dsp(
+	inst = (struct msm_cvp_inst *)ptr_dsp2cpu(
 			dsp2cpu_cmd->session_cpu_high,
 			dsp2cpu_cmd->session_cpu_low);
-	if (!inst) {
+	if (!inst || !is_cvp_inst_valid(inst)) {
 		dprintk(CVP_ERR, "%s incorrect session ID\n", __func__);
 		cmd->ret = -1;
 		return;
@@ -1789,13 +1783,13 @@ fail_dsp_buf_dereg:
 	kfree(kmd);
 }
 
-void __dsp_cvp_mem_alloc(struct cvp_dsp_cmd_msg *cmd)
+static void __dsp_cvp_mem_alloc(struct cvp_dsp_cmd_msg *cmd)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct msm_cvp_inst *inst;
 	int rc;
 	struct cvp_internal_buf *buf = NULL;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
+	struct cvp_dsp2cpu_cmd_msg *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
 	uint64_t v_dsp_addr = 0;
 
 	struct fastrpc_device *frpc_device = NULL;
@@ -1804,19 +1798,18 @@ void __dsp_cvp_mem_alloc(struct cvp_dsp_cmd_msg *cmd)
 	cmd->ret = 0;
 
 	dprintk(CVP_DSP,
-		"%s sess id 0x%x, low 0x%x, high 0x%x, hdl 0x%x\n",
+		"%s sess id 0x%x, low 0x%x, high 0x%x, pid 0x%x\n",
 		__func__, dsp2cpu_cmd->session_id,
 		dsp2cpu_cmd->session_cpu_low,
 		dsp2cpu_cmd->session_cpu_high,
 		dsp2cpu_cmd->pid);
 
-	inst = (struct msm_cvp_inst *)get_inst_from_dsp(
+	inst = (struct msm_cvp_inst *)ptr_dsp2cpu(
 			dsp2cpu_cmd->session_cpu_high,
 			dsp2cpu_cmd->session_cpu_low);
-	if (!inst) {
+	if (!inst || !is_cvp_inst_valid(inst)) {
 		dprintk(CVP_ERR, "%s incorrect session ID\n", __func__);
-		cmd->ret = -1;
-		return;
+		goto fail_fastrpc_node;
 	}
 
 	frpc_node = cvp_get_fastrpc_node_with_handle(dsp2cpu_cmd->pid);
@@ -1858,9 +1851,9 @@ void __dsp_cvp_mem_alloc(struct cvp_dsp_cmd_msg *cmd)
 	cmd->sbuf.offset = 0;
 	cmd->sbuf.iova = buf->smem->device_addr;
 	cmd->sbuf.v_dsp_addr = v_dsp_addr;
-	dprintk(CVP_DSP, "%s: size %d, iova 0x%x, v_dsp_addr 0x%llx id %#x, fd %#x, refcount %d\n",
+	dprintk(CVP_DSP, "%s: size %d, iova 0x%x, v_dsp_addr 0x%llx\n",
 		__func__, cmd->sbuf.size, cmd->sbuf.iova,
-		cmd->sbuf.v_dsp_addr, dsp2cpu_cmd->session_id, buf->smem->fd, buf->smem->refcount);
+		cmd->sbuf.v_dsp_addr);
 
 	cvp_put_fastrpc_node(frpc_node);
 	return;
@@ -1877,7 +1870,7 @@ fail_fastrpc_node:
 
 }
 
-void __dsp_cvp_mem_free(struct cvp_dsp_cmd_msg *cmd)
+static void __dsp_cvp_mem_free(struct cvp_dsp_cmd_msg *cmd)
 {
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct msm_cvp_inst *inst;
@@ -1885,7 +1878,7 @@ void __dsp_cvp_mem_free(struct cvp_dsp_cmd_msg *cmd)
 	struct cvp_internal_buf *buf = NULL;
 	struct list_head *ptr = NULL, *next = NULL;
 	struct msm_cvp_list *buf_list = NULL;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
+	struct cvp_dsp2cpu_cmd_msg *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
 
 	struct fastrpc_device *frpc_device = NULL;
 	struct cvp_dsp_fastrpc_driver_entry *frpc_node = NULL;
@@ -1893,13 +1886,13 @@ void __dsp_cvp_mem_free(struct cvp_dsp_cmd_msg *cmd)
 	cmd->ret = 0;
 
 	dprintk(CVP_DSP,
-		"%s sess id 0x%x, low 0x%x, high 0x%x, hnl 0x%x\n",
+		"%s sess id 0x%x, low 0x%x, high 0x%x, pid 0x%x\n",
 		__func__, dsp2cpu_cmd->session_id,
 		dsp2cpu_cmd->session_cpu_low,
 		dsp2cpu_cmd->session_cpu_high,
 		dsp2cpu_cmd->pid);
 
-	inst = (struct msm_cvp_inst *)get_inst_from_dsp(
+	inst = (struct msm_cvp_inst *)ptr_dsp2cpu(
 			dsp2cpu_cmd->session_cpu_high,
 			dsp2cpu_cmd->session_cpu_low);
 	if (!inst) {
@@ -1931,8 +1924,7 @@ void __dsp_cvp_mem_free(struct cvp_dsp_cmd_msg *cmd)
 		}
 
 		/* Verify with device addr */
-		if ((buf->smem->device_addr == dsp2cpu_cmd->sbuf.iova) &&
-			(buf->fd == dsp2cpu_cmd->sbuf.fd)) {
+		if (buf->smem->device_addr == dsp2cpu_cmd->sbuf.iova) {
 			dprintk(CVP_DSP, "%s find device addr 0x%x\n",
 				__func__, buf->smem->device_addr);
 			dprintk(CVP_DSP, "fd in list 0x%x, fd from dsp 0x%x\n",
@@ -1940,6 +1932,9 @@ void __dsp_cvp_mem_free(struct cvp_dsp_cmd_msg *cmd)
 
 			rc = eva_fastrpc_dev_unmap_dma(frpc_device, buf);
 			if (rc) {
+				dprintk(CVP_ERR,
+					"%s Failed to unmap buffer 0x%x\n",
+					__func__, rc);
 				cmd->ret = -1;
 				goto fail_fastrpc_dev_unmap_dma;
 			}
@@ -1966,143 +1961,23 @@ fail_fastrpc_dev_unmap_dma:
 	cvp_put_fastrpc_node(frpc_node);
 }
 
-void __dsp_cvp_sess_start(struct cvp_dsp_cmd_msg *cmd)
-{
-	struct cvp_dsp_apps *me = &gfa_cv;
-	struct msm_cvp_inst *inst;
-	struct cvp_session_queue *sq;
-	int rc;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
-
-	cmd->ret = 0;
-
-	dprintk(CVP_DSP,
-		"%s sess id 0x%x, low 0x%x, high 0x%x, pid 0x%x\n",
-		__func__, dsp2cpu_cmd->session_id,
-		dsp2cpu_cmd->session_cpu_low,
-		dsp2cpu_cmd->session_cpu_high,
-		dsp2cpu_cmd->pid);
-
-	inst = (struct msm_cvp_inst *)get_inst_from_dsp(
-			dsp2cpu_cmd->session_cpu_high,
-			dsp2cpu_cmd->session_cpu_low);
-
-	if (!inst || !is_cvp_inst_valid(inst)) {
-		dprintk(CVP_ERR, "%s incorrect session ID %llx\n", __func__, inst);
-		cmd->ret = -1;
-		return;
-	}
-
-	sq = &inst->session_queue;
-	spin_lock(&sq->lock);
-	if (sq->state == QUEUE_START) {
-		spin_unlock(&sq->lock);
-		dprintk(CVP_WARN, "DSP double started session %llx\n", inst);
-		return;
-	}
-	spin_unlock(&sq->lock);
-
-	rc = msm_cvp_session_start(inst, (struct eva_kmd_arg *)NULL);
-	if (rc) {
-		dprintk(CVP_ERR, "%s Failed to start session %llx\n", __func__, inst);
-		cmd->ret = -1;
-		return;
-	}
-	dprintk(CVP_DSP, "%s session started\n", __func__);
-}
-
-void __dsp_cvp_sess_stop(struct cvp_dsp_cmd_msg *cmd)
-{
-	struct cvp_dsp_apps *me = &gfa_cv;
-	struct msm_cvp_inst *inst;
-	struct cvp_session_queue *sq;
-	int rc;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
-
-	cmd->ret = 0;
-
-	dprintk(CVP_DSP,
-		"%s sess id 0x%x, low 0x%x, high 0x%x, pid 0x%x\n",
-		__func__, dsp2cpu_cmd->session_id,
-		dsp2cpu_cmd->session_cpu_low,
-		dsp2cpu_cmd->session_cpu_high,
-		dsp2cpu_cmd->pid);
-
-	inst = (struct msm_cvp_inst *)get_inst_from_dsp(
-			dsp2cpu_cmd->session_cpu_high,
-			dsp2cpu_cmd->session_cpu_low);
-
-	if (!inst || !is_cvp_inst_valid(inst)) {
-		dprintk(CVP_ERR, "%s incorrect session ID %llx\n", __func__, inst);
-		cmd->ret = -1;
-		return;
-	}
-
-	sq = &inst->session_queue;
-	spin_lock(&sq->lock);
-	if (sq->state == QUEUE_STOP) {
-		spin_unlock(&sq->lock);
-		dprintk(CVP_WARN, "DSP double stopped session %llx\n", inst);
-		return;
-	}
-	spin_unlock(&sq->lock);
-
-	rc = msm_cvp_session_stop(inst, (struct eva_kmd_arg *)NULL);
-	if (rc) {
-		dprintk(CVP_ERR, "%s Failed to stop session\n", __func__);
-		cmd->ret = -1;
-		return;
-	}
-	dprintk(CVP_DSP, "%s session stoppd\n", __func__);
-}
-
-void __dsp_cvp_set_session_name(struct cvp_dsp_cmd_msg *cmd)
-{
-	struct cvp_dsp_apps *me = &gfa_cv;
-	struct msm_cvp_inst *inst;
-	struct cvp_dsp2cpu_cmd *dsp2cpu_cmd = &me->pending_dsp2cpu_cmd;
-	struct cvp_session_prop *session_prop;
-
-	cmd->ret = 0;
-
-	dprintk(CVP_DSP,
-		"%s sess id 0x%x, low 0x%x, high 0x%x, pid 0x%x\n",
-		__func__, dsp2cpu_cmd->session_id,
-		dsp2cpu_cmd->session_cpu_low,
-		dsp2cpu_cmd->session_cpu_high,
-		dsp2cpu_cmd->pid);
-
-	inst = (struct msm_cvp_inst *)get_inst_from_dsp(
-			dsp2cpu_cmd->session_cpu_high,
-			dsp2cpu_cmd->session_cpu_low);
-
-	if (!inst || !is_cvp_inst_valid(inst)) {
-		dprintk(CVP_ERR, "%s incorrect session ID %llx\n", __func__, inst);
-		cmd->ret = -1;
-		return;
-	}
-	session_prop = &inst->prop;
-	memcpy(session_prop->session_name, dsp2cpu_cmd->session_name, SESSION_NAME_MAX_LEN);
-
-}
-
 static int cvp_dsp_thread(void *data)
 {
 	int rc = 0, old_state;
 	struct cvp_dsp_apps *me = &gfa_cv;
 	struct cvp_dsp_cmd_msg cmd;
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *hdev;
 	struct msm_cvp_core *core;
 
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	if (!core) {
 		dprintk(CVP_ERR, "%s: Failed to find core\n", __func__);
 		rc = -EINVAL;
 		goto exit;
 	}
 
-	ops_tbl = (struct cvp_hfi_ops *)core->dev_ops;
-	if (!ops_tbl) {
+	hdev = (struct cvp_hfi_device *)core->device;
+	if (!hdev) {
 		dprintk(CVP_ERR, "%s Invalid device handle\n", __func__);
 		rc = -EINVAL;
 		goto exit;
@@ -2123,8 +1998,6 @@ wait_dsp:
 		goto wait_dsp;
 	}
 
-	/* Set the cmd to 0 to avoid sending previous session values in case the command fails*/
-	memset(&cmd, 0, sizeof(struct cvp_dsp_cmd_msg));
 	cmd.type = me->pending_dsp2cpu_cmd.type;
 
 	if (rc == -ERESTARTSYS) {
@@ -2139,16 +2012,15 @@ wait_dsp:
 		switch (me->pending_dsp2cpu_cmd.type) {
 		case DSP2CPU_POWERON:
 		{
-			mutex_lock(&me->tx_lock);
 			if (me->state == DSP_READY) {
 				cmd.ret = 0;
-				mutex_unlock(&me->tx_lock);
 				break;
 			}
 
+			mutex_lock(&me->tx_lock);
 			old_state = me->state;
 			me->state = DSP_READY;
-			rc = call_hfi_op(ops_tbl, resume, ops_tbl->hfi_device_data);
+			rc = call_hfi_op(hdev, resume, hdev->hfi_device_data);
 			if (rc) {
 				dprintk(CVP_WARN, "%s Failed to resume cvp\n",
 						__func__);
@@ -2209,25 +2081,6 @@ wait_dsp:
 
 			break;
 		}
-		case DSP2CPU_START_SESSION:
-		{
-			__dsp_cvp_sess_start(&cmd);
-
-			break;
-		}
-		case DSP2CPU_STOP_SESSION:
-		{
-			__dsp_cvp_sess_stop(&cmd);
-
-			break;
-		}
-		case DSP2CPU_SET_SESSION_NAME:
-		{
-			__dsp_cvp_set_session_name(&cmd);
-
-			break;
-		}
-
 		default:
 			dprintk(CVP_ERR, "unrecognaized dsp cmds: %d\n",
 					me->pending_dsp2cpu_cmd.type);
@@ -2245,6 +2098,7 @@ wait_dsp:
 	goto wait_dsp;
 exit:
 	dprintk(CVP_DBG, "dsp thread exit\n");
+	do_exit(rc);
 	return rc;
 }
 
@@ -2279,7 +2133,7 @@ int cvp_dsp_device_init(void)
 		name[11]++;
 	}
 
-	rc = cvp_register_rpmsg_driver(&cvp_dsp_rpmsg_client);
+	rc = register_rpmsg_driver(&cvp_dsp_rpmsg_client);
 	if (rc) {
 		dprintk(CVP_ERR,
 			"%s : register_rpmsg_driver failed rc = %d\n",
@@ -2287,12 +2141,7 @@ int cvp_dsp_device_init(void)
 		goto register_bail;
 	}
 	snprintf(tname, sizeof(tname), "cvp-dsp-thread");
-
-	mutex_lock(&me->tx_lock);
-	if (me->state == DSP_INVALID)
-		me->state = DSP_UNINIT;
-	mutex_unlock(&me->tx_lock);
-
+	me->state = DSP_UNINIT;
 	me->dsp_thread = kthread_run(cvp_dsp_thread, me, tname);
 	if (!me->dsp_thread) {
 		dprintk(CVP_ERR, "%s create %s fail", __func__, tname);
@@ -2323,5 +2172,5 @@ void cvp_dsp_device_exit(void)
 	mutex_destroy(&me->tx_lock);
 	mutex_destroy(&me->rx_lock);
 	mutex_destroy(&me->driver_name_lock);
-	cvp_unregister_rpmsg_driver(&cvp_dsp_rpmsg_client);
+	unregister_rpmsg_driver(&cvp_dsp_rpmsg_client);
 }

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #ifndef __MSM_EVA_PRIVATE_H__
 #define __MSM_EVA_PRIVATE_H__
@@ -122,6 +121,52 @@ struct eva_kmd_client_data {
 };
 
 /**
+ * Structures and macros for Out-of-Band (OOB) buffer
+ * that may accompany HFI packet data
+ */
+
+#define EVA_KMD_WNCC_MAX_LAYERS               4
+#define EVA_KMD_WNCC_MAX_ADDRESSES            4095
+#define EVA_KMD_WNCC_MAX_SRC_BUFS             2400
+#define EVA_KMD_WNCC_SRC_BUF_ID_OFFSET        1
+#define EVA_KMD_WNCC_HFI_METADATA_BUFS_OFFSET 44
+
+struct eva_kmd_wncc_metadata {
+	__u64 loc_x_dec   : 12;
+	__u64 loc_x_frac  : 9;
+	__u64 loc_y_dec   : 12;
+	__u64 loc_y_frac  : 9;
+	__u64 iova_lsb    : 22; /* Populated in KMD */
+	__u64 iova_msb    : 10; /* Populated in KMD */
+	__u64 scale_idx   : 2;
+	__s64 aff_coeff_3 : 13;
+	__s64 aff_coeff_2 : 13;
+	__s64 aff_coeff_1 : 13;
+	__s64 aff_coeff_0 : 13;
+};
+
+struct eva_kmd_oob_wncc {
+	__u32 num_layers;
+	struct eva_kmd_wncc_layer {
+		__u32 num_addrs;
+		struct eva_kmd_wncc_addr {
+			__u32 buffer_id;
+			__u32 offset;
+		} addrs[EVA_KMD_WNCC_MAX_ADDRESSES];
+	} layers[EVA_KMD_WNCC_MAX_LAYERS];
+};
+
+#define EVA_KMD_OOB_INVALID 0
+#define EVA_KMD_OOB_WNCC    1
+
+struct eva_kmd_oob_buf {
+	__u32 oob_type;
+	union {
+		struct eva_kmd_oob_wncc wncc;
+	};
+};
+
+/**
  * Structures and macros for KMD arg data
  */
 
@@ -129,7 +174,7 @@ struct eva_kmd_client_data {
 
 struct eva_kmd_hfi_packet {
 	__u32 pkt_data[MAX_HFI_PKT_SIZE];
-	void *oob_buf;
+	struct eva_kmd_oob_buf *oob_buf;
 };
 
 #define EVA_KMD_PROP_HFI_VERSION	1
@@ -140,8 +185,6 @@ struct eva_kmd_hfi_packet {
 #define EVA_KMD_PROP_SESSION_DSPMASK	6
 #define EVA_KMD_PROP_SESSION_DUMPOFFSET	7
 #define EVA_KMD_PROP_SESSION_DUMPSIZE	8
-#define EVA_KMD_PROP_SESSION_ERROR	9
-#define EVA_KMD_PROP_SESSION_STATE	10
 
 #define EVA_KMD_PROP_PWR_FDU	0x10
 #define EVA_KMD_PROP_PWR_ICA	0x11
@@ -162,30 +205,7 @@ struct eva_kmd_hfi_packet {
 #define EVA_KMD_PROP_PWR_FPS_OD	0x20
 #define EVA_KMD_PROP_PWR_FPS_ICA	0x21
 
-#define EVA_KMD_PROP_PWR_VADL 0x22
-#define EVA_KMD_PROP_PWR_VADL_OP 0x23
-#define EVA_KMD_PROP_PWR_FPS_VADL 0x24
-
-#define EVA_KMD_PROP_PWR_TOF 0x25
-#define EVA_KMD_PROP_PWR_TOF_OP 0x26
-#define EVA_KMD_PROP_PWR_FPS_TOF 0x27
-
-#define EVA_KMD_PROP_PWR_RGE 0x28
-#define EVA_KMD_PROP_PWR_RGE_OP 0x29
-#define EVA_KMD_PROP_PWR_FPS_RGE 0x2A
-
-#define EVA_KMD_PROP_PWR_XRA 0x2B
-#define EVA_KMD_PROP_PWR_XRA_OP 0x2C
-#define EVA_KMD_PROP_PWR_FPS_XRA 0x2D
-
-#define EVA_KMD_PROP_PWR_LSR 0x2E
-#define EVA_KMD_PROP_PWR_LSR_OP 0x2F
-#define EVA_KMD_PROP_PWR_FPS_LSR 0x30
-
-#define EVA_KMD_PROP_SET_NAME 0x31
-
-
-#define MAX_KMD_PROP_NUM_PER_PACKET		64
+#define MAX_KMD_PROP_NUM_PER_PACKET		8
 #define MAX_KMD_PROP_TYPE	(EVA_KMD_PROP_PWR_FPS_ICA + 1)
 
 struct eva_kmd_sys_property {
@@ -218,7 +238,8 @@ struct eva_kmd_hfi_fence_packet {
 };
 
 struct eva_kmd_fence {
-	__u32 h_synx;
+	__s32 h_synx;
+	__u32 secure_key;
 };
 
 struct eva_kmd_fence_ctrl {
@@ -227,7 +248,7 @@ struct eva_kmd_fence_ctrl {
 	__u64 frame_id;
 	__u32 num_fences;
 	__u32 output_index;
-	struct eva_kmd_fence fences[MAX_HFI_FENCE_SIZE];
+	struct eva_kmd_fence fences[MAX_HFI_FENCE_SIZE/2];
 };
 
 #define MAX_FENCE_DATA_SIZE	(MAX_HFI_FENCE_SIZE + 6)

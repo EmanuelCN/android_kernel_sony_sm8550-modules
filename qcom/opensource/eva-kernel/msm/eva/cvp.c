@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/debugfs.h>
@@ -22,7 +22,6 @@
 #include "msm_cvp_internal.h"
 #include "msm_cvp_res_parse.h"
 #include "msm_cvp_resources.h"
-#include "msm_cvp_buf.h"
 #include "cvp_hfi_api.h"
 #include "cvp_private.h"
 #include "msm_cvp_clocks.h"
@@ -37,11 +36,13 @@ struct msm_cvp_drv *cvp_driver;
 
 static int cvp_open(struct inode *inode, struct file *filp)
 {
+	struct msm_cvp_core *core = container_of(inode->i_cdev,
+		struct msm_cvp_core, cdev);
 	struct msm_cvp_inst *inst;
 
-	dprintk(CVP_SESS, "%s\n", __func__);
+	dprintk(CVP_SESS, "%s: core->id: %d\n", __func__, core->id);
 
-	inst = msm_cvp_open(MSM_CVP_USER, current);
+	inst = msm_cvp_open(core->id, MSM_CVP_USER, current);
 	if (!inst) {
 		dprintk(CVP_ERR, "Failed to create cvp instance\n");
 		return -ENOMEM;
@@ -69,7 +70,7 @@ static unsigned int cvp_poll(struct file *filp, struct poll_table_struct *p)
 	poll_wait(filp, &inst->event_handler.wq, p);
 
 	spin_lock_irqsave(&inst->event_handler.lock, flags);
-	if (inst->event_handler.event == EVA_EVENT)
+	if (inst->event_handler.event == CVP_SSR_EVENT)
 		rc |= POLLPRI;
 	if (inst->event_handler.event == CVP_DUMP_EVENT)
 		rc |= POLLIN;
@@ -104,12 +105,22 @@ static int read_platform_resources(struct msm_cvp_core *core,
 	if (pdev->dev.of_node) {
 		/* Target supports DT, parse from it */
 		rc = cvp_read_platform_resources_from_drv_data(core);
-		rc = cvp_read_platform_resources_from_dt(core);
+		rc = cvp_read_platform_resources_from_dt(&core->resources);
 	} else {
 		dprintk(CVP_ERR, "pdev node is NULL\n");
 		rc = -EINVAL;
 	}
 	return rc;
+}
+
+static void init_cycle_info(struct cvp_cycle_info *info)
+{
+	memset(info->sum_fps, 0, HFI_MAX_HW_THREADS*sizeof(u32));
+	memset(info->hi_ctrl_lim, 0, HFI_MAX_HW_THREADS*sizeof(u32));
+	memset(info->lo_ctrl_lim, 0, HFI_MAX_HW_THREADS*sizeof(u32));
+	memset(info->cycle, 0,
+		HFI_MAX_HW_THREADS*sizeof(struct cvp_cycle_stat));
+	info->conf_freq = 0;
 }
 
 static int msm_cvp_initialize_core(struct platform_device *pdev,
@@ -138,7 +149,9 @@ static int msm_cvp_initialize_core(struct platform_device *pdev,
 		init_completion(&core->completions[i]);
 	}
 
+	INIT_DELAYED_WORK(&core->fw_unload_work, msm_cvp_fw_unload_handler);
 	INIT_WORK(&core->ssr_work, msm_cvp_ssr_handler);
+	init_cycle_info(&core->dyn_clk);
 	core->ssr_count = 0;
 
 	return rc;
@@ -175,7 +188,7 @@ static ssize_t pwr_collapse_delay_store(struct device *dev,
 	else if (!val)
 		return -EINVAL;
 
-	core = cvp_driver->cvp_core;
+	core = get_cvp_core(MSM_CORE_CVP);
 	if (!core)
 		return -EINVAL;
 	core->resources.msm_cvp_pwr_collapse_delay = val;
@@ -188,7 +201,7 @@ static ssize_t pwr_collapse_delay_show(struct device *dev,
 {
 	struct msm_cvp_core *core = NULL;
 
-	core = cvp_driver->cvp_core;
+	core = get_cvp_core(MSM_CORE_CVP);
 	if (!core)
 		return -EINVAL;
 
@@ -197,6 +210,38 @@ static ssize_t pwr_collapse_delay_show(struct device *dev,
 }
 
 static DEVICE_ATTR_RW(pwr_collapse_delay);
+
+static ssize_t thermal_level_show(struct device *dev,
+		struct device_attribute *attr,
+		char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%d\n", cvp_driver->thermal_level);
+}
+
+static ssize_t thermal_level_store(struct device *dev,
+		struct device_attribute *attr,
+		const char *buf, size_t count)
+{
+	int rc = 0, val = 0;
+
+	rc = kstrtoint(buf, 0, &val);
+	if (rc || val < 0) {
+		dprintk(CVP_WARN,
+			"Invalid thermal level value: %s\n", buf);
+		return -EINVAL;
+	}
+	dprintk(CVP_PWR, "Thermal level old %d new %d\n",
+			cvp_driver->thermal_level, val);
+
+	if (val == cvp_driver->thermal_level)
+		return count;
+	cvp_driver->thermal_level = val;
+
+	msm_cvp_comm_handle_thermal_event();
+	return count;
+}
+
+static DEVICE_ATTR_RW(thermal_level);
 
 static ssize_t sku_version_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
@@ -221,10 +266,10 @@ static ssize_t boot_store(struct device *dev,
 		return -EINVAL;
 	}
 
-	if (val == 1 && booted == 0) {
+	if (val > 0 && booted == 0) {
 		struct msm_cvp_inst *inst;
 
-		inst = msm_cvp_open(MSM_CVP_BOOT, current);
+		inst = msm_cvp_open(MSM_CORE_CVP, MSM_CVP_BOOT, current);
 		if (!inst) {
 			dprintk(CVP_ERR,
 			"Failed to create cvp instance\n");
@@ -236,10 +281,10 @@ static ssize_t boot_store(struct device *dev,
 			"Failed to close cvp instance\n");
 			return rc;
 		}
-	} else if (val == 2) {
+	} else if ((val == 2) && booted) {
 		struct msm_cvp_inst *inst;
 
-		inst = msm_cvp_open(MSM_CVP_USER, current);
+		inst = msm_cvp_open(MSM_CORE_CVP, MSM_CVP_USER, current);
 		if (!inst) {
 			dprintk(CVP_ERR,
 			"Failed to create eva instance\n");
@@ -264,6 +309,7 @@ static DEVICE_ATTR_WO(boot);
 
 static struct attribute *msm_cvp_core_attrs[] = {
 		&dev_attr_pwr_collapse_delay.attr,
+		&dev_attr_thermal_level.attr,
 		&dev_attr_sku_version.attr,
 		&dev_attr_link_name.attr,
 		&dev_attr_boot.attr,
@@ -304,6 +350,8 @@ static int msm_probe_cvp_device(struct platform_device *pdev)
 		goto err_core_init;
 	}
 
+	core->id = MSM_CORE_CVP;
+
 	rc = alloc_chrdev_region(&core->dev_num, 0, 1, DRIVER_NAME);
 	if (rc < 0) {
 		dprintk(CVP_ERR, "alloc_chrdev_region failed: %d\n",
@@ -311,7 +359,7 @@ static int msm_probe_cvp_device(struct platform_device *pdev)
 		goto err_alloc_chrdev;
 	}
 
-	core->class = class_create(CLASS_NAME);
+	core->class = class_create(THIS_MODULE, CLASS_NAME);
 	if (IS_ERR(core->class)) {
 		rc = PTR_ERR(core->class);
 		dprintk(CVP_ERR, "class_create failed: %d\n",
@@ -338,6 +386,17 @@ static int msm_probe_cvp_device(struct platform_device *pdev)
 		goto error_cdev_add;
 	}
 
+	/* finish setting up the 'core' */
+	mutex_lock(&cvp_driver->lock);
+	if (cvp_driver->num_cores + 1 > MSM_CVP_CORES_MAX) {
+		mutex_unlock(&cvp_driver->lock);
+		dprintk(CVP_ERR, "Maximum cores already exist, core_no = %d\n",
+				cvp_driver->num_cores);
+		goto err_cores_exceeded;
+	}
+	cvp_driver->num_cores++;
+	mutex_unlock(&cvp_driver->lock);
+
 	rc = sysfs_create_group(&core->dev->kobj, &msm_cvp_core_attr_group);
 	if (rc) {
 		dprintk(CVP_ERR,
@@ -348,13 +407,14 @@ static int msm_probe_cvp_device(struct platform_device *pdev)
 	/* VM manager shall be started before HFI init */
 	vm_manager.vm_ops->vm_start(core);
 
-	core->dev_ops = cvp_hfi_initialize(core->hfi_type,
+	core->device = cvp_hfi_initialize(core->hfi_type, core->id,
 				&core->resources, &cvp_handle_cmd_response);
-	if (IS_ERR_OR_NULL(core->dev_ops)) {
+	if (IS_ERR_OR_NULL(core->device)) {
 		mutex_lock(&cvp_driver->lock);
+		cvp_driver->num_cores--;
 		mutex_unlock(&cvp_driver->lock);
 
-		rc = PTR_ERR(core->dev_ops) ?: -EBADHANDLE;
+		rc = PTR_ERR(core->device) ?: -EBADHANDLE;
 		if (rc != -EPROBE_DEFER)
 			dprintk(CVP_ERR, "Failed to create HFI device\n");
 		else
@@ -365,7 +425,7 @@ static int msm_probe_cvp_device(struct platform_device *pdev)
 	cvp_synx_ftbl_init(core);
 
 	mutex_lock(&cvp_driver->lock);
-	cvp_driver->cvp_core = core;
+	list_add_tail(&core->list, &cvp_driver->cores);
 	mutex_unlock(&cvp_driver->lock);
 
 	cvp_driver->debugfs_root = msm_cvp_debugfs_init_drv();
@@ -404,7 +464,7 @@ static int msm_probe_cvp_device(struct platform_device *pdev)
 	return rc;
 
 err_fail_sub_device_probe:
-	cvp_hfi_deinitialize(core->hfi_type, core->dev_ops);
+	cvp_hfi_deinitialize(core->hfi_type, core->device);
 	debugfs_remove_recursive(cvp_driver->debugfs_root);
 err_hfi_initialize:
 err_cores_exceeded:
@@ -440,8 +500,6 @@ static int msm_cvp_probe_bus(struct platform_device *pdev)
 
 static int msm_cvp_probe(struct platform_device *pdev)
 {
-	if (!msm_cvp_probe_allowed)
-		return 0;
 	/*
 	 * Sub devices probe will be triggered by of_platform_populate() towards
 	 * the end of the probe function after msm-cvp device probe is
@@ -485,7 +543,7 @@ static int msm_cvp_remove(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	cvp_hfi_deinitialize(core->hfi_type, core->dev_ops);
+	cvp_hfi_deinitialize(core->hfi_type, core->device);
 	msm_cvp_free_platform_resources(&core->resources);
 	sysfs_remove_group(&pdev->dev.kobj, &msm_cvp_core_attr_group);
 	dev_set_drvdata(&pdev->dev, NULL);
@@ -518,7 +576,7 @@ static int msm_cvp_pm_suspend(struct device *dev)
 		return -EINVAL;
 	}
 
-	rc = msm_cvp_suspend();
+	rc = msm_cvp_suspend(core->id);
 	if (rc == -ENOTSUPP)
 		rc = 0;
 	else if (rc)
@@ -561,6 +619,7 @@ static int __init msm_cvp_init(void)
 		return -ENOMEM;
 	}
 
+	INIT_LIST_HEAD(&cvp_driver->cores);
 	mutex_init(&cvp_driver->lock);
 
 	rc = platform_driver_register(&msm_cvp_driver);
@@ -576,7 +635,6 @@ static int __init msm_cvp_init(void)
 	cvp_driver->frame_cache.cache = KMEM_CACHE(msm_cvp_frame, 0);
 	cvp_driver->buf_cache.cache = KMEM_CACHE(cvp_internal_buf, 0);
 	cvp_driver->smem_cache.cache = KMEM_CACHE(msm_cvp_smem, 0);
-	mutex_init(&wncc_buf_pool.lock);
 
 	return rc;
 }
@@ -592,7 +650,6 @@ static void __exit msm_cvp_exit(void)
 	platform_driver_unregister(&msm_cvp_driver);
 	debugfs_remove_recursive(cvp_driver->debugfs_root);
 	mutex_destroy(&cvp_driver->lock);
-	mutex_destroy(&wncc_buf_pool.lock);
 	kfree(cvp_driver);
 	cvp_driver = NULL;
 }
@@ -600,14 +657,5 @@ static void __exit msm_cvp_exit(void)
 module_init(msm_cvp_init);
 module_exit(msm_cvp_exit);
 
-#ifdef CVP_MMRM_ENABLED
 MODULE_SOFTDEP("pre: msm-mmrm");
-#endif
-#ifdef CVP_SYNX_ENABLED
-MODULE_SOFTDEP("pre: synx-driver");
-#endif
-#ifdef CVP_FASTRPC_ENABLED
-MODULE_SOFTDEP("pre: frpc-adsprpc");
-#endif
 MODULE_LICENSE("GPL v2");
-MODULE_IMPORT_NS(DMA_BUF);

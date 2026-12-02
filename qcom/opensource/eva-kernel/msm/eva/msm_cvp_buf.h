@@ -1,22 +1,20 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  * Copyright (c) 2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _MSM_CVP_BUF_H_
 #define _MSM_CVP_BUF_H_
-#include <linux/version.h>
+
 #include <linux/poll.h>
 #include <linux/types.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
 #include <linux/refcount.h>
 #include <media/msm_eva_private.h>
-#include "cvp_comm_def.h"
 
-#define MAX_FRAME_BUFFER_NUMS 40
+#define MAX_FRAME_BUFFER_NUMS 30
 #define MAX_DMABUF_NUMS 64
 #define IS_CVP_BUF_VALID(buf, smem) \
 	((buf->size <= smem->size) && \
@@ -36,7 +34,7 @@ enum smem_prop {
 	SMEM_UNCACHED = 0x1,
 	SMEM_CACHED = 0x2,
 	SMEM_SECURE = 0x4,
-	SMEM_CDSP = 0x8,
+	SMEM_ADSP = 0x8,
 	SMEM_NON_PIXEL = 0x10,
 	SMEM_PIXEL = 0x20,
 	SMEM_CAMERA = 0x40,
@@ -66,15 +64,6 @@ struct cvp_dma_mapping_info {
 	struct dma_buf_attachment *attach;
 	struct dma_buf *buf;
 	void *cb_info;
-};
-
-struct cvp_dma_buf_vmap {
-#if (KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE)
-	struct iosys_map map;
-#elif (KERNEL_VERSION(5, 11, 0) <= LINUX_VERSION_CODE)
-	struct dma_buf_map map;
-#endif
-	void *vaddr;
 };
 
 struct msm_cvp_smem {
@@ -120,14 +109,25 @@ static inline void DEINIT_DMAMAP_CACHE(struct cvp_dmamap_cache *cache)
 	cache->nr = 0;
 }
 
-#define INPUT_FENCE_BITMASK 0x1
-#define OUTPUT_FENCE_BITMASK 0x2
+struct cvp_buf_type {
+	s32 fd;
+	u32 size;
+	u32 offset;
+	u32 flags;
+	union {
+		struct dma_buf *dbuf;
+		struct {
+			u32 reserved1;
+			u32 reserved2;
+		};
+	};
+};
 
-/* Track source of dma_buf allocator/owner */
 enum buffer_owner {
-	DRIVER,		/* Allocated by KMD, for CPU driver */
-	CLIENT,		/* Allocated by Client (DSP or CPU) */
-	DSP,		/* Allocated by KMD, for DSP driver */
+	DRIVER,
+	FIRMWARE,
+	CLIENT,
+	DSP,
 	MAX_OWNER
 };
 
@@ -150,27 +150,6 @@ struct msm_cvp_frame {
 	u64 ktid;
 	u32 pkt_type;
 };
-
-struct cvp_frame_bufs {
-	u64 ktid;
-	u32 nr;
-	struct msm_cvp_smem smem[MAX_FRAME_BUFFER_NUMS];
-};
-
-struct wncc_oob_buf {
-	u32 bitmap_idx;
-	struct eva_kmd_oob_wncc *buf;
-};
-
-#define NUM_WNCC_BUFS 8
-struct cvp_oob_pool {
-	struct mutex lock;
-	bool allocated;
-	u32 used_bitmap;
-	struct eva_kmd_oob_wncc *bufs[NUM_WNCC_BUFS];
-};
-
-extern struct cvp_oob_pool wncc_buf_pool;
 
 void print_cvp_buffer(u32 tag, const char *str,
 		struct msm_cvp_inst *inst,
@@ -205,7 +184,6 @@ int msm_cvp_smem_cache_operations(struct dma_buf *dbuf,
 				unsigned long offset,
 				unsigned long size);
 int msm_cvp_map_ipcc_regs(u32 *iova);
-int msm_cvp_unmap_ipcc_regs(u32 iova);
 
 /* CVP driver internal buffer management functions*/
 struct cvp_internal_buf *cvp_allocate_arp_bufs(struct msm_cvp_inst *inst,
@@ -251,9 +229,4 @@ int cvp_allocate_dsp_bufs(struct msm_cvp_inst *inst,
 			u32 secure_type);
 int cvp_release_dsp_buffers(struct msm_cvp_inst *inst,
 			struct cvp_internal_buf *buf);
-void cvp_buf_map_set_vaddr(struct cvp_dma_buf_vmap *vmap, void *vaddr);
-int msm_cvp_dma_buf_vmap(struct dma_buf *dmabuf, struct cvp_dma_buf_vmap *vmap);
-void msm_cvp_dma_buf_vunmap(struct dma_buf *dmabuf, struct cvp_dma_buf_vmap *vmap);
-
-
 #endif

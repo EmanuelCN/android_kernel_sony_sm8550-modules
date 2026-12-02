@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/debugfs.h>
@@ -11,35 +10,22 @@
 #include "cvp_hfi_api.h"
 #include "msm_cvp_dsp.h"
 
+#define CREATE_TRACE_POINTS
 #define MAX_SSR_STRING_LEN 10
-#ifdef USE_PRESIL
-int msm_cvp_debug = CVP_ERR | CVP_WARN | CVP_FW | CVP_DBG;
-#else
 int msm_cvp_debug = CVP_ERR | CVP_WARN | CVP_FW;
-#endif
 EXPORT_SYMBOL(msm_cvp_debug);
 
 int msm_cvp_debug_out = CVP_OUT_PRINTK;
 EXPORT_SYMBOL(msm_cvp_debug_out);
 
-#ifdef USE_PRESIL
-int msm_cvp_fw_low_power_mode = !1;
-#else
-int msm_cvp_fw_low_power_mode = 1;
-#endif
-#ifdef USE_PRESIL42
-bool msm_cvp_auto_pil = !true;
-int msm_cvp_fw_debug = 0x3F;
-#else
-bool msm_cvp_auto_pil = true;
-int msm_cvp_fw_debug = 0x10018;
-#endif
+int msm_cvp_fw_debug = 0x18;
 int msm_cvp_fw_debug_mode = 1;
+int msm_cvp_fw_low_power_mode = 1;
 bool msm_cvp_fw_coverage = !true;
+bool msm_cvp_auto_pil = true;
 bool msm_cvp_cacheop_enabled = true;
 bool msm_cvp_thermal_mitigation_disabled = !true;
 bool msm_cvp_cacheop_disabled = !true;
-bool msm_cvp_probe_allowed = true;
 int msm_cvp_clock_voting = !1;
 bool msm_cvp_syscache_disable = !true;
 bool msm_cvp_dsp_disable = !true;
@@ -50,10 +36,6 @@ bool msm_cvp_mmrm_enabled = !true;
 #endif
 bool msm_cvp_dcvs_disable = !true;
 int msm_cvp_minidump_enable = !1;
-int cvp_kernel_fence_enabled = 2;
-int msm_cvp_hw_wd_recovery = 1;
-int msm_cvp_smmu_fault_recovery = 1;
-int msm_cvp_session_error_recovery = 1;
 
 #define MAX_DBG_BUF_SIZE 4096
 
@@ -85,13 +67,13 @@ static ssize_t core_info_read(struct file *file, char __user *buf,
 		size_t count, loff_t *ppos)
 {
 	struct msm_cvp_core *core = file->private_data;
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *hdev;
 	struct cvp_hal_fw_info fw_info = { {0} };
 	char *dbuf, *cur, *end;
 	int i = 0, rc = 0;
 	ssize_t len = 0;
 
-	if (!core || !core->dev_ops) {
+	if (!core || !core->device) {
 		dprintk(CVP_ERR, "Invalid params, core: %pK\n", core);
 		return 0;
 	}
@@ -103,13 +85,13 @@ static ssize_t core_info_read(struct file *file, char __user *buf,
 	}
 	cur = dbuf;
 	end = cur + MAX_DBG_BUF_SIZE;
-	ops_tbl = core->dev_ops;
+	hdev = core->device;
 
 	cur += write_str(cur, end - cur, "===============================\n");
-	cur += write_str(cur, end - cur, "CORE %d: %pK\n", 0, core);
+	cur += write_str(cur, end - cur, "CORE %d: %pK\n", core->id, core);
 	cur += write_str(cur, end - cur, "===============================\n");
 	cur += write_str(cur, end - cur, "Core state: %d\n", core->state);
-	rc = call_hfi_op(ops_tbl, get_fw_info, ops_tbl->hfi_device_data, &fw_info);
+	rc = call_hfi_op(hdev, get_fw_info, hdev->hfi_device_data, &fw_info);
 	if (rc) {
 		dprintk(CVP_WARN, "Failed to read FW info\n");
 		goto err_fw_info;
@@ -193,18 +175,18 @@ static const struct file_operations ssr_fops = {
 
 static int cvp_power_get(void *data, u64 *val)
 {
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *hfi_ops;
 	struct msm_cvp_core *core;
 	struct iris_hfi_device *hfi_device;
 
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	if (!core)
 		return 0;
-	ops_tbl = core->dev_ops;
-	if (!ops_tbl)
+	hfi_ops = core->device;
+	if (!hfi_ops)
 		return 0;
 
-	hfi_device = ops_tbl->hfi_device_data;
+	hfi_device = hfi_ops->hfi_device_data;
 	if (!hfi_device)
 		return 0;
 
@@ -217,20 +199,20 @@ static int cvp_power_get(void *data, u64 *val)
 
 static int cvp_power_set(void *data, u64 val)
 {
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *hfi_ops;
 	struct msm_cvp_core *core;
 	struct iris_hfi_device *hfi_device;
 	int rc = 0;
 
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	if (!core)
 		return -EINVAL;
 
-	ops_tbl = core->dev_ops;
-	if (!ops_tbl)
+	hfi_ops = core->device;
+	if (!hfi_ops)
 		return -EINVAL;
 
-	hfi_device = ops_tbl->hfi_device_data;
+	hfi_device = hfi_ops->hfi_device_data;
 	if (!hfi_device)
 		return -EINVAL;
 
@@ -246,7 +228,7 @@ static int cvp_power_set(void *data, u64 val)
 		return -EINVAL;
 
 	if (val > 0) {
-		rc = call_hfi_op(ops_tbl, resume, ops_tbl->hfi_device_data);
+		rc = call_hfi_op(hfi_ops, resume, hfi_ops->hfi_device_data);
 		if (rc)
 			dprintk(CVP_ERR, "debugfs fail to power on cvp\n");
 	}
@@ -275,7 +257,6 @@ struct dentry *msm_cvp_debugfs_init_drv(void)
 			&msm_cvp_minidump_enable);
 	debugfs_create_bool("fw_coverage", 0644, dir, &msm_cvp_fw_coverage);
 	debugfs_create_bool("auto_pil", 0644, dir, &msm_cvp_auto_pil);
-	debugfs_create_u32("kernel_fence", 0644, dir, &cvp_kernel_fence_enabled);
 	debugfs_create_bool("disable_thermal_mitigation", 0644, dir,
 			&msm_cvp_thermal_mitigation_disabled);
 	debugfs_create_bool("enable_cacheop", 0644, dir,
@@ -300,20 +281,20 @@ failed_create_dir:
 static int _clk_rate_set(void *data, u64 val)
 {
 	struct msm_cvp_core *core;
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *dev;
 	struct allowed_clock_rates_table *tbl = NULL;
 	unsigned int tbl_size, i;
 
-	core = cvp_driver->cvp_core;
-	ops_tbl = core->dev_ops;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	dev = core->device;
 	tbl = core->resources.allowed_clks_tbl;
 	tbl_size = core->resources.allowed_clks_tbl_size;
 
 	if (val == 0) {
-		struct iris_hfi_device *hdev = ops_tbl->hfi_device_data;
+		struct iris_hfi_device *hdev = dev->hfi_device_data;
 
 		msm_cvp_clock_voting = 0;
-		call_hfi_op(ops_tbl, scale_clocks, hdev, hdev->clk_freq);
+		call_hfi_op(dev, scale_clocks, hdev, hdev->clk_freq);
 		return 0;
 	}
 
@@ -329,7 +310,7 @@ static int _clk_rate_set(void *data, u64 val)
 	dprintk(CVP_WARN, "Override cvp_clk_rate with %d\n",
 			msm_cvp_clock_voting);
 
-	call_hfi_op(ops_tbl, scale_clocks, ops_tbl->hfi_device_data,
+	call_hfi_op(dev, scale_clocks, dev->hfi_device_data,
 		msm_cvp_clock_voting);
 
 	return 0;
@@ -340,8 +321,8 @@ static int _clk_rate_get(void *data, u64 *val)
 	struct msm_cvp_core *core;
 	struct iris_hfi_device *hdev;
 
-	core = cvp_driver->cvp_core;
-	hdev = core->dev_ops->hfi_device_data;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	hdev = core->device->hfi_device_data;
 	if (msm_cvp_clock_voting)
 		*val = msm_cvp_clock_voting;
 	else
@@ -354,6 +335,12 @@ DEFINE_DEBUGFS_ATTRIBUTE(clk_rate_fops, _clk_rate_get, _clk_rate_set, "%llu\n");
 
 static int _dsp_dbg_set(void *data, u64 val)
 {
+
+	if (val == 0 || val >= (1 << (EVA_MEM_DEBUG_ON + 1))) {
+		dprintk(CVP_WARN, "DSP debug mask cannot be %llx\n", val);
+		return 0;
+	}
+
 	gfa_cv.debug_mask = (uint32_t)val;
 
 	cvp_dsp_send_debug_mask();
@@ -373,7 +360,7 @@ DEFINE_DEBUGFS_ATTRIBUTE(dsp_debug_fops, _dsp_dbg_get, _dsp_dbg_set, "%llu\n");
 static int _max_ssr_set(void *data, u64 val)
 {
 	struct msm_cvp_core *core;
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	if (core) {
 		if (val < 1) {
 			dprintk(CVP_WARN,
@@ -389,7 +376,7 @@ static int _max_ssr_set(void *data, u64 val)
 static int _max_ssr_get(void *data, u64 *val)
 {
 	struct msm_cvp_core *core;
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	if (core)
 		*val = core->resources.max_ssr_allowed;
 
@@ -401,7 +388,7 @@ DEFINE_DEBUGFS_ATTRIBUTE(max_ssr_fops, _max_ssr_get, _max_ssr_set, "%llu\n");
 static int _ssr_stall_set(void *data, u64 val)
 {
 	struct msm_cvp_core *core;
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	if (core)
 		core->resources.fatal_ssr = (val >= 1) ? true : false;
 
@@ -411,7 +398,7 @@ static int _ssr_stall_set(void *data, u64 val)
 static int _ssr_stall_get(void *data, u64 *val)
 {
 	struct msm_cvp_core *core;
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	if (core)
 		*val = core->resources.fatal_ssr ? 1 : 0;
 
@@ -432,7 +419,7 @@ struct dentry *msm_cvp_debugfs_init_core(struct msm_cvp_core *core,
 		goto failed_create_dir;
 	}
 
-	snprintf(debugfs_name, MAX_DEBUGFS_NAME, "core%d", 0);
+	snprintf(debugfs_name, MAX_DEBUGFS_NAME, "core%d", core->id);
 	dir = debugfs_create_dir(debugfs_name, parent);
 	if (IS_ERR_OR_NULL(dir)) {
 		dir = NULL;
@@ -470,12 +457,6 @@ struct dentry *msm_cvp_debugfs_init_core(struct msm_cvp_core *core,
 		dprintk(CVP_ERR, "debugfs_create: ssr_stall fail\n");
 		goto failed_create_dir;
 	}
-	debugfs_create_u32("hw_wd_recovery", 0644, dir,
-		&msm_cvp_hw_wd_recovery);
-	debugfs_create_u32("smmu_fault_recovery", 0644, dir,
-		&msm_cvp_smmu_fault_recovery);
-	debugfs_create_u32("session_error_recovery", 0644, dir,
-		&msm_cvp_session_error_recovery);
 failed_create_dir:
 	return dir;
 }
@@ -496,11 +477,8 @@ static int publish_unreleased_reference(struct msm_cvp_inst *inst,
 
 static void put_inst_helper(struct kref *kref)
 {
-	struct msm_cvp_inst *inst;
-
-	if (!kref)
-		return;
-	inst = container_of(kref, struct msm_cvp_inst, kref);
+	struct msm_cvp_inst *inst = container_of(kref,
+			struct msm_cvp_inst, kref);
 
 	msm_cvp_destroy(inst);
 }

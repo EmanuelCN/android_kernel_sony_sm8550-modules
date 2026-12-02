@@ -71,7 +71,7 @@ static int _copy_pkt_from_user(struct eva_kmd_arg *kp,
 
 	k = &kp->data.hfi_pkt;
 	u = &up->data.hfi_pkt;
-	for (i = start; i < size + start; i++)
+	for (i = start; i < size; i++)
 		if (get_user(k->pkt_data[i], &u->pkt_data[i]))
 			return -EFAULT;
 
@@ -303,7 +303,7 @@ static int convert_from_user(struct eva_kmd_arg *kp,
 	int pkt_idx;
 
 	if (!kp || !up) {
-		dprintk_rl(CVP_ERR, "%s: invalid params\n", __func__);
+		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
 		return -EINVAL;
 	}
 
@@ -440,7 +440,7 @@ static int convert_from_user(struct eva_kmd_arg *kp,
 		break;
 	}
 	default:
-		dprintk_rl(CVP_ERR, "%s: unknown cmd type 0x%x\n",
+		dprintk(CVP_ERR, "%s: unknown cmd type 0x%x\n",
 			__func__, kp->type);
 		rc = -EINVAL;
 		break;
@@ -616,7 +616,7 @@ static long cvp_ioctl(struct msm_cvp_inst *inst,
 		return -ENOMEM;
 
 	if (convert_from_user(karg, arg, inst)) {
-		dprintk_rl(CVP_ERR, "%s: failed to get from user cmd %x\n",
+		dprintk(CVP_ERR, "%s: failed to get from user cmd %x\n",
 			__func__, karg->type);
 		kfree(karg);
 		return -EFAULT;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/bitops.h>
@@ -15,7 +15,6 @@
 #include "msm_cvp_debug.h"
 #include "cvp_hfi.h"
 #include "msm_cvp_common.h"
-#include "cvp_core_hfi.h"
 
 extern struct msm_cvp_drv *cvp_driver;
 
@@ -95,9 +94,8 @@ static int hfi_process_session_error(u32 device_id,
 	cmd_done.device_id = device_id;
 	cmd_done.session_id = (void *)(uintptr_t)pkt->session_id;
 	cmd_done.status = hfi_map_err_status(pkt->event_data1);
-	cmd_done.size = pkt->event_data2;
 	info->response.cmd = cmd_done;
-	dprintk(CVP_WARN, "Received: SESSION_ERROR with event data 1 2: %#x %#x\n",
+	dprintk(CVP_INFO, "Received: SESSION_ERROR with event id : %#x %#x\n",
 		pkt->event_data1, pkt->event_data2);
 	switch (pkt->event_data1) {
 	/* Ignore below errors */
@@ -111,7 +109,7 @@ static int hfi_process_session_error(u32 device_id,
 			"%s: session %x id %#x, data1 %#x, data2 %#x\n",
 			__func__, pkt->session_id, pkt->event_id,
 			pkt->event_data1, pkt->event_data2);
-		info->response_type = HAL_SESSION_ERROR;
+		info->response_type = HAL_RESPONSE_UNUSED;
 		break;
 	}
 
@@ -138,6 +136,8 @@ static int hfi_process_event_notify(u32 device_id,
 		return hfi_process_sys_error(device_id, pkt, info);
 
 	case HFI_EVENT_SESSION_ERROR:
+		dprintk(CVP_INFO, "HFI_EVENT_SESSION_ERROR[%#x]\n",
+				pkt->session_id);
 		return hfi_process_session_error(device_id, pkt, info);
 
 	default:
@@ -171,8 +171,8 @@ static int hfi_process_sys_init_done(u32 device_id,
 
 	status = hfi_map_err_status(pkt->error_type);
 	if (status) {
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, status, pkt->packet_type, pkt->error_type);
+		dprintk(CVP_ERR, "%s: status %#x\n",
+			__func__, status);
 		goto err_no_prop;
 	}
 
@@ -202,7 +202,8 @@ enum cvp_status cvp_hfi_process_sys_init_done_prop_read(
 		return CVP_ERR_FAIL;
 	}
 
-	rem_bytes = pkt->size - sizeof(struct cvp_hfi_msg_sys_init_done_packet);
+	rem_bytes = pkt->size - sizeof(struct
+			cvp_hfi_msg_sys_init_done_packet) + sizeof(u32);
 
 	if (!rem_bytes) {
 		dprintk(CVP_ERR,
@@ -212,8 +213,7 @@ enum cvp_status cvp_hfi_process_sys_init_done_prop_read(
 
 	status = hfi_map_err_status(pkt->error_type);
 	if (status) {
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, status, pkt->packet_type, pkt->error_type);
+		dprintk(CVP_ERR, "%s: status %#x\n", __func__, status);
 		return status;
 	}
 
@@ -247,9 +247,6 @@ static int hfi_process_session_init_done(u32 device_id,
 	cmd_done.device_id = device_id;
 	cmd_done.session_id = (void *)(uintptr_t)pkt->session_id;
 	cmd_done.status = hfi_map_err_status(pkt->error_type);
-	if (cmd_done.status)
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, cmd_done.status, pkt->packet_type, pkt->error_type);
 	cmd_done.data.session_init_done = session_init_done;
 	cmd_done.size = sizeof(struct cvp_hal_session_init_done);
 
@@ -276,9 +273,6 @@ static int hfi_process_session_end_done(u32 device_id,
 	cmd_done.device_id = device_id;
 	cmd_done.session_id = (void *)(uintptr_t)pkt->session_id;
 	cmd_done.status = hfi_map_err_status(pkt->error_type);
-	if (cmd_done.status)
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, cmd_done.status, pkt->packet_type, pkt->error_type);
 	cmd_done.size = 0;
 
 	info->response_type = HAL_SESSION_END_DONE;
@@ -306,9 +300,6 @@ static int hfi_process_session_abort_done(u32 device_id,
 	cmd_done.device_id = device_id;
 	cmd_done.session_id = (void *)(uintptr_t)pkt->session_id;
 	cmd_done.status = hfi_map_err_status(pkt->error_type);
-	if (cmd_done.status)
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, cmd_done.status, pkt->packet_type, pkt->error_type);
 	cmd_done.size = 0;
 
 	info->response_type = HAL_SESSION_ABORT_DONE;
@@ -336,9 +327,6 @@ static int hfi_process_session_set_buf_done(u32 device_id,
 	cmd_done.device_id = device_id;
 	cmd_done.session_id = (void *)(uintptr_t)get_msg_session_id(pkt);
 	cmd_done.status = hfi_map_err_status(get_msg_errorcode(pkt));
-	if (cmd_done.status)
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, cmd_done.status, pkt->packet_type, pkt->error_type);
 	cmd_done.size = 0;
 
 	info->response_type = HAL_SESSION_SET_BUFFER_DONE;
@@ -350,15 +338,15 @@ static int hfi_process_session_set_buf_done(u32 device_id,
 static int hfi_process_session_flush_done(u32 device_id,
 		void *hdr, struct msm_cvp_cb_info *info)
 {
-	struct cvp_hfi_msg_sys_session_ctrl_done_packet *pkt =
-		(struct cvp_hfi_msg_sys_session_ctrl_done_packet *)hdr;
+	struct cvp_hfi_msg_sys_session_flush_done_packet *pkt =
+		(struct cvp_hfi_msg_sys_session_flush_done_packet *)hdr;
 	struct msm_cvp_cb_cmd_done cmd_done = {0};
 
 	dprintk(CVP_SESS, "RECEIVED: SESSION_FLUSH_DONE[%#x]\n",
 			pkt->session_id);
 
 	if (!pkt || pkt->size <
-		sizeof(struct cvp_hfi_msg_sys_session_ctrl_done_packet)) {
+		sizeof(struct cvp_hfi_msg_sys_session_flush_done_packet)) {
 		dprintk(CVP_ERR, "%s: bad packet/packet size: %d\n",
 				__func__, pkt ? pkt->size : 0);
 		return -E2BIG;
@@ -366,9 +354,6 @@ static int hfi_process_session_flush_done(u32 device_id,
 	cmd_done.device_id = device_id;
 	cmd_done.session_id = (void *)(uintptr_t)pkt->session_id;
 	cmd_done.status = hfi_map_err_status(pkt->error_type);
-	if (cmd_done.status)
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, cmd_done.status, pkt->packet_type, pkt->error_type);
 	cmd_done.size = 0;
 
 	info->response_type = HAL_SESSION_FLUSH_DONE;
@@ -376,67 +361,6 @@ static int hfi_process_session_flush_done(u32 device_id,
 
 	return 0;
 }
-
-static int hfi_process_session_start_done(u32 device_id,
-		void *hdr, struct msm_cvp_cb_info *info)
-{
-	struct cvp_hfi_msg_sys_session_ctrl_done_packet *pkt =
-		(struct cvp_hfi_msg_sys_session_ctrl_done_packet *)hdr;
-	struct msm_cvp_cb_cmd_done cmd_done = {0};
-
-	dprintk(CVP_SESS, "RECEIVED: SESSION_START_DONE[%#x]\n",
-			pkt->session_id);
-
-	if (!pkt || pkt->size <
-		sizeof(struct cvp_hfi_msg_sys_session_ctrl_done_packet)) {
-		dprintk(CVP_ERR, "%s: bad packet/packet size: %d\n",
-				__func__, pkt ? pkt->size : 0);
-		return -E2BIG;
-	}
-	cmd_done.device_id = device_id;
-	cmd_done.session_id = (void *)(uintptr_t)pkt->session_id;
-	cmd_done.status = hfi_map_err_status(pkt->error_type);
-	if (cmd_done.status)
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, cmd_done.status, pkt->packet_type, pkt->error_type);
-	cmd_done.size = 0;
-
-	info->response_type = HAL_SESSION_START_DONE;
-	info->response.cmd = cmd_done;
-
-	return 0;
-}
-
-static int hfi_process_session_stop_done(u32 device_id,
-		void *hdr, struct msm_cvp_cb_info *info)
-{
-	struct cvp_hfi_msg_sys_session_ctrl_done_packet *pkt =
-		(struct cvp_hfi_msg_sys_session_ctrl_done_packet *)hdr;
-	struct msm_cvp_cb_cmd_done cmd_done = {0};
-
-	dprintk(CVP_SESS, "RECEIVED: SESSION_STOP_DONE[%#x]\n",
-			pkt->session_id);
-
-	if (!pkt || pkt->size <
-		sizeof(struct cvp_hfi_msg_sys_session_ctrl_done_packet)) {
-		dprintk(CVP_ERR, "%s: bad packet/packet size: %d\n",
-				__func__, pkt ? pkt->size : 0);
-		return -E2BIG;
-	}
-	cmd_done.device_id = device_id;
-	cmd_done.session_id = (void *)(uintptr_t)pkt->session_id;
-	cmd_done.status = hfi_map_err_status(pkt->error_type);
-	if (cmd_done.status)
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, cmd_done.status, pkt->packet_type, pkt->error_type);
-	cmd_done.size = 0;
-
-	info->response_type = HAL_SESSION_STOP_DONE;
-	info->response.cmd = cmd_done;
-
-	return 0;
-}
-
 
 static int hfi_process_session_rel_buf_done(u32 device_id,
 		void *hdr, struct msm_cvp_cb_info *info)
@@ -457,9 +381,6 @@ static int hfi_process_session_rel_buf_done(u32 device_id,
 	cmd_done.device_id = device_id;
 	cmd_done.session_id = (void *)(uintptr_t)get_msg_session_id(pkt);
 	cmd_done.status = hfi_map_err_status(get_msg_errorcode(pkt));
-	if (cmd_done.status)
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, cmd_done.status, pkt->packet_type, pkt->error_type);
 	cmd_done.size = 0;
 
 	info->response_type = HAL_SESSION_RELEASE_BUFFER_DONE;
@@ -468,7 +389,7 @@ static int hfi_process_session_rel_buf_done(u32 device_id,
 	return 0;
 }
 
-struct msm_cvp_inst *cvp_get_inst_from_id(struct msm_cvp_core *core,
+static struct msm_cvp_inst *cvp_get_inst_from_id(struct msm_cvp_core *core,
 	unsigned int session_id)
 {
 	struct msm_cvp_inst *inst = NULL;
@@ -527,7 +448,7 @@ static int hfi_process_session_dump_notify(u32 device_id,
 			return -EINVAL;
 	}
 	session_id = get_msg_session_id(pkt);
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	inst = cvp_get_inst_from_id(core, session_id);
 	if (!inst) {
 		dprintk(CVP_ERR, "%s: invalid session\n", __func__);
@@ -542,9 +463,6 @@ static int hfi_process_session_dump_notify(u32 device_id,
 	cmd_done.device_id = device_id;
 	cmd_done.session_id = (void *)(uintptr_t)pkt->session_id;
 	cmd_done.status = hfi_map_err_status(pkt->error_type);
-	if (cmd_done.status)
-		dprintk(CVP_ERR, "%s: status %#x hfi type %#x err %#x\n",
-			__func__, cmd_done.status, pkt->packet_type, pkt->error_type);
 	cmd_done.size = 0;
 
 	info->response_type = HAL_SESSION_DUMP_NOTIFY;
@@ -562,7 +480,6 @@ static int hfi_process_session_cvp_msg(u32 device_id,
 	struct cvp_session_msg *sess_msg;
 	struct msm_cvp_inst *inst = NULL;
 	struct msm_cvp_core *core;
-	struct iris_hfi_device *dev;
 	unsigned int session_id;
 	struct cvp_session_queue *sq;
 
@@ -578,9 +495,8 @@ static int hfi_process_session_cvp_msg(u32 device_id,
 		return -EINVAL;
 	}
 	session_id = get_msg_session_id(pkt);
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	inst = cvp_get_inst_from_id(core, session_id);
-	dev = core->dev_ops->hfi_device_data;
 
 	if (!inst) {
 		dprintk(CVP_ERR, "%s: invalid session\n", __func__);
@@ -605,8 +521,6 @@ static int hfi_process_session_cvp_msg(u32 device_id,
 		__func__, pkt->packet_type,
 		hfi_map_err_status(get_msg_errorcode(pkt)), session_id);
 
-	msm_cvp_msg_tracing_from_sw(pkt, "EVA_KMD_REV_BEGIN");
-
 	spin_lock(&sq->lock);
 	if (sq->msg_count >= MAX_NUM_MSGS_PER_SESSION) {
 		dprintk(CVP_ERR, "Reached session queue size limit\n");
@@ -615,12 +529,6 @@ static int hfi_process_session_cvp_msg(u32 device_id,
 	list_add_tail(&sess_msg->node, &sq->msgs);
 	sq->msg_count++;
 	spin_unlock(&sq->lock);
-
-	if (get_msg_errorcode(pkt) == HFI_ERR_SESSION_HW_HANG_DETECTED) {
-		dprintk(CVP_ERR, "%s: Hardware Hang Observed:\n", __func__);
-		cvp_clock_reg_print(dev);
-		BUG_ON(!msm_cvp_session_error_recovery);
-	}
 
 	wake_up_all(&sq->wq);
 
@@ -744,12 +652,6 @@ int cvp_hfi_process_msg_packet(u32 device_id, void *hdr,
 		break;
 	case HFI_MSG_SESSION_CVP_FLUSH:
 		pkt_func = (pkt_func_def)hfi_process_session_flush_done;
-		break;
-	case HFI_MSG_SESSION_EVA_START:
-		pkt_func = (pkt_func_def)hfi_process_session_start_done;
-		break;
-	case HFI_MSG_SESSION_EVA_STOP:
-		pkt_func = (pkt_func_def)hfi_process_session_stop_done;
 		break;
 	case HFI_MSG_EVENT_NOTIFY_SNAPSHOT_READY:
 		pkt_func = (pkt_func_def)hfi_process_session_dump_notify;

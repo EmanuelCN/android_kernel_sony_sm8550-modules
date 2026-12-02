@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef MSM_CVP_DSP_H
@@ -14,32 +13,7 @@
 
 #include <linux/pid.h>
 #include <linux/sched.h>
-
-#ifdef CVP_FASTRPC_ENABLED
-#include <fastrpc.h>
-#else
-struct fastrpc_device {
-	int handle;
-};
-
-enum fastrpc_driver_status {
-	FASTRPC_CVP_B,
-};
-
-enum fastrpc_driver_invoke_nums {
-	FASTRPC_DEV_MAP_DMA = 1,
-	FASTRPC_DEV_UNMAP_DMA,
-	FASTRPC_DEV_GET_HLOS_PID,
-};
-
-struct fastrpc_driver {
-	struct device_driver driver;
-	int handle;
-	int (*probe)(struct fastrpc_device *dev);
-	int (*callback)(struct fastrpc_device *dev,
-			enum fastrpc_driver_status status);
-};
-#endif	/* End of CVP_FASTRPC_ENABLED */
+#include <linux/fastrpc.h>
 
 #define CVP_APPS_DSP_GLINK_GUID "cvp-glink-apps-dsp"
 #define CVP_APPS_DSP_SMD_GUID "cvp-smd-apps-dsp"
@@ -48,8 +22,8 @@ struct fastrpc_driver {
 #define HLOS_VM_NUM 1
 #define DSP_VM_NUM 2
 #define CVP_DSP_MAX_RESERVED 5
-#define CVP_DSP2CPU_RESERVED 7
-#define CVP_DSP_RESPONSE_TIMEOUT 600
+#define CVP_DSP2CPU_RESERVED 8
+#define CVP_DSP_RESPONSE_TIMEOUT 300
 #define CVP_INVALID_RPMSG_TYPE 0xBADDFACE
 #define MAX_FRAME_BUF_NUM 16
 
@@ -98,10 +72,15 @@ enum CVP_DSP_COMMAND {
 	DSP2CPU_DEREGISTER_BUFFER = 18,
 	DSP2CPU_MEM_ALLOC = 19,
 	DSP2CPU_MEM_FREE = 20,
-	DSP2CPU_START_SESSION = 21,
-	DSP2CPU_STOP_SESSION = 22,
-	DSP2CPU_SET_SESSION_NAME = 23,
-	CVP_DSP_MAX_CMD = 24,
+	CVP_DSP_MAX_CMD = 21,
+};
+
+enum eva_dsp_debug_bits {
+	EVA_PORT_INFO_ON = 0,
+	EVA_PORT_DEBUG_ON = 1,
+	EVA_QDI_INFO_ON = 2,
+	EVA_QDI_DEBUG_ON = 3,
+	EVA_MEM_DEBUG_ON = 4
 };
 
 struct eva_power_req {
@@ -132,17 +111,6 @@ struct eva_mem_remote {
 	uint64_t v_dsp_addr;
 };
 
-/*
- * command: defined as a packet initiated from one party.
- * message: defined as a packet sent as response to a command
- */
-
-/*
- * cvp_dsp_cmd_msg contains
- * the message sent from CPU to DSP
- * or
- * the command sent from CPU to DSP
- */
 struct cvp_dsp_cmd_msg {
 	uint32_t type;
 	int32_t ret;
@@ -169,7 +137,6 @@ struct cvp_dsp_cmd_msg {
 	uint32_t reserved2;
 };
 
-/* cvp_dsp_rsp_msg contains the message sent from DSP to CPU */
 struct cvp_dsp_rsp_msg {
 	uint32_t type;
 	int32_t ret;
@@ -177,8 +144,7 @@ struct cvp_dsp_rsp_msg {
 	uint32_t reserved[CVP_DSP_MAX_RESERVED - 1];
 };
 
-/* cvp_dsp2cpu_cmd contains the command sent from DSP to cpu*/
-struct cvp_dsp2cpu_cmd {
+struct cvp_dsp2cpu_cmd_msg {
 	uint32_t type;
 	uint32_t ver;
 	uint32_t len;
@@ -197,9 +163,6 @@ struct cvp_dsp2cpu_cmd {
 	struct eva_power_req power_req;
 	struct eva_mem_remote sbuf;
 
-	uint32_t transaction_id;
-	char session_name[SESSION_NAME_MAX_LEN];
-
 	uint32_t data[CVP_DSP2CPU_RESERVED];
 };
 
@@ -216,7 +179,7 @@ enum DRIVER_NAME_STATUS {
 
 struct cvp_dsp_fastrpc_driver_entry {
 	struct list_head list;
-	uint32_t handle;	/*handle is not PID*/
+	uint32_t handle;
 	uint32_t session_cnt;
 	uint32_t driver_name_idx;
 	atomic_t refcount;
@@ -243,7 +206,7 @@ struct cvp_dsp_apps {
 	uint64_t addr;
 	uint32_t size;
 	struct completion completions[CPU2DSP_MAX_CMD + 1];
-	struct cvp_dsp2cpu_cmd pending_dsp2cpu_cmd;
+	struct cvp_dsp2cpu_cmd_msg pending_dsp2cpu_cmd;
 	struct cvp_dsp_rsp_msg pending_dsp2cpu_rsp;
 	struct task_struct *dsp_thread;
 	/* dsp buffer mapping, set of dma function pointer */
@@ -253,65 +216,69 @@ struct cvp_dsp_apps {
 	struct driver_name cvp_fastrpc_name[MAX_FASTRPC_DRIVER_NUM];
 };
 
-#define EVA_TRACE_MAX_SESSION_NUM       16
-#define EVA_TRACE_MAX_INSTANCE_NUM      6
-#define EVA_TRACE_MAX_BUF_NUM           256
-
-#define CONFIG_SIZE_IN_BYTES        2048
-#define CONFIG_SIZE_IN_WORDS        (CONFIG_SIZE_IN_BYTES >> 2)
-
-// iova is eva_dsp_buf->iova
-// pkt_type is frame packet type using the buffer
-// buf_idx is the index of the buffer in a frame packet
-// transaction_id is the transaction id of frame packet
-struct cvp_dsp_trace_buf {
-	u32	iova;
-	u32	pkt_type;
-	u32	buf_idx;
-	u32	transaction_id;
-	u32	fd;
-};
-
-// Saving config packet for each intance
-struct cvp_dsp_trace_instance {
-	u32    feature_type;
-	u32    config_pkt[CONFIG_SIZE_IN_WORDS];
-};
-
-struct cvp_dsp_trace_session {
-	u32                session_id;
-	u32                buf_cnt;
-	u32                inst_cnt;
-	struct cvp_dsp_trace_instance  instance[EVA_TRACE_MAX_INSTANCE_NUM];
-	struct cvp_dsp_trace_buf       buf[EVA_TRACE_MAX_BUF_NUM];
-};
-
-struct cvp_dsp_trace {
-	struct cvp_dsp_trace_session   sessions[EVA_TRACE_MAX_SESSION_NUM];
-};
-
 extern struct cvp_dsp_apps gfa_cv;
 /*
  * API for CVP driver to suspend CVP session during
  * power collapse
+ *
+ * @param session_flag
+ * Flag to share details of session.
  */
-int cvp_dsp_suspend(bool force);
+int cvp_dsp_suspend(uint32_t session_flag);
 
 /*
  * API for CVP driver to resume CVP session during
  * power collapse
+ *
+ * @param session_flag
+ * Flag to share details of session.
  */
-int cvp_dsp_resume(void);
+int cvp_dsp_resume(uint32_t session_flag);
 
 /*
  * API for CVP driver to shutdown CVP session during
  * cvp subsystem error.
+ *
+ * @param session_flag
+ * Flag to share details of session.
  */
-int cvp_dsp_shutdown(void);
+int cvp_dsp_shutdown(uint32_t session_flag);
 
-int cvp_dsp_fastrpc_unmap(uint32_t handle, struct cvp_internal_buf *buf);
+/*
+ * API to register iova buffer address with CDSP
+ *
+ * @session_id:     cvp session id
+ * @buff_fd:        buffer fd
+ * @buff_fd_size:   total size of fd in bytes
+ * @buff_size:      size in bytes of cvp buffer
+ * @buff_offset:    buffer offset
+ * @buff_index:     buffer index
+ * @iova_buff_addr: IOVA buffer address
+ */
+int cvp_dsp_register_buffer(uint32_t session_id, uint32_t buff_fd,
+			uint32_t buff_fd_size, uint32_t buff_size,
+			uint32_t buff_offset, uint32_t buff_index,
+			uint32_t buff_fd_iova);
 
-int cvp_dsp_del_sess(uint32_t handle, struct msm_cvp_inst *inst);
+/*
+ * API to de-register iova buffer address from CDSP
+ *
+ * @session_id:     cvp session id
+ * @buff_fd:        buffer fd
+ * @buff_fd_size:   total size of fd in bytes
+ * @buff_size:      size in bytes of cvp buffer
+ * @buff_offset:    buffer offset
+ * @buff_index:     buffer index
+ * @iova_buff_addr: IOVA buffer address
+ */
+int cvp_dsp_deregister_buffer(uint32_t session_id, uint32_t buff_fd,
+			uint32_t buff_fd_size, uint32_t buff_size,
+			uint32_t buff_offset, uint32_t buff_index,
+			uint32_t buff_fd_iova);
+
+int cvp_dsp_fastrpc_unmap(uint32_t process_id, struct cvp_internal_buf *buf);
+
+int cvp_dsp_del_sess(uint32_t process_id, struct msm_cvp_inst *inst);
 
 void cvp_dsp_send_debug_mask(void);
 

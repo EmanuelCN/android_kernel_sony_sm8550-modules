@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef __CVP_HFI_API_H__
@@ -71,14 +70,10 @@ enum hal_property {
 };
 
 enum hal_ssr_trigger_type {
-	SSR_ERR_FATAL = 1,   /* FW sends SYS_ERROR event to EVA_KMD */
+	SSR_ERR_FATAL = 1,
 	SSR_SW_DIV_BY_ZERO,
-	SSR_HW_WDOG_IRQ,     /* FW will go in while loop to miss WDOG timer tapping */
+	SSR_HW_WDOG_IRQ,
 	SSR_SESSION_ABORT,
-	SSR_SESSION_ERROR,   /* No FW involvement, EVA KMD will simulate */
-	SSR_FW_SMMU_FAULT,   /* FW writes 0xFF000000 while programming Xtensa */
-	SSR_CORE_SMMU_FAULT, /* No FW involvement, EVA KMD will simulate */
-	SSR_SESSION_TIMEOUT
 };
 
 enum hal_intra_refresh_mode {
@@ -136,7 +131,6 @@ enum hal_command_response {
 	HAL_SESSION_END_DONE,
 	HAL_SESSION_SET_BUFFER_DONE,
 	HAL_SESSION_ABORT_DONE,
-	HAL_SESSION_START_DONE,
 	HAL_SESSION_STOP_DONE,
 	HAL_SESSION_CVP_OPERATION_CONFIG,
 	HAL_SESSION_FLUSH_DONE,
@@ -247,13 +241,11 @@ struct msm_cvp_hfi_defs {
 	unsigned int size;
 	unsigned int type;
 	bool is_config_pkt;
-	bool checksum_enabled;
 	enum hal_command_response resp;
 	char name[PKT_NAME_LEN];
-	bool force_kernel_fence;
 };
 
-struct cvp_hfi_ops {
+struct cvp_hfi_device {
 	void *hfi_device_data;
 	/*Add function pointers for all the hfi functions below*/
 	int (*core_init)(void *device);
@@ -261,15 +253,14 @@ struct cvp_hfi_ops {
 	int (*core_trigger_ssr)(void *device, enum hal_ssr_trigger_type);
 	int (*session_init)(void *device, void *session_id, void **new_session);
 	int (*session_end)(void *session);
-	int (*session_start)(void *session, u64 ktid);
-	int (*session_stop)(void *session, u64 ktid);
 	int (*session_abort)(void *session);
 	int (*session_set_buffers)(void *sess, u32 iova, u32 size);
 	int (*session_release_buffers)(void *sess);
 	int (*session_send)(void *sess, struct eva_kmd_hfi_packet *in_pkt);
-	int (*session_flush)(void *sess, u64 ktid);
+	int (*session_flush)(void *sess);
 	int (*scale_clocks)(void *dev, u32 freq);
-	int (*vote_bus)(void *dev, struct bus_info *bus, unsigned long bw);
+	int (*vote_bus)(void *dev, struct cvp_bus_vote_data *data,
+			int num_data);
 	int (*get_fw_info)(void *dev, struct cvp_hal_fw_info *fw_info);
 	int (*session_clean)(void *sess);
 	int (*get_core_capabilities)(void *dev);
@@ -279,7 +270,6 @@ struct cvp_hfi_ops {
 	int (*noc_error_info)(void *dev);
 	int (*validate_session)(void *sess, const char *func);
 	int (*pm_qos_update)(void *device);
-	int (*debug_hook)(void *device);
 };
 
 typedef void (*hfi_cmd_response_callback) (enum hal_command_response cmd,
@@ -301,14 +291,13 @@ enum cvp_status hfi_process_session_init_done_prop_read(
 	struct cvp_hfi_msg_sys_session_init_done_packet *pkt,
 	struct cvp_hal_session_init_done *session_init_done);
 
-struct cvp_hfi_ops *cvp_hfi_initialize(enum msm_cvp_hfi_type hfi_type,
-		struct msm_cvp_platform_resources *res,
+struct cvp_hfi_device *cvp_hfi_initialize(enum msm_cvp_hfi_type hfi_type,
+		u32 device_id, struct msm_cvp_platform_resources *res,
 		hfi_cmd_response_callback callback);
 void cvp_hfi_deinitialize(enum msm_cvp_hfi_type hfi_type,
-			struct cvp_hfi_ops *hdev);
+			struct cvp_hfi_device *hdev);
 
 int get_pkt_index(struct cvp_hal_session_cmd_pkt *hdr);
-int get_pkt_fenceoverride(struct cvp_hal_session_cmd_pkt* hdr);
 int get_pkt_index_from_type(u32 pkt_type);
 int get_hfi_version(void);
 unsigned int get_msg_size(struct cvp_hfi_msg_session_hdr *hdr);
@@ -317,5 +306,5 @@ unsigned int get_msg_errorcode(void *msg);
 int get_msg_opconfigs(void *msg, unsigned int *session_id,
 		unsigned int *error_type, unsigned int *config_id);
 extern const struct msm_cvp_hfi_defs cvp_hfi_defs[MAX_PKT_IDX];
-void print_hfi_queue_info(struct cvp_hfi_ops *hdev);
+
 #endif /*__CVP_HFI_API_H__ */

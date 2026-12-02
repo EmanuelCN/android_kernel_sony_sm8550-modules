@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/dma-direction.h>
@@ -64,10 +64,10 @@ int msm_cvp_private(void *cvp_inst, unsigned int cmd,
 }
 EXPORT_SYMBOL(msm_cvp_private);
 
-bool msm_cvp_check_for_inst_overload(struct msm_cvp_core *core,
+static bool msm_cvp_check_for_inst_overload(struct msm_cvp_core *core,
 		u32 *instance_count)
 {
-	u32 secure_instance_count = 0, cam_count = 0, cv_count = 0;
+	u32 secure_instance_count = 0;
 	struct msm_cvp_inst *inst = NULL;
 	bool overload = false;
 
@@ -77,27 +77,15 @@ bool msm_cvp_check_for_inst_overload(struct msm_cvp_core *core,
 		/* This flag is not updated yet for the current instance */
 		if (inst->flags & CVP_SECURE)
 			secure_instance_count++;
-		if (inst->prop.type == HFI_SESSION_DMM)
-			cam_count++;
-		else
-			cv_count++;
 	}
 	mutex_unlock(&core->lock);
 
 	/* Instance count includes current instance as well. */
 
-	if ((*instance_count > core->resources.max_inst_count) ||
+	if ((*instance_count >= core->resources.max_inst_count) ||
 		(secure_instance_count >=
 			core->resources.max_secure_inst_count))
 		overload = true;
-	if (cam_count > MAX_DMM_INSTANCES) {
-		dprintk(CVP_WARN, "Reached 8 DMM session limit\n");
-		overload = true;
-	} else if (cv_count > MAX_CV_INSTANCES) {
-		dprintk(CVP_WARN, "Reached 8 generic CV session limit\n");
-		overload = true;
-	}
-
 	return overload;
 }
 
@@ -151,7 +139,7 @@ static void __deinit_session_queue(struct msm_cvp_inst *inst)
 	wake_up_all(&inst->session_queue.wq);
 }
 
-struct msm_cvp_inst *msm_cvp_open(int session_type, struct task_struct *task)
+void *msm_cvp_open(int core_id, int session_type, struct task_struct *task)
 {
 	struct msm_cvp_inst *inst = NULL;
 	struct msm_cvp_core *core = NULL;
@@ -159,9 +147,16 @@ struct msm_cvp_inst *msm_cvp_open(int session_type, struct task_struct *task)
 	int i = 0;
 	u32 instance_count;
 
-	core = cvp_driver->cvp_core;
+	if (core_id >= MSM_CVP_CORES_MAX ||
+			session_type >= MSM_CVP_MAX_DEVICES) {
+		dprintk(CVP_ERR, "Invalid input, core_id = %d, session = %d\n",
+			core_id, session_type);
+		goto err_invalid_core;
+	}
+	core = get_cvp_core(core_id);
 	if (!core) {
-		dprintk(CVP_ERR, "%s CVP core not initialized\n", __func__);
+		dprintk(CVP_ERR,
+			"Failed to find core for core_id = %d\n", core_id);
 		goto err_invalid_core;
 	}
 
@@ -188,8 +183,9 @@ struct msm_cvp_inst *msm_cvp_open(int session_type, struct task_struct *task)
 		goto err_invalid_core;
 	}
 
-	pr_info(CVP_PID_TAG " %s opening cvp instance: %pK type %d cnt %d\n",
-		task->pid, task->tgid, "sess", task->comm, inst, session_type, instance_count);
+	pr_info(
+		CVP_DBG_TAG "%s opening cvp instance: %pK type %d cnt %d\n",
+		"sess", task->comm, inst, session_type, instance_count);
 	mutex_init(&inst->sync_lock);
 	mutex_init(&inst->lock);
 	spin_lock_init(&inst->event_handler.lock);
@@ -215,6 +211,7 @@ struct msm_cvp_inst *msm_cvp_open(int session_type, struct task_struct *task)
 	inst->clk_data.ddr_bw = 0;
 	inst->clk_data.sys_cache_bw = 0;
 	inst->clk_data.bitrate = 0;
+	inst->clk_data.core_id = 0;
 
 	for (i = SESSION_MSG_INDEX(SESSION_MSG_START);
 		i <= SESSION_MSG_INDEX(SESSION_MSG_END); i++) {
@@ -223,13 +220,14 @@ struct msm_cvp_inst *msm_cvp_open(int session_type, struct task_struct *task)
 
 	msm_cvp_session_init(inst);
 
-	__init_fence_queue(inst);
 	mutex_lock(&core->lock);
 	mutex_lock(&core->clk_lock);
 	list_add_tail(&inst->list, &core->instances);
 	atomic_inc(&nr_insts);
 	mutex_unlock(&core->clk_lock);
 	mutex_unlock(&core->lock);
+
+	__init_fence_queue(inst);
 
 	rc = __init_session_queue(inst);
 	if (rc)
@@ -298,20 +296,31 @@ check_again:
 	}
 }
 
-static int msm_cvp_cleanup_instance(struct msm_cvp_inst *inst)
+static void msm_cvp_cleanup_instance(struct msm_cvp_inst *inst)
 {
 	bool empty;
-	int rc, max_retries;
+	int max_retries;
 	struct msm_cvp_frame *frame;
 	struct cvp_session_queue *sq, *sqf;
-	struct cvp_hfi_ops *ops_tbl;
-	struct msm_cvp_inst *tmp;
+	struct cvp_hfi_device *hdev;
+	struct msm_cvp_core *core = NULL;
 
 	if (!inst) {
 		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
-		return -EINVAL;
+		return;
 	}
 
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
+	if (!core) {
+		dprintk(CVP_ERR, "%s: core is NULL", __func__);
+		return;
+	}
+	inst = cvp_get_inst_validate(core, inst);
+	if (!inst) {
+		dprintk(CVP_ERR, "%s has a invalid session %llx\n",
+			__func__, inst);
+		return;
+	}
 	sqf = &inst->session_queue_fence;
 	sq = &inst->session_queue;
 
@@ -323,21 +332,16 @@ wait_dsp:
 	empty = list_empty(&inst->cvpdspbufs.list);
 	if (!empty && max_retries > 0) {
 		mutex_unlock(&inst->cvpdspbufs.lock);
-		usleep_range(2000, 3000);
+		usleep_range(1000, 2000);
 		max_retries--;
 		goto wait_dsp;
 	}
 	mutex_unlock(&inst->cvpdspbufs.lock);
 
-	if (!empty) {
-		dprintk(CVP_WARN, "Failed sess %pK DSP frame pending\n", inst);
-		/*
-		 * A session is either DSP session or CPU session, cannot have both
-		 * DSP and frame buffers
-		 */
-		goto stop_session;
-	}
-
+	if (!empty)
+		dprintk(CVP_WARN, "Failed flush DSP frame retried %d\n",
+			(inst->core->resources.msm_cvp_hw_rsp_timeout >> 5)
+			- max_retries);
 	max_retries =  inst->core->resources.msm_cvp_hw_rsp_timeout >> 1;
 wait_frame:
 	mutex_lock(&inst->frames.lock);
@@ -354,34 +358,17 @@ wait_frame:
 
 	if (!empty) {
 		dprintk(CVP_WARN,
-			"Failed to process frames before session %pK close\n",
-			inst);
+			"Failed to process frames before session close\n");
 		mutex_lock(&inst->frames.lock);
 		list_for_each_entry(frame, &inst->frames.list, list)
-			dprintk(CVP_WARN, "Unprocessed frame %08x ktid %llu\n",
-				frame->pkt_type, frame->ktid);
+			dprintk(CVP_WARN, "Unprocessed frame %d\n",
+				frame->pkt_type);
 		mutex_unlock(&inst->frames.lock);
 		inst->core->synx_ftbl->cvp_dump_fence_queue(inst);
 	}
 
-stop_session:
-	tmp = cvp_get_inst_validate(inst->core, inst);
-	if (!tmp) {
-		dprintk(CVP_ERR, "%s has a invalid session %llx\n",
-			__func__, inst);
-		goto exit;
-	}
-
-	if (inst->session_queue.state != QUEUE_STOP) {
-		rc = msm_cvp_session_flush_stop(inst);
-		if (rc)
-			goto err_timeout;
-		/* Continue to release ARP anyway */
-	}
-	cvp_put_inst(tmp);
-exit:
 	if (cvp_release_arp_buffers(inst))
-		dprintk_rl(CVP_WARN,
+		dprintk(CVP_ERR,
 			"Failed to release persist buffers\n");
 
 	if (inst->prop.type == HFI_SESSION_FD
@@ -390,17 +377,14 @@ exit:
 		if (inst->core->resources.pm_qos.off_vote_cnt > 0)
 			inst->core->resources.pm_qos.off_vote_cnt--;
 		else
-			dprintk(CVP_INFO, "%s Unexpected pm_qos off vote %d\n",
+			dprintk(CVP_WARN, "%s Unexpected pm_qos off vote %d\n",
 				__func__,
 				inst->core->resources.pm_qos.off_vote_cnt);
 		spin_unlock(&inst->core->resources.pm_qos.lock);
-		ops_tbl = inst->core->dev_ops;
-		call_hfi_op(ops_tbl, pm_qos_update, ops_tbl->hfi_device_data);
+		hdev = inst->core->device;
+		call_hfi_op(hdev, pm_qos_update, hdev->hfi_device_data);
 	}
-	return 0;
-err_timeout:
-	cvp_put_inst(tmp);
-	return rc;
+	cvp_put_inst(inst);
 }
 
 int msm_cvp_destroy(struct msm_cvp_inst *inst)
@@ -413,11 +397,6 @@ int msm_cvp_destroy(struct msm_cvp_inst *inst)
 	}
 
 	core = inst->core;
-
-	if (inst->session_type == MSM_CVP_DSP) {
-		cvp_dsp_del_sess(inst->dsp_handle, inst);
-		inst->task = NULL;
-	}
 
 	/* Ensure no path has core->clk_lock and core->lock sequence */
 	mutex_lock(&core->lock);
@@ -446,9 +425,10 @@ int msm_cvp_destroy(struct msm_cvp_inst *inst)
 	__deinit_fence_queue(inst);
 	core->synx_ftbl->cvp_sess_deinit_synx(inst);
 
-	pr_info(CVP_PID_TAG
+	pr_info(
+		CVP_DBG_TAG
 		"closed cvp instance: %pK session_id = %d type %d %d\n",
-		current->pid, current->tgid, inst->proc_name, inst, inst->sess_id,
+		inst->proc_name, inst, inst->sess_id,
 		inst->session_type, core->smem_leak_count);
 	inst->session = (void *)0xdeadbeef;
 	if (atomic_read(&inst->smem_count) > 0) {
@@ -457,7 +437,6 @@ int msm_cvp_destroy(struct msm_cvp_inst *inst)
 		core->smem_leak_count += atomic_read(&inst->smem_count);
 	}
 	kfree(inst);
-	inst = NULL;
 	dprintk(CVP_SESS,
 		"sys-stat: nr_insts %d msgs %d, frames %d, bufs %d, smems %d\n",
 		atomic_read(&nr_insts),
@@ -470,11 +449,8 @@ int msm_cvp_destroy(struct msm_cvp_inst *inst)
 
 static void close_helper(struct kref *kref)
 {
-	struct msm_cvp_inst *inst;
-
-	if (!kref)
-		return;
-	inst = container_of(kref, struct msm_cvp_inst, kref);
+	struct msm_cvp_inst *inst = container_of(kref,
+			struct msm_cvp_inst, kref);
 
 	msm_cvp_destroy(inst);
 }
@@ -485,34 +461,12 @@ int msm_cvp_close(void *instance)
 	int rc = 0;
 
 	if (!inst || !inst->core) {
-		dprintk_rl(CVP_ERR, "%s: invalid params\n", __func__);
+		dprintk(CVP_ERR, "%s: invalid params\n", __func__);
 		return -EINVAL;
 	}
 
-	pr_info(CVP_PID_TAG
-		"to close instance: %pK session_id = %#x type %d state %d\n",
-		current->pid, current->tgid, inst->proc_name, inst, inst->sess_id,
-		inst->session_type, inst->state);
-
-	if (inst->session == 0) {
-		if (inst->state >= MSM_CVP_CORE_INIT_DONE &&
-			inst->state < MSM_CVP_OPEN_DONE) {
-			/* Session is not created, no ARP */
-			inst->state = MSM_CVP_CORE_UNINIT;
-			goto exit;
-		}
-		if (inst->state == MSM_CVP_CORE_UNINIT)
-			return -EINVAL;
-	}
-
 	if (inst->session_type != MSM_CVP_BOOT) {
-		rc = msm_cvp_cleanup_instance(inst);
-		if (rc) {
-			dprintk(CVP_ERR,
-				"%s: cleanup instance failed for session %llx (%#x) rc %d\n",
-				__func__, inst, inst->sess_id, rc);
-			return -EINVAL;
-		}
+		msm_cvp_cleanup_instance(inst);
 		msm_cvp_session_deinit(inst);
 	}
 
@@ -523,15 +477,18 @@ int msm_cvp_close(void *instance)
 		rc = msm_cvp_deinit_core(inst);
 	}
 
-exit:
 	msm_cvp_comm_session_clean(inst);
+
+	if (inst->session_type == MSM_CVP_DSP)
+		cvp_dsp_del_sess(inst->process_id, inst);
+
 	kref_put(&inst->kref, close_helper);
 	return 0;
 }
 EXPORT_SYMBOL(msm_cvp_close);
 
-int msm_cvp_suspend(void)
+int msm_cvp_suspend(int core_id)
 {
-	return msm_cvp_comm_suspend();
+	return msm_cvp_comm_suspend(core_id);
 }
 EXPORT_SYMBOL(msm_cvp_suspend);

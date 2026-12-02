@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/dma-buf.h>
@@ -20,27 +19,37 @@
 #include "msm_cvp_resources.h"
 #include "cvp_core_hfi.h"
 #include "msm_cvp_dsp.h"
-#include "msm_cvp_buf.h"
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0))
-#define DMA_ATTR_IOMMU_USE_UPSTREAM_HINT 1;
-#endif
-
-static struct sg_table* __cvp_dma_buf_map_attachment(struct dma_buf_attachment* attach, enum dma_data_direction direction)
+static void * __cvp_dma_buf_vmap(struct dma_buf *dbuf)
 {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 2, 0))
-	return dma_buf_map_attachment(attach, direction);
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0))
+	return dma_buf_vmap(dbuf);
 #else
-	return dma_buf_map_attachment_unlocked(attach, direction);
+	struct dma_buf_map map;
+	void *dma_map;
+	int err;
+
+	err = dma_buf_vmap(dbuf, &map);
+	dma_map = err ? NULL : map.vaddr;
+	if (!dma_map)
+		dprintk(CVP_ERR, "map to kvaddr failed\n");
+
+	return dma_map;
 #endif
 }
 
-static void __cvp_dma_buf_unmap_attachment(struct dma_buf_attachment* attach, struct sg_table* sg_table, enum dma_data_direction direction)
+static void __cvp_dma_buf_vunmap(struct dma_buf *dbuf, void *vaddr)
 {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6, 2, 0))
-	return dma_buf_unmap_attachment(attach, sg_table,direction);
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0))
+	dma_buf_vunmap(dbuf, vaddr);
 #else
-	return dma_buf_unmap_attachment_unlocked(attach, sg_table, direction);
+	struct dma_buf_map map = { \
+			.vaddr = vaddr, \
+			.is_iomem = false, \
+	};
+
+	if (vaddr)
+		dma_buf_vunmap(dbuf, &map);
 #endif
 }
 
@@ -88,13 +97,11 @@ static int msm_dma_get_device_address(struct dma_buf *dbuf, u32 align,
 		 * required buffer size
 		 */
 		attach->dma_map_attrs |= DMA_ATTR_SKIP_CPU_SYNC;
-		if (flags & SMEM_CAMERA)
-			attach->dma_map_attrs |= DMA_ATTR_QTI_SMMU_PROXY_MAP;
 		if (res->sys_cache_present)
 			attach->dma_map_attrs |=
 				DMA_ATTR_IOMMU_USE_UPSTREAM_HINT;
 
-		table = __cvp_dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
+		table = dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
 		if (IS_ERR_OR_NULL(table)) {
 			dprintk(CVP_ERR, "Failed to map table %d\n", PTR_ERR(table));
 			dprintk(CVP_ERR,
@@ -105,7 +112,11 @@ static int msm_dma_get_device_address(struct dma_buf *dbuf, u32 align,
 		}
 
 		if (table->sgl) {
-			*iova = table->sgl->dma_address;
+			if (flags & SMEM_CAMERA) {
+				*iova = sg_phys(table->sgl);
+			} else {
+				*iova = table->sgl->dma_address;
+			}
 		} else {
 			dprintk(CVP_ERR, "sgl is NULL\n");
 			rc = -ENOMEM;
@@ -124,7 +135,7 @@ static int msm_dma_get_device_address(struct dma_buf *dbuf, u32 align,
 
 	return 0;
 mem_map_sg_failed:
-	__cvp_dma_buf_unmap_attachment(attach, table, DMA_BIDIRECTIONAL);
+	dma_buf_unmap_attachment(attach, table, DMA_BIDIRECTIONAL);
 mem_map_table_failed:
 	dma_buf_detach(dbuf, attach);
 mem_buf_attach_failed:
@@ -149,7 +160,7 @@ static int msm_dma_put_device_address(u32 flags,
 		return -EINVAL;
 	}
 
-	__cvp_dma_buf_unmap_attachment(mapping_info->attach,
+	dma_buf_unmap_attachment(mapping_info->attach,
 		mapping_info->table, DMA_BIDIRECTIONAL);
 	dma_buf_detach(mapping_info->buf, mapping_info->attach);
 
@@ -198,11 +209,10 @@ int msm_cvp_map_smem(struct msm_cvp_inst *inst,
 	int i, rc = 0;
 
 	dma_addr_t iova = 0;
-	u32 temp = 0, checksum = 0;
+	u32 temp = 0;
 	u32 align = SZ_4K;
 	struct dma_buf *dma_buf;
 	bool is_config_pkt = false;
-	struct cvp_dma_buf_vmap vmap = {0};
 
 	if (!inst || !smem) {
 		dprintk(CVP_ERR, "%s: Invalid params: %pK %pK\n",
@@ -224,12 +234,8 @@ int msm_cvp_map_smem(struct msm_cvp_inst *inst,
 			smem->flags |= (SMEM_SECURE | SMEM_PIXEL);
 		else if (vmid_list[temp] == VMID_CP_NON_PIXEL)
 			smem->flags |= (SMEM_SECURE | SMEM_NON_PIXEL);
-		else if (vmid_list[temp] == VMID_CP_CAMERA ||
-				/* To-do: what if the EVA driver runs in TVM */
-				vmid_list[temp] == VMID_TVM)
+		else if (vmid_list[temp] == VMID_CP_CAMERA)
 			smem->flags |= (SMEM_SECURE | SMEM_CAMERA);
-		dprintk(CVP_MEM, "inst %pK VM idx %d VM_ID %d fd %d pkt_type %#x\n",
-			inst, temp, vmid_list[temp], smem->fd, smem->pkt_type);
 	}
 
 	rc = msm_dma_get_device_address(dma_buf, align, &iova, smem->flags,
@@ -254,21 +260,6 @@ int msm_cvp_map_smem(struct msm_cvp_inst *inst,
 		/* User persist buffer has no feature config info */
 		is_config_pkt = cvp_hfi_defs[i].is_config_pkt;
 
-	if (i > 0 && cvp_hfi_defs[i].checksum_enabled) {
-		dma_buf_begin_cpu_access(dma_buf, DMA_BIDIRECTIONAL);
-		msm_cvp_dma_buf_vmap(dma_buf, &vmap);
-		smem->kvaddr = vmap.vaddr;
-		if (!smem->kvaddr) {
-			dprintk(CVP_WARN, "%s Fail map into kernel\n",
-					__func__);
-			dma_buf_end_cpu_access(dma_buf, DMA_BIDIRECTIONAL);
-		} else {
-			for (i = 0; i < 256; i++)
-				checksum += *(u32 *)(smem->kvaddr + i*sizeof(u32));
-			dprintk(CVP_MEM, "Map checksum %#x fd=%d\n",
-				checksum, smem->fd);
-		}
-	}
 	print_smem(CVP_MEM, str, inst, smem);
 	atomic_inc(&inst->smem_count);
 	goto success;
@@ -284,10 +275,7 @@ int msm_cvp_unmap_smem(struct msm_cvp_inst *inst,
 		struct msm_cvp_smem *smem,
 		const char *str)
 {
-	int i, rc = 0;
-	u32 checksum = 0;
-	struct dma_buf *dma_buf;
-	struct cvp_dma_buf_vmap vmap = {0};
+	int rc = 0;
 
 	if (!smem) {
 		dprintk(CVP_ERR, "%s: Invalid params: %pK\n", __func__, smem);
@@ -296,24 +284,6 @@ int msm_cvp_unmap_smem(struct msm_cvp_inst *inst,
 	}
 
 	print_smem(CVP_MEM, str, inst, smem);
-	dma_buf = smem->dma_buf;
-	i = get_pkt_index_from_type(smem->pkt_type);
-	if (i > 0 && cvp_hfi_defs[i].checksum_enabled) {
-		if (!smem->kvaddr) {
-			dprintk(CVP_WARN, "%s DS buf Fail map into kernel\n",
-					__func__);
-			dma_buf_end_cpu_access(dma_buf, DMA_BIDIRECTIONAL);
-		} else {
-			for (i = 0; i < 256; i++)
-				checksum += *(u32 *)(smem->kvaddr + i*sizeof(u32));
-			dprintk(CVP_MEM, "Unmap checksum %#x fd=%d\n",
-				checksum, smem->fd);
-			vmap.vaddr = smem->kvaddr;
-			msm_cvp_dma_buf_vunmap(dma_buf, &vmap);
-			smem->kvaddr = 0;
-			dma_buf_end_cpu_access(dma_buf, DMA_BIDIRECTIONAL);
-		}
-	}
 	rc = msm_dma_put_device_address(smem->flags, &smem->mapping_info);
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to put device address: %d\n", rc);
@@ -337,7 +307,6 @@ static int alloc_dma_mem(size_t size, u32 align, int map_kernel,
 	struct mem_buf_lend_kernel_arg arg;
 	int vmids[1];
 	int perms[1];
-	struct cvp_dma_buf_vmap vmap = {0};
 
 	if (!res) {
 		dprintk(CVP_ERR, "%s: NULL res\n", __func__);
@@ -408,8 +377,7 @@ static int alloc_dma_mem(size_t size, u32 align, int map_kernel,
 
 	if (map_kernel) {
 		dma_buf_begin_cpu_access(dbuf, DMA_BIDIRECTIONAL);
-		msm_cvp_dma_buf_vmap(dbuf, &vmap);
-		mem->kvaddr = vmap.vaddr;
+		mem->kvaddr = __cvp_dma_buf_vmap(dbuf);
 		if (!mem->kvaddr) {
 			dprintk(CVP_ERR,
 				"Failed to map shared mem in kernel\n");
@@ -435,7 +403,6 @@ fail_shared_mem_alloc:
 
 static int free_dma_mem(struct msm_cvp_smem *mem)
 {
-	struct cvp_dma_buf_vmap vmap = {0};
 	dprintk(CVP_MEM,
 		"%s: dma_buf = %pK, device_addr = %x, size = %d, kvaddr = %pK\n",
 		__func__, mem->dma_buf, mem->device_addr, mem->size, mem->kvaddr);
@@ -446,8 +413,7 @@ static int free_dma_mem(struct msm_cvp_smem *mem)
 	}
 
 	if (mem->kvaddr) {
-		vmap.vaddr = mem->kvaddr;
-		msm_cvp_dma_buf_vunmap(mem->dma_buf, &vmap);
+		__cvp_dma_buf_vunmap(mem->dma_buf, mem->kvaddr);
 		mem->kvaddr = NULL;
 		dma_buf_end_cpu_access(mem->dma_buf, DMA_BIDIRECTIONAL);
 	}
@@ -537,8 +503,6 @@ struct context_bank_info *msm_cvp_smem_get_context_bank(
 	char *non_secure_cb = "cvp_hlos";
 	char *secure_nonpixel_cb = "cvp_sec_nonpixel";
 	char *secure_pixel_cb = "cvp_sec_pixel";
-	char *camera_cb = "cvp_camera";
-	char *dsp_cb = "cvp_dsp";
 	bool is_secure = (flags & SMEM_SECURE) ? true : false;
 
 	if (flags & SMEM_PIXEL)
@@ -546,10 +510,7 @@ struct context_bank_info *msm_cvp_smem_get_context_bank(
 	else if (flags & SMEM_NON_PIXEL)
 		search_str = secure_nonpixel_cb;
 	else if (flags & SMEM_CAMERA)
-		/* Secure Camera pixel buffer */
-		search_str = camera_cb;
-	else if (flags & SMEM_CDSP)
-		search_str = dsp_cb;
+		search_str = secure_pixel_cb;
 	else
 		search_str = non_secure_cb;
 
@@ -573,16 +534,16 @@ int msm_cvp_map_ipcc_regs(u32 *iova)
 {
 	struct context_bank_info *cb;
 	struct msm_cvp_core *core;
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *hfi_ops;
 	struct iris_hfi_device *dev = NULL;
 	phys_addr_t paddr;
 	u32 size;
 
-	core = cvp_driver->cvp_core;
+	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	if (core) {
-		ops_tbl = core->dev_ops;
-		if (ops_tbl)
-			dev = ops_tbl->hfi_device_data;
+		hfi_ops = core->device;
+		if (hfi_ops)
+			dev = hfi_ops->hfi_device_data;
 	}
 
 	if (!dev)
@@ -604,40 +565,5 @@ int msm_cvp_map_ipcc_regs(u32 *iova)
 		dprintk(CVP_WARN, "%s: fail to map IPCC regs\n", __func__);
 		return -EFAULT;
 	}
-	dev->res->ipcc_reg_base_iova = *iova;
-
-	return 0;
-}
-
-int msm_cvp_unmap_ipcc_regs(u32 iova)
-{
-	struct context_bank_info *cb;
-	struct msm_cvp_core *core;
-	struct cvp_hfi_ops *ops_tbl;
-	struct iris_hfi_device *dev = NULL;
-	u32 size;
-
-	core = cvp_driver->cvp_core;
-	if (core) {
-		ops_tbl = core->dev_ops;
-		if (ops_tbl)
-			dev = ops_tbl->hfi_device_data;
-	}
-
-	if (!dev)
-		return -EINVAL;
-
-	size = dev->res->ipcc_reg_size;
-
-	if (!iova || !size)
-		return -EINVAL;
-
-	cb = msm_cvp_smem_get_context_bank(dev->res, 0);
-	if (!cb) {
-		dprintk(CVP_ERR, "%s: fail to get context bank\n", __func__);
-		return -EINVAL;
-	}
-	dma_unmap_resource(cb->dev, iova, size, DMA_BIDIRECTIONAL, 0);
-
 	return 0;
 }

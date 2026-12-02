@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include "msm_cvp_common.h"
@@ -81,17 +80,17 @@ int msm_cvp_mmrm_notifier_cb(
 
 int msm_cvp_set_clocks(struct msm_cvp_core *core)
 {
-	struct cvp_hfi_ops *ops_tbl;
+	struct cvp_hfi_device *hdev;
 	int rc;
 
-	if (!core || !core->dev_ops) {
+	if (!core || !core->device) {
 		dprintk(CVP_ERR, "%s Invalid args: %pK\n", __func__, core);
 		return -EINVAL;
 	}
 
-	ops_tbl = core->dev_ops;
-	rc = call_hfi_op(ops_tbl, scale_clocks,
-		ops_tbl->hfi_device_data, core->curr_freq);
+	hdev = core->device;
+	rc = call_hfi_op(hdev, scale_clocks,
+		hdev->hfi_device_data, core->curr_freq);
 	return rc;
 }
 
@@ -322,12 +321,6 @@ int msm_cvp_prepare_enable_clk(struct iris_hfi_device *device,
 		* them.  Since we don't really have a load at this point,
 		* scale it to the lowest frequency possible
 		*/
-		if (!cl->clk) {
-			dprintk(CVP_PWR, "%s %s already enabled by framework",
-				__func__, cl->name);
-			return 0;
-		}
-
 		if (cl->has_scaling) {
 			if (device->mmrm_cvp != NULL) {
 				// set min freq and cur freq to 0;
@@ -382,11 +375,6 @@ int msm_cvp_disable_unprepare_clk(struct iris_hfi_device *device,
 	iris_hfi_for_each_clock_reverse(device, cl) {
 		if (strcmp(cl->name, name))
 			continue;
-		if (!cl->clk) {
-			dprintk(CVP_PWR, "%s %s always enabled by framework",
-				__func__, cl->name);
-			return 0;
-		}
 		clk_disable_unprepare(cl->clk);
 		dprintk(CVP_PWR, "Clock: %s disable and unprepare\n",
 			cl->name);
@@ -428,11 +416,10 @@ int msm_cvp_init_clocks(struct iris_hfi_device *device)
 	iris_hfi_for_each_clock(device, cl) {
 		if (!cl->clk) {
 			cl->clk = clk_get(&device->res->pdev->dev, cl->name);
-			if (IS_ERR(cl->clk)) {
-				rc = PTR_ERR(cl->clk);
+			if (IS_ERR_OR_NULL(cl->clk)) {
 				dprintk(CVP_ERR,
-					"Failed to get clock: %s, rc %d\n",
-					cl->name, rc);
+					"Failed to get clock: %s\n", cl->name);
+				rc = PTR_ERR(cl->clk) ? : -EINVAL;
 				cl->clk = NULL;
 				goto err_clk_get;
 			}
@@ -459,30 +446,14 @@ void msm_cvp_deinit_clocks(struct iris_hfi_device *device)
 	}
 }
 
-int msm_cvp_set_bw(struct msm_cvp_core *core, struct bus_info *bus, unsigned long bw)
-{
-	struct cvp_hfi_ops *ops_tbl;
-	int rc;
-
-	if (!core || !core->dev_ops) {
-		dprintk(CVP_ERR, "%s Invalid args: %pK\n", __func__, core);
-		return -EINVAL;
-	}
-
-	ops_tbl = core->dev_ops;
-	rc = call_hfi_op(ops_tbl, vote_bus, ops_tbl->hfi_device_data, bus, bw);
-	return rc;
-
-}
-
-int cvp_set_bw(struct bus_info *bus, unsigned long bw)
+int msm_cvp_set_bw(struct bus_info *bus, unsigned long bw)
 {
 	int rc = 0;
 
 	if (!bus->client)
 		return -EINVAL;
-	dprintk(CVP_PWR, "bus->name = %s to bw = %u\n",
-			bus->name, bw);
+	dprintk(CVP_PWR, "bus->name =  %s to bw =  %u\n",
+		bus->name, bw);
 
 	rc = icc_set_bw(bus->client, bw, 0);
 	if (rc)

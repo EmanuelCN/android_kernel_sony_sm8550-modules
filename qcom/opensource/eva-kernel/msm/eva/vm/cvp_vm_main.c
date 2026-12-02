@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  *
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #include <asm/memory.h>
 #include <linux/coresight-stm.h>
@@ -17,12 +17,7 @@
 #include <linux/workqueue.h>
 #include <linux/platform_device.h>
 #include <linux/soc/qcom/llcc-qcom.h>
-#include <linux/version.h>
-#if (KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE)
-#include <linux/firmware/qcom/qcom_scm.h>
-#else
 #include <linux/qcom_scm.h>
-#endif
 #include <linux/soc/qcom/smem.h>
 #include <linux/dma-mapping.h>
 #include <linux/reset.h>
@@ -36,7 +31,6 @@
 #include "msm_cvp_clocks.h"
 #include "cvp_dump.h"
 #include "cvp_vm.h"
-#include "cvp_presil.h"
 
 #define FIRMWARE_SIZE			0X00A00000
 
@@ -57,13 +51,6 @@ struct msm_cvp_vm_manager vm_manager = {
 
 static int msm_cvp_vm_start(struct msm_cvp_core *core)
 {
-	if (!core || !core->platform_data) {
-		dprintk(CVP_ERR, "%s: Invalid params %pK %pK\n",
-			__func__, core,
-				(core == NULL)? NULL: core->platform_data);
-		return -EINVAL;
-	}
-
 	vm_manager.vm_id = core->platform_data->vm_id;
 	return 0;
 }
@@ -136,7 +123,6 @@ static int msm_cvp_vm_init_reg_and_irq(struct iris_hfi_device *device,
 	}
 
 	hal->irq = res->irq;
-	hal->irq_wd = res->irq_wd;
 	hal->firmware_base = res->firmware_base;
 	hal->register_base = devm_ioremap(&res->pdev->dev,
 			res->register_base, res->register_size);
@@ -159,22 +145,10 @@ static int msm_cvp_vm_init_reg_and_irq(struct iris_hfi_device *device,
 	}
 
 	device->cvp_hal_data = hal;
-
-#ifdef USE_PRESIL42
-	return presil42_set_irq_settings(hal, device, rc);
-#endif
-
 	rc = request_threaded_irq(res->irq, cvp_hfi_isr, iris_hfi_core_work_handler,
 			IRQF_TRIGGER_HIGH, "msm_cvp", device);
 	if (unlikely(rc)) {
-		dprintk(CVP_ERR, "%s: request_irq failed rc: %d\n", __func__, rc);
-		goto error_irq_fail;
-	}
-
-	rc = request_irq(res->irq_wd, iris_hfi_isr_wd, IRQF_TRIGGER_HIGH,
-			"msm_cvp", device);
-	if (unlikely(rc)) {
-		dprintk(CVP_ERR, "() :request_irq for WD failed\n");
+		dprintk(CVP_ERR, "() :request_irq failed\n");
 		goto error_irq_fail;
 	}
 
@@ -184,6 +158,7 @@ static int msm_cvp_vm_init_reg_and_irq(struct iris_hfi_device *device,
 		&res->firmware_base, &res->register_base,
 		res->register_size);
 	return rc;
+
 error_irq_fail:
 	kfree(hal);
 err_core_init:

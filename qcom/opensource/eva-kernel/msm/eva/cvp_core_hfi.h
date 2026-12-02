@@ -1,18 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef __H_CVP_CORE_HFI_H__
 #define __H_CVP_CORE_HFI_H__
 
-#include "cvp_hfi_api.h"
-#include "cvp_hfi_helper.h"
-#include "cvp_hfi_api.h"
-#include "cvp_hfi.h"
-#include "msm_cvp_resources.h"
-#include "hfi_packetization.h"
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
 #include <linux/mutex.h>
@@ -20,8 +13,13 @@
 #include <linux/pm_qos.h>
 #include <linux/spinlock.h>
 #include <linux/interrupt.h>
-#include <linux/version.h>
 #include <linux/soc/qcom/msm_mmrm.h>
+#include "cvp_hfi_api.h"
+#include "cvp_hfi_helper.h"
+#include "cvp_hfi_api.h"
+#include "cvp_hfi.h"
+#include "msm_cvp_resources.h"
+#include "hfi_packetization.h"
 
 #define HFI_MASK_QHDR_TX_TYPE			0xFF000000
 #define HFI_MASK_QHDR_RX_TYPE			0x00FF0000
@@ -96,7 +94,7 @@ struct cvp_hfi_mem_map {
 		(i * sizeof(struct cvp_hfi_queue_header)))
 
 #define QDSS_SIZE 4096
-#define SFR_SIZE 1048576
+#define SFR_SIZE 4096
 
 #define QUEUE_SIZE (CVP_IFACEQ_TABLE_SIZE + \
 	(CVP_IFACEQ_QUEUE_SIZE * CVP_IFACEQ_NUMQ))
@@ -134,6 +132,11 @@ struct cvp_iface_q_info {
 	iris_hfi_for_each_thing_reverse_continue(__device, __thing, __thingy, \
 			(__device)->res->__thingy##_set.count - 1)
 
+/* TODO: the __from parameter technically not required since we can figure it
+ * out with some pointer magic (i.e. __thing - __thing##_tbl[0]).  If this macro
+ * sees extensive use, probably worth cleaning it up but for now omitting it
+ * since it introduces unnecessary complexity.
+ */
 #define iris_hfi_for_each_thing_continue(__device, __thing, __thingy, __from) \
 	for (__thing = &(__device)->res->\
 			__thingy##_set.__thingy##_tbl[__from]; \
@@ -172,13 +175,6 @@ struct cvp_iface_q_info {
 	iris_hfi_for_each_thing_reverse_continue(__device, __rinfo, \
 			clock, __from)
 
-/* reset set helpers */
-#define iris_hfi_for_each_reset_clock(__device, __resetinfo) \
-	iris_hfi_for_each_thing(__device, __resetinfo, reset)
-
-#define iris_hfi_for_each_reset_clock_reverse(__device, __resetinfo) \
-	iris_hfi_for_each_thing_reverse(__device, __resetinfo, reset)
-
 /* Bus set helpers */
 #define iris_hfi_for_each_bus(__device, __binfo) \
 	iris_hfi_for_each_thing(__device, __binfo, bus)
@@ -192,12 +188,11 @@ struct cvp_iface_q_info {
 	iris_hfi_for_each_thing_reverse(__device, __sinfo, subcache)
 
 #define call_iris_op(d, op, args...)			\
-	(((d) && (d)->hal_ops && (d)->hal_ops->op) ? \
-	((d)->hal_ops->op(args)):0)
+	(((d) && (d)->vpu_ops && (d)->vpu_ops->op) ? \
+	((d)->vpu_ops->op(args)):0)
 
 struct cvp_hal_data {
 	u32 irq;
-	u32 irq_wd;
 	phys_addr_t firmware_base;
 	u8 __iomem *register_base;
 	u8 __iomem *gcc_reg_base;
@@ -220,40 +215,22 @@ enum reset_state {
 	DEASSERT,
 };
 
-/* Indices of hfi queues in hfi queue arrays (iface_queues & dsp_iface_queues) */
-enum hfi_queue_idx {
-	CMD_Q, /* Command queue */
-	MSG_Q, /* Message queue */
-	DEBUG_Q, /* Debug queue */
-	MAX_Q
-};
-
 struct iris_hfi_device;
 
-struct cvp_hal_ops {
+struct iris_hfi_vpu_ops {
 	void (*interrupt_init)(struct iris_hfi_device *ptr);
 	void (*setup_dsp_uc_memmap)(struct iris_hfi_device *device);
-	int (*power_off_controller)(struct iris_hfi_device *device);
-	int (*power_off_core)(struct iris_hfi_device *device);
-	int (*power_on_controller)(struct iris_hfi_device *device);
-	int (*power_on_core)(struct iris_hfi_device *device);
+	void (*clock_config_on_enable)(struct iris_hfi_device *device);
+	int (*reset_ahb2axi_bridge)(struct iris_hfi_device *device);
+	void (*power_off)(struct iris_hfi_device *device);
 	void (*noc_error_info)(struct iris_hfi_device *device);
-	int (*check_ctl_power_on)(struct iris_hfi_device *device);
-	int (*check_core_power_on)(struct iris_hfi_device *device);
-	void (*print_sbm_regs)(struct iris_hfi_device *device);
-	int (*set_registers)(struct iris_hfi_device *device);
-	void (*dump_noc_regs)(struct iris_hfi_device *device);
-	int (*enable_hw_power_collapse)(struct iris_hfi_device *device);
-	int (*reset_control_assert_name)(struct iris_hfi_device *device, const char *name);
-	int (*reset_control_deassert_name)(struct iris_hfi_device *device, const char *name);
-	int (*reset_control_acquire_name)(struct iris_hfi_device *device, const char *name);
-	int (*reset_control_release_name)(struct iris_hfi_device *device, const char *name);
 };
 
 struct iris_hfi_device {
 	struct list_head sess_head;
 	u32 version;
 	u32 intr_status;
+	u32 device_id;
 	u32 clk_freq;
 	u32 last_packet_type;
 	u32 error;
@@ -288,72 +265,17 @@ struct iris_hfi_device {
 	struct pm_qos_request qos;
 	unsigned int skip_pc_count;
 	struct msm_cvp_capability *sys_init_capabilities;
-	struct cvp_hal_ops *hal_ops;
+	struct iris_hfi_vpu_ops *vpu_ops;
 };
 
 irqreturn_t cvp_hfi_isr(int irq, void *dev);
 irqreturn_t iris_hfi_core_work_handler(int irq, void *data);
-irqreturn_t iris_hfi_isr_wd(int irq, void *dev);
 void cvp_iris_hfi_delete_device(void *device);
 
-int cvp_iris_hfi_initialize(struct cvp_hfi_ops *hdev,
+int cvp_iris_hfi_initialize(struct cvp_hfi_device *hdev, u32 device_id,
 		struct msm_cvp_platform_resources *res,
 		hfi_cmd_response_callback callback);
 
 int load_cvp_fw_impl(struct iris_hfi_device *device);
 int unload_cvp_fw_impl(struct iris_hfi_device *device);
-void cvp_clock_reg_print(struct iris_hfi_device *dev);
-struct msm_cvp_inst *cvp_get_inst_from_id(struct msm_cvp_core *core,
-	unsigned int session_id);
-
-#define msm_cvp_cmd_tracing_from_sw(cmd_hdr, tag) ({ \
-	if (((msm_cvp_debug & CVP_TRACE) == CVP_TRACE) && \
-			(cmd_hdr->packet_type > HFI_CMD_SESSION_CVP_START) && \
-			(cmd_hdr->size >= sizeof(struct cvp_hfi_cmd_session_hdr))) { \
-		u64 aon_cycles = 0; \
-		u32 sess_id = 0; \
-		u32 pkt_id = 0; \
-		u32 stream_id = 0; \
-		u32 t_id = 0; \
-		u64 ktid = 0; \
-		sess_id = cmd_hdr->session_id; \
-		pkt_id  = cmd_hdr->packet_type; \
-		stream_id = cmd_hdr->stream_idx; \
-		t_id    = cmd_hdr->client_data.transaction_id; \
-		aon_cycles  = get_aon_time(); \
-		ktid = (cmd_hdr->client_data.kdata  & (FENCE_BIT - 1)); \
-		trace_tracing_eva_frame_from_sw(aon_cycles, tag, sess_id, \
-			stream_id, pkt_id, t_id, ktid); \
-		dprintk(CVP_INFO, \
-			"tracing_eva_frame_from_sw: AON_TIMESTAMP: %llu %s session_id = 0x%x "\
-			"stream_id = 0x%x packet_id = 0x%x transaction_id = 0x%x ktid = 0x%x\n",\
-			aon_cycles, tag, sess_id, stream_id, pkt_id, t_id, ktid); \
-	} \
-})
-
-#define msm_cvp_msg_tracing_from_sw(msg_hdr, tag) ({ \
-	if (((msm_cvp_debug & CVP_TRACE) == CVP_TRACE) && \
-			(msg_hdr->packet_type > HFI_MSG_SESSION_CVP_START) && \
-			(msg_hdr->size >= sizeof(struct cvp_hfi_msg_session_hdr))) { \
-		u64 aon_cycles = 0; \
-		u32 pkt_id = 0; \
-		u32 stream_id = 0; \
-		u32 t_id = 0; \
-		u64 ktid = 0; \
-		unsigned int session_id; \
-		session_id   = msg_hdr->session_id; \
-		pkt_id    = msg_hdr->packet_type; \
-		stream_id = msg_hdr->stream_idx; \
-		t_id      = msg_hdr->client_data.transaction_id; \
-		aon_cycles  = get_aon_time(); \
-		ktid = (msg_hdr->client_data.kdata  & (FENCE_BIT - 1)); \
-		trace_tracing_eva_frame_from_sw(aon_cycles, tag, session_id, \
-			stream_id, pkt_id, t_id, ktid); \
-		dprintk(CVP_INFO,\
-			"tracing_eva_frame_from_sw: AON_TIMESTAMP: %llu %s session_id = 0x%x "\
-			"stream_id = 0x%x packet_id = 0x%x transaction_id = 0x%x ktid = 0x%x\n",\
-			aon_cycles, tag, session_id, stream_id, pkt_id, t_id, ktid); \
-	} \
-})
-
 #endif

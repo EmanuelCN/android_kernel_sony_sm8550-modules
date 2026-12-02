@@ -8,7 +8,6 @@ msm-eva-objs := eva/cvp.o \
                 eva/msm_cvp_common.o \
                 eva/msm_cvp_core.o \
                 eva/msm_cvp.o \
-                eva/cvp_presil.o \
                 eva/msm_smem.o \
                 eva/msm_cvp_debug.o \
                 eva/msm_cvp_res_parse.o \
@@ -21,8 +20,7 @@ msm-eva-objs := eva/cvp.o \
                 eva/msm_cvp_dsp.o \
                 eva/msm_cvp_buf.o \
                 eva/msm_cvp_synx.o \
-		eva/cvp_fw_load.o \
-		eva/cvp_power.o
+		eva/cvp_fw_load.o
 
 obj-$(CONFIG_MSM_EVA) := msm-eva.o
 

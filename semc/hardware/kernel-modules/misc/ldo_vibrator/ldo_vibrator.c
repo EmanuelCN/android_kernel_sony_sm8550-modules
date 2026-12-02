@@ -201,13 +201,12 @@ static int ldo_vibrator_get_gpio_data(struct device *dev, int *gpio_num)
 {
 	struct device_node *node;
 	int gpio;
-	enum of_gpio_flags flags;
 
 	node = dev->of_node;
 	if (node == NULL)
 		goto error;
 
-	gpio = of_get_gpio_flags(node, 0, &flags);
+	gpio = of_get_named_gpio(node, "gpios", 0);
 	if (!gpio_is_valid(gpio)) {
 		dev_err(dev, "%s: invalid gpio %d\n", __func__, gpio);
 		goto error;

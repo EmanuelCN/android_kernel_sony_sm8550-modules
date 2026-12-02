@@ -87,7 +87,7 @@ static void somc_set_bmlog_prop(struct somc_bmdbg_dev *bmdbg_dev)
 	pmic_glink_write(bmdbg_dev->glink_client, data, len);
 }
 
-static ssize_t log_interval_show(struct class *c, struct class_attribute *attr,
+static ssize_t log_interval_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
@@ -95,8 +95,8 @@ static ssize_t log_interval_show(struct class *c, struct class_attribute *attr,
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n", bmdbg_dev->bmlog_timer);
 }
-static ssize_t log_interval_store(struct class *c,
-		struct class_attribute *attr, const char *buf, size_t count)
+static ssize_t log_interval_store(const struct class *c,
+		const struct class_attribute *attr, const char *buf, size_t count)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -114,8 +114,8 @@ static ssize_t log_interval_store(struct class *c,
 }
 static CLASS_ATTR_RW(log_interval);
 
-static ssize_t log_categories_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t log_categories_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -123,8 +123,8 @@ static ssize_t log_categories_show(struct class *c,
 	return scnprintf(buf, PAGE_SIZE, "0x%016llx\n",
 						bmdbg_dev->bmlog_categories);
 }
-static ssize_t log_categories_store(struct class *c,
-		struct class_attribute *attr, const char *buf, size_t count)
+static ssize_t log_categories_store(const struct class *c,
+		const struct class_attribute *attr, const char *buf, size_t count)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -139,7 +139,7 @@ static ssize_t log_categories_store(struct class *c,
 }
 static CLASS_ATTR_RW(log_categories);
 
-static ssize_t log_level_show(struct class *c, struct class_attribute *attr,
+static ssize_t log_level_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
@@ -147,7 +147,7 @@ static ssize_t log_level_show(struct class *c, struct class_attribute *attr,
 
 	return scnprintf(buf, PAGE_SIZE, "%u\n", bmdbg_dev->bmlog_level);
 }
-static ssize_t log_level_store(struct class *c, struct class_attribute *attr,
+static ssize_t log_level_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
@@ -287,16 +287,16 @@ static void somc_bmdbg_reg_read_request_work(struct work_struct *work)
 				msecs_to_jiffies(bmdbg_dev->regupdate_timer));
 }
 
-static ssize_t regupdate_interval_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t regupdate_interval_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
 
 	return scnprintf(buf, PAGE_SIZE, "%d\n", bmdbg_dev->regupdate_timer);
 }
-static ssize_t regupdate_interval_store(struct class *c,
-		struct class_attribute *attr, const char *buf, size_t count)
+static ssize_t regupdate_interval_store(const struct class *c,
+		const struct class_attribute *attr, const char *buf, size_t count)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -316,7 +316,7 @@ static ssize_t regupdate_interval_store(struct class *c,
 static CLASS_ATTR_RW(regupdate_interval);
 
 static ssize_t reg_chgr_chager_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -331,7 +331,7 @@ static ssize_t reg_chgr_chager_status_show(
 static CLASS_ATTR_RO(reg_chgr_chager_status);
 
 static ssize_t reg_chgr_vbat_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -346,7 +346,7 @@ static ssize_t reg_chgr_vbat_status_show(
 static CLASS_ATTR_RO(reg_chgr_vbat_status);
 
 static ssize_t reg_chgr_vbat_status2_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -361,7 +361,7 @@ static ssize_t reg_chgr_vbat_status2_show(
 static CLASS_ATTR_RO(reg_chgr_vbat_status2);
 
 static ssize_t reg_chgr_ibat_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -376,7 +376,7 @@ static ssize_t reg_chgr_ibat_status_show(
 static CLASS_ATTR_RO(reg_chgr_ibat_status);
 
 static ssize_t reg_chgr_vflt_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -391,7 +391,7 @@ static ssize_t reg_chgr_vflt_status_show(
 static CLASS_ATTR_RO(reg_chgr_vflt_status);
 
 static ssize_t reg_chgr_ichg_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -406,7 +406,7 @@ static ssize_t reg_chgr_ichg_status_show(
 static CLASS_ATTR_RO(reg_chgr_ichg_status);
 
 static ssize_t reg_chgr_int_rt_sts_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -421,7 +421,7 @@ static ssize_t reg_chgr_int_rt_sts_show(
 static CLASS_ATTR_RO(reg_chgr_int_rt_sts);
 
 static ssize_t reg_chg_enabled_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -436,7 +436,7 @@ static ssize_t reg_chg_enabled_show(
 static CLASS_ATTR_RO(reg_chg_enabled);
 
 static ssize_t reg_fast_chg_current_cfg_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -451,7 +451,7 @@ static ssize_t reg_fast_chg_current_cfg_show(
 static CLASS_ATTR_RO(reg_fast_chg_current_cfg);
 
 static ssize_t reg_float_voltage_cfg_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -466,7 +466,7 @@ static ssize_t reg_float_voltage_cfg_show(
 static CLASS_ATTR_RO(reg_float_voltage_cfg);
 
 static ssize_t reg_icl_max_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -481,7 +481,7 @@ static ssize_t reg_icl_max_status_show(
 static CLASS_ATTR_RO(reg_icl_max_status);
 
 static ssize_t reg_aicl_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -496,7 +496,7 @@ static ssize_t reg_aicl_status_show(
 static CLASS_ATTR_RO(reg_aicl_status);
 
 static ssize_t reg_icl_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -511,7 +511,7 @@ static ssize_t reg_icl_status_show(
 static CLASS_ATTR_RO(reg_icl_status);
 
 static ssize_t reg_power_path_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -526,7 +526,7 @@ static ssize_t reg_power_path_status_show(
 static CLASS_ATTR_RO(reg_power_path_status);
 
 static ssize_t reg_bst_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -541,7 +541,7 @@ static ssize_t reg_bst_status_show(
 static CLASS_ATTR_RO(reg_bst_status);
 
 static ssize_t reg_dcdc_int_rt_sts_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -556,7 +556,7 @@ static ssize_t reg_dcdc_int_rt_sts_show(
 static CLASS_ATTR_RO(reg_dcdc_int_rt_sts);
 
 static ssize_t reg_batif_temp_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -571,7 +571,7 @@ static ssize_t reg_batif_temp_status_show(
 static CLASS_ATTR_RO(reg_batif_temp_status);
 
 static ssize_t reg_batif_int_rt_sts_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -586,7 +586,7 @@ static ssize_t reg_batif_int_rt_sts_show(
 static CLASS_ATTR_RO(reg_batif_int_rt_sts);
 
 static ssize_t reg_batif_ship_mode_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -601,7 +601,7 @@ static ssize_t reg_batif_ship_mode_show(
 static CLASS_ATTR_RO(reg_batif_ship_mode);
 
 static ssize_t reg_usbin_input_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -616,7 +616,7 @@ static ssize_t reg_usbin_input_status_show(
 static CLASS_ATTR_RO(reg_usbin_input_status);
 
 static ssize_t reg_vusb_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -631,7 +631,7 @@ static ssize_t reg_vusb_status_show(
 static CLASS_ATTR_RO(reg_vusb_status);
 
 static ssize_t reg_apsd_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -646,7 +646,7 @@ static ssize_t reg_apsd_status_show(
 static CLASS_ATTR_RO(reg_apsd_status);
 
 static ssize_t reg_apsd_result_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -661,7 +661,7 @@ static ssize_t reg_apsd_result_status_show(
 static CLASS_ATTR_RO(reg_apsd_result_status);
 
 static ssize_t reg_usb_int_rt_sts_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -676,7 +676,7 @@ static ssize_t reg_usb_int_rt_sts_show(
 static CLASS_ATTR_RO(reg_usb_int_rt_sts);
 
 static ssize_t reg_usbin_adapter_allow_override_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -691,7 +691,7 @@ static ssize_t reg_usbin_adapter_allow_override_show(
 static CLASS_ATTR_RO(reg_usbin_adapter_allow_override);
 
 static ssize_t reg_usbin_adapter_allow_cfg_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -706,7 +706,7 @@ static ssize_t reg_usbin_adapter_allow_cfg_show(
 static CLASS_ATTR_RO(reg_usbin_adapter_allow_cfg);
 
 static ssize_t reg_apsd_enabled_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -721,7 +721,7 @@ static ssize_t reg_apsd_enabled_show(
 static CLASS_ATTR_RO(reg_apsd_enabled);
 
 static ssize_t reg_usbin_current_limit_cfg_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -736,7 +736,7 @@ static ssize_t reg_usbin_current_limit_cfg_show(
 static CLASS_ATTR_RO(reg_usbin_current_limit_cfg);
 
 static ssize_t reg_usb_cmd_il_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -751,7 +751,7 @@ static ssize_t reg_usb_cmd_il_show(
 static CLASS_ATTR_RO(reg_usb_cmd_il);
 
 static ssize_t reg_wls_input_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -766,7 +766,7 @@ static ssize_t reg_wls_input_status_show(
 static CLASS_ATTR_RO(reg_wls_input_status);
 
 static ssize_t reg_wls_vwls_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -781,7 +781,7 @@ static ssize_t reg_wls_vwls_status_show(
 static CLASS_ATTR_RO(reg_wls_vwls_status);
 
 static ssize_t reg_wls_int_rt_sts_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -796,7 +796,7 @@ static ssize_t reg_wls_int_rt_sts_show(
 static CLASS_ATTR_RO(reg_wls_int_rt_sts);
 
 static ssize_t reg_wls_adapter_allow_cfg_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -811,7 +811,7 @@ static ssize_t reg_wls_adapter_allow_cfg_show(
 static CLASS_ATTR_RO(reg_wls_adapter_allow_cfg);
 
 static ssize_t reg_wls_icl_cfg_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -826,7 +826,7 @@ static ssize_t reg_wls_icl_cfg_show(
 static CLASS_ATTR_RO(reg_wls_icl_cfg);
 
 static ssize_t reg_wls_suspend_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -841,7 +841,7 @@ static ssize_t reg_wls_suspend_show(
 static CLASS_ATTR_RO(reg_wls_suspend);
 
 static ssize_t reg_type_c_snk_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -856,7 +856,7 @@ static ssize_t reg_type_c_snk_status_show(
 static CLASS_ATTR_RO(reg_type_c_snk_status);
 
 static ssize_t reg_type_c_snk_debug_access_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -871,7 +871,7 @@ static ssize_t reg_type_c_snk_debug_access_status_show(
 static CLASS_ATTR_RO(reg_type_c_snk_debug_access_status);
 
 static ssize_t reg_type_c_src_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -886,7 +886,7 @@ static ssize_t reg_type_c_src_status_show(
 static CLASS_ATTR_RO(reg_type_c_src_status);
 
 static ssize_t reg_type_c_state_machine_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -901,7 +901,7 @@ static ssize_t reg_type_c_state_machine_status_show(
 static CLASS_ATTR_RO(reg_type_c_state_machine_status);
 
 static ssize_t reg_type_c_misc_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -916,7 +916,7 @@ static ssize_t reg_type_c_misc_status_show(
 static CLASS_ATTR_RO(reg_type_c_misc_status);
 
 static ssize_t reg_type_c_try_snk_src_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -931,7 +931,7 @@ static ssize_t reg_type_c_try_snk_src_status_show(
 static CLASS_ATTR_RO(reg_type_c_try_snk_src_status);
 
 static ssize_t reg_type_c_legacy_cable_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -946,7 +946,7 @@ static ssize_t reg_type_c_legacy_cable_status_show(
 static CLASS_ATTR_RO(reg_type_c_legacy_cable_status);
 
 static ssize_t reg_typec_int_rt_sts_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -961,7 +961,7 @@ static ssize_t reg_typec_int_rt_sts_show(
 static CLASS_ATTR_RO(reg_typec_int_rt_sts);
 
 static ssize_t reg_type_c_mode_cfg_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -976,7 +976,7 @@ static ssize_t reg_type_c_mode_cfg_show(
 static CLASS_ATTR_RO(reg_type_c_mode_cfg);
 
 static ssize_t reg_misc_aicl_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -991,7 +991,7 @@ static ssize_t reg_misc_aicl_status_show(
 static CLASS_ATTR_RO(reg_misc_aicl_status);
 
 static ssize_t reg_misc_wdog_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -1006,7 +1006,7 @@ static ssize_t reg_misc_wdog_status_show(
 static CLASS_ATTR_RO(reg_misc_wdog_status);
 
 static ssize_t reg_misc_sysok_reason_status_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);
@@ -1021,7 +1021,7 @@ static ssize_t reg_misc_sysok_reason_status_show(
 static CLASS_ATTR_RO(reg_misc_sysok_reason_status);
 
 static ssize_t reg_misc_int_rt_sts_show(
-		struct class *c, struct class_attribute *attr, char *buf)
+		const struct class *c, const struct class_attribute *attr, char *buf)
 {
 	struct somc_bmdbg_dev *bmdbg_dev = container_of(c,
 					struct somc_bmdbg_dev, bmdbg_class);

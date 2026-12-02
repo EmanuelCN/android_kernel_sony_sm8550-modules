@@ -359,7 +359,7 @@ static int sony_camera_get_dt_gpio_req_tbl(struct device_node *of_node,
 	int16_t gpio_array_size = 0;
 	uint32_t *val_array = NULL;
 
-	gpio_array_size = of_gpio_count(of_node);
+	gpio_array_size = of_count_phandle_with_args(of_node, "gpios", "#gpio-cells");
 
 	if (gpio_array_size <= 0)
 		return 0;
@@ -371,7 +371,7 @@ static int sony_camera_get_dt_gpio_req_tbl(struct device_node *of_node,
 		goto exit;
 
 	for (i = 0; i < gpio_array_size; i++)
-		gpio_array[i] = of_get_gpio(of_node, i);
+		gpio_array[i] = of_get_named_gpio(of_node, "gpios", i);
 
 	if (!of_get_property(of_node, "gpio-req-tbl-num", &count))
 		return 0;
@@ -3327,8 +3327,7 @@ static const struct i2c_device_id sony_camera_qup_i2c_subdev_id[] =
 
 MODULE_DEVICE_TABLE(i2c, sony_camera_qup_i2c_subdev_id       );
 
-static int sony_camera_qup_i2c_subdev_probe(struct i2c_client *qup_client,
-	const struct i2c_device_id *id)
+static int sony_camera_qup_i2c_subdev_probe(struct i2c_client *qup_client)
 {
 	int rc = 0;
 	uint32_t camera_id = 0;
@@ -3378,10 +3377,9 @@ fail:
 	return rc;
 }
 
-static int sony_camera_qup_i2c_subdev_remove(struct i2c_client *qup_client)
+static void sony_camera_qup_i2c_subdev_remove(struct i2c_client *qup_client)
 {
 	i2c_set_clientdata(qup_client, NULL);
-	return 0;
 }
 
 static struct i2c_driver sony_camera_qup_i2c_subdev_driver =
@@ -3464,9 +3462,8 @@ fail:
 	return rc;
 }
 
-static int sony_camera_qup_spi_subdev_remove(struct spi_device *spi)
+static void sony_camera_qup_spi_subdev_remove(struct spi_device *spi)
 {
-	return 0;
 }
 
 static struct spi_driver sony_camera_qup_spi_subdev_driver =
@@ -3621,8 +3618,8 @@ static int sony_camera_platform_probe(struct platform_device *p_dev)
 		uint8_t n = 0;
 		for (n = 0; n < camera_data[id].thermal_cnt; n++) {
 			camera_data[id].thermal_zone_dev[n] =
-				thermal_zone_device_register(camera_data[id].thermal_name[n],
-				0, 0, 0, &sony_camera_thermal_ops, 0, 0, 0);
+				thermal_tripless_zone_device_register(camera_data[id].thermal_name[n],
+				NULL, &sony_camera_thermal_ops, NULL);
 			if (IS_ERR(camera_data[id].thermal_zone_dev[n])) {
 				LOGE("thermal_zone_device_register (%u)", id);
 				rc = PTR_ERR(camera_data[id].thermal_zone_dev[n]);
@@ -3783,7 +3780,7 @@ static int __init sony_camera_init_module(void)
 	}
 
 	/* create the node of device */
-	g_camera_device_class = class_create(THIS_MODULE, SONY_CAMERA_DEV_NAME);
+	g_camera_device_class = class_create(SONY_CAMERA_DEV_NAME);
 	if (IS_ERR(g_camera_device_class)) {
 		LOGE("class_create() failed.");
 		rc = PTR_ERR(g_camera_device_class);

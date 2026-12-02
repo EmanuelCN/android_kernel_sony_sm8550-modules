@@ -37,6 +37,8 @@ KBUILD_OPTIONS += CONFIG_ICNSS2_QMI=y
 KBUILD_OPTIONS += CONFIG_ICNSS2_DEBUG=y
 endif
 KBUILD_OPTIONS += KBUILD_EXTRA_SYMBOLS=$(M)/../../data-kernel/drivers/smem-mailbox/Module.symvers
+# smcinvoke, for the QTEE based secure peripheral check (CNSS_HW_SECURE_DISABLE without SMEM)
+KBUILD_OPTIONS += KBUILD_EXTRA_SYMBOLS+=$(M)/../../securemsm-kernel/Module.symvers
 endif
 
 all: modules

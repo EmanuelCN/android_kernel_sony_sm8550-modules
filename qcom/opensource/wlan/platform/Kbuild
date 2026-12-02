@@ -1,9 +1,16 @@
-include \
-	$(WLAN_PLATFORM_ROOT)/cnss2/sun_gki_defconfig \
-	$(WLAN_PLATFORM_ROOT)/cnss_genl/sun_gki_defconfig \
-	$(WLAN_PLATFORM_ROOT)/cnss_prealloc/sun_gki_defconfig \
-	$(WLAN_PLATFORM_ROOT)/cnss_utils/sun_gki_defconfig \
-	$(WLAN_PLATFORM_ROOT)/icnss2/sun_gki_defconfig
+ifeq ($(CONFIG_ARCH_KALAMA), y)
+# Kalama: KIWI over PCIe only (no ICNSS), secure peripheral state from QTEE
+WLAN_PLATFORM_TARGET := kalama
+else
+WLAN_PLATFORM_TARGET := sun
+endif
+
+include $(wildcard \
+	$(WLAN_PLATFORM_ROOT)/cnss2/$(WLAN_PLATFORM_TARGET)_gki_defconfig \
+	$(WLAN_PLATFORM_ROOT)/cnss_genl/$(WLAN_PLATFORM_TARGET)_gki_defconfig \
+	$(WLAN_PLATFORM_ROOT)/cnss_prealloc/$(WLAN_PLATFORM_TARGET)_gki_defconfig \
+	$(WLAN_PLATFORM_ROOT)/cnss_utils/$(WLAN_PLATFORM_TARGET)_gki_defconfig \
+	$(WLAN_PLATFORM_ROOT)/icnss2/$(WLAN_PLATFORM_TARGET)_gki_defconfig)
 
 
 ifeq ($(CONFIG_CNSS_OUT_OF_TREE),y)

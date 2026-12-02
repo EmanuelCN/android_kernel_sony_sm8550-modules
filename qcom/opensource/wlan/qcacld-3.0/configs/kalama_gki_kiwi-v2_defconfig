@@ -1,0 +1,31 @@
+# Kalama (SM8550) with KIWI v2 (WCN7850) over PCIe.
+#
+# Kalama uses the generic kiwi_v2 profile, like its 5.15 builds did;
+# default_defconfig keeps the Kalama specific settings. The other
+# *_gki_kiwi-v2 profiles describe other SoCs (sun: SMEM mailbox, SSR
+# driver dump, WALT CPU taken, two performance clusters).
+
+# Firmware, MAC and INI files live under wlan/qca_cld/kiwi_v2/
+CONFIG_MULTI_IF_NAME := kiwi_v2
+
+# /dev/wlan, driven by the Wi-Fi HAL (WIFI_DRIVER_STATE_CTRL_PARAM)
+CONFIG_WLAN_CTRL_NAME := wlan
+
+# PCIe runtime PM, as on the Kalama 5.15 builds
+CONFIG_BUS_AUTO_SUSPEND := y
+
+include $(WLAN_ROOT)/configs/kiwi_v2_defconfig
+
+# default_defconfig still sets these without the CONFIG_ prefix that the
+# Kbuild tests now; the 5.15 builds and the sun profile have both.
+# PANIC_ON_BUG and WLAN_WARN_ON_ASSERT stay off, as there.
+CONFIG_WLAN_OPEN_SOURCE := $(WLAN_OPEN_SOURCE)
+CONFIG_ENABLE_CE4_COMP_DISABLE_HTT_HTC_MISC_LIST := $(ENABLE_CE4_COMP_DISABLE_HTT_HTC_MISC_LIST)
+
+# IPA offload with the optional Wi-Fi datapath and SMMU S1 translation:
+# the Kalama block of the 5.15 kiwi_v2_defconfig, which this tree only
+# keeps for Pineapple.
+CONFIG_IPA_OPT_WIFI_DP := y
+CONFIG_IPA_OFFLOAD := y
+CONFIG_ENABLE_SMMU_S1_TRANSLATION := y
+CONFIG_SMMU_S1_UNMAP := y

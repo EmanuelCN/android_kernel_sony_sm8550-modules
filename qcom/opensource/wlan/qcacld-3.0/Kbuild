@@ -47,11 +47,18 @@ endif
 endif
 
 WLAN_PLATFORM_ROOT := $(WLAN_ROOT)/../platform
+ifeq ($(CONFIG_ARCH_KALAMA), y)
+# Kalama: the platform drivers are built from their Kalama defconfigs
+WLAN_PLATFORM_TARGET := kalama
+override CONFIG_QCA_CLD_WLAN_PROFILE := kalama_gki_$(subst _,-,$(WLAN_PROFILE))
+else
+WLAN_PLATFORM_TARGET := sun
+endif
 include \
-	$(WLAN_PLATFORM_ROOT)/cnss2/sun_gki_defconfig \
-	$(WLAN_PLATFORM_ROOT)/cnss_genl/sun_gki_defconfig \
-	$(WLAN_PLATFORM_ROOT)/cnss_prealloc/sun_gki_defconfig \
-	$(WLAN_PLATFORM_ROOT)/cnss_utils/sun_gki_defconfig \
+	$(WLAN_PLATFORM_ROOT)/cnss2/$(WLAN_PLATFORM_TARGET)_gki_defconfig \
+	$(WLAN_PLATFORM_ROOT)/cnss_genl/$(WLAN_PLATFORM_TARGET)_gki_defconfig \
+	$(WLAN_PLATFORM_ROOT)/cnss_prealloc/$(WLAN_PLATFORM_TARGET)_gki_defconfig \
+	$(WLAN_PLATFORM_ROOT)/cnss_utils/$(WLAN_PLATFORM_TARGET)_gki_defconfig \
 
 include $(WLAN_ROOT)/configs/$(CONFIG_QCA_CLD_WLAN_PROFILE)_defconfig
 

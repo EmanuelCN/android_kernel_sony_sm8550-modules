@@ -41,9 +41,14 @@ ccflags-y += -DCONFIG_SYNX_SUN=1
 ccflags-y += -DCONFIG_QTI_HW_FENCE=1
 endif
 
+# Kalama has the global synx driver (v1) in the kernel instead
+# (CONFIG_MSM_GLOBAL_SYNX): its userspace and DSP firmware use the v1
+# interface, and both drivers provide synx-driver.ko with the same API.
+ifeq ($(CONFIG_MSM_GLOBAL_SYNX),)
 obj-m += synx-driver.o
 obj-m += synx/ipclite.o
 synx-driver-objs := synx/synx.o synx/synx_global.o synx/synx_util.o synx/synx_debugfs.o \
 			synx/synx_compat.o
 synx-driver-$(CONFIG_DEBUG_FS) += synx/synx_debugfs_util.o
 obj-m += synx/test/ipclite_test.o
+endif

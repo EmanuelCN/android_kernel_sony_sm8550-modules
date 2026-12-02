@@ -996,6 +996,17 @@ static inline void cam_ife_mgr_free_cdm_cmd(
 	*cdm_cmd = NULL;
 }
 
+/*
+ * struct cam_isp_query_cap_cmd as seen by userspace built before
+ * CAM_ISP_HW_MAX grew from 8 to 9 (216 bytes instead of 240), such as the
+ * Kalama camera stack. At most four dev_caps entries are ever filled in
+ * (IFE, IFE lite, CSID and CSID lite), so the reply fits both layouts.
+ */
+#define CAM_ISP_QUERY_CAP_LEGACY_NUM_DEV 8
+#define CAM_ISP_QUERY_CAP_LEGACY_SIZE \
+	(offsetof(struct cam_isp_query_cap_cmd, dev_caps) + \
+	CAM_ISP_QUERY_CAP_LEGACY_NUM_DEV * sizeof(struct cam_isp_dev_cap_info))
+
 static int cam_ife_mgr_get_hw_caps(void *hw_mgr_priv, void *hw_caps_args)
 {
 	int rc = 0;
@@ -1011,16 +1022,18 @@ static int cam_ife_mgr_get_hw_caps(void *hw_mgr_priv, void *hw_caps_args)
 
 	CAM_DBG(CAM_ISP, "enter");
 
-	if (sizeof(struct cam_isp_query_cap_cmd) != query->size) {
+	if ((sizeof(struct cam_isp_query_cap_cmd) != query->size) &&
+		(CAM_ISP_QUERY_CAP_LEGACY_SIZE != query->size)) {
 		CAM_ERR(CAM_ISP,
 			"Input query cap size:%u does not match expected query cap size: %u",
 			query->size, sizeof(struct cam_isp_query_cap_cmd));
 		return -EFAULT;
 	}
 
+	memset(&query_isp, 0, sizeof(query_isp));
 	if (copy_from_user(&query_isp,
 		u64_to_user_ptr(query->caps_handle),
-		sizeof(struct cam_isp_query_cap_cmd))) {
+		query->size)) {
 		rc = -EFAULT;
 		return rc;
 	}
@@ -1126,7 +1139,7 @@ static int cam_ife_mgr_get_hw_caps(void *hw_mgr_priv, void *hw_caps_args)
 	}
 
 	if (copy_to_user(u64_to_user_ptr(query->caps_handle),
-		&query_isp, sizeof(struct cam_isp_query_cap_cmd)))
+		&query_isp, query->size))
 		rc = -EFAULT;
 
 	CAM_DBG(CAM_ISP, "exit rc :%d", rc);

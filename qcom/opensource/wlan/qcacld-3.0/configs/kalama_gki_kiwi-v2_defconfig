@@ -3,7 +3,7 @@
 # Kalama uses the generic kiwi_v2 profile, like its 5.15 builds did;
 # default_defconfig keeps the Kalama specific settings. The other
 # *_gki_kiwi-v2 profiles describe other SoCs (sun: SMEM mailbox, SSR
-# driver dump, WALT CPU taken, two performance clusters).
+# driver dump, two performance clusters).
 
 # Firmware, MAC and INI files live under wlan/qca_cld/kiwi_v2/
 CONFIG_MULTI_IF_NAME := kiwi_v2

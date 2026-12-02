@@ -91,6 +91,9 @@ ccflags-y += \
 		-I$(KGSL_PATH)/../synx-kernel/include/uapi/synx/media \
 		-I$(KGSL_PATH)/../synx-kernel/msm/synx
 
+# msm_hw_fence.h, which kgsl_sync.c uses unless KGSL uses synx fences
+ccflags-y += -I$(KGSL_PATH)/../mm-drivers/hw_fence/include
+
 obj-$(CONFIG_QCOM_KGSL) += msm_kgsl.o
 
 msm_kgsl-y = \

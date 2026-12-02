@@ -457,16 +457,10 @@ static int msm_cvp_populate_bus(struct device *dev,
 		goto err_bus;
 	}
 
-	rc = of_property_read_u32(dev->of_node, "qcom,bus-master",
-			&bus->master);
-	if (rc) {
-		dprintk(CVP_ERR, "'qcom,bus-master' not found in node\n");
-		goto err_bus;
-	}
-
-	rc = of_property_read_u32(dev->of_node, "qcom,bus-slave", &bus->slave);
-	if (rc) {
-		dprintk(CVP_ERR, "'qcom,bus-slave' not found in node\n");
+	/* the path itself is looked up by name in "interconnects" */
+	if (!of_property_present(dev->of_node, "interconnects")) {
+		dprintk(CVP_ERR, "'interconnects' not found in node\n");
+		rc = -EINVAL;
 		goto err_bus;
 	}
 
@@ -497,8 +491,8 @@ static int msm_cvp_populate_bus(struct device *dev,
 
 	buses->count++;
 	bus->dev = dev;
-	dprintk(CVP_CORE, "Found bus %s [%d->%d] with governor %s\n",
-			bus->name, bus->master, bus->slave, bus->governor);
+	dprintk(CVP_CORE, "Found bus %s with governor %s\n",
+			bus->name, bus->governor);
 err_bus:
 	return rc;
 }
@@ -921,7 +915,7 @@ static int msm_cvp_setup_context_bank(struct msm_cvp_platform_resources *res,
 		struct context_bank_info *cb, struct device *dev)
 {
 	int rc = 0;
-	struct bus_type *bus;
+	const struct bus_type *bus;
 
 	if (!dev || !cb || !res) {
 		dprintk(CVP_ERR,

@@ -317,7 +317,7 @@ static void msm_cvp_cleanup_instance(struct msm_cvp_inst *inst)
 	}
 	inst = cvp_get_inst_validate(core, inst);
 	if (!inst) {
-		dprintk(CVP_ERR, "%s has a invalid session %llx\n",
+		dprintk(CVP_ERR, "%s has a invalid session %pK\n",
 			__func__, inst);
 		return;
 	}

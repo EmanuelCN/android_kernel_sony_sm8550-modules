@@ -20,7 +20,7 @@
 #define CLEAR_USE_BITMAP(idx, inst) \
 	do { \
 		clear_bit(idx, &inst->dma_cache.usage_bitmap); \
-		dprintk(CVP_MEM, "clear %x bit %d dma_cache bitmap 0x%llx\n", \
+		dprintk(CVP_MEM, "clear %x bit %d dma_cache bitmap 0x%lx\n", \
 			inst->sess_id, smem->bitmap_index, \
 			inst->dma_cache.usage_bitmap); \
 	} while (0)
@@ -28,7 +28,7 @@
 #define SET_USE_BITMAP(idx, inst) \
 	do { \
 		set_bit(idx, &inst->dma_cache.usage_bitmap); \
-		dprintk(CVP_MEM, "Set %x bit %d dma_cache bitmap 0x%llx\n", \
+		dprintk(CVP_MEM, "Set %x bit %d dma_cache bitmap 0x%lx\n", \
 			inst->sess_id, idx, \
 			inst->dma_cache.usage_bitmap); \
 	} while (0)
@@ -50,7 +50,7 @@ int print_smem(u32 tag, const char *str, struct msm_cvp_inst *inst,
 		return 0;
 
 	if (!inst || !smem) {
-		dprintk(CVP_ERR, "Invalid inst 0x%llx or smem 0x%llx\n",
+		dprintk(CVP_ERR, "Invalid inst %pK or smem %pK\n",
 				inst, smem);
 		return -EINVAL;
 	}
@@ -62,12 +62,12 @@ int print_smem(u32 tag, const char *str, struct msm_cvp_inst *inst,
 
 		if (!atomic_read(&smem->refcount))
 			dprintk(tag,
-				" UNUSED mapping %s: 0x%llx %s size %d iova %#x idx %d pkt_type %s buf_idx %#x fd %d",
+				" UNUSED mapping %s: %pK %s size %d iova %#x idx %d pkt_type %s buf_idx %#x fd %d",
 				str, smem->dma_buf, smem->dma_buf->name,
 				smem->size, smem->device_addr, smem->bitmap_index, name, smem->buf_idx, smem->fd);
 		else
 			dprintk(tag,
-				"%s: %x : 0x%llx %s size %d flags %#x iova %#x idx %d ref %d pkt_type %s buf_idx %#x fd %d",
+				"%s: %x : %pK %s size %d flags %#x iova %#x idx %d ref %d pkt_type %s buf_idx %#x fd %d",
 				str, inst->sess_id, smem->dma_buf, smem->dma_buf->name,
 				smem->size, smem->flags, smem->device_addr,
 				smem->bitmap_index, atomic_read(&smem->refcount),
@@ -84,13 +84,13 @@ static void print_internal_buffer(u32 tag, const char *str,
 
 	if (cbuf->smem->dma_buf) {
 		dprintk(tag,
-		"%s: %x : fd %d off %d 0x%llx %s size %d iova %#x",
+		"%s: %x : fd %d off %d %pK %s size %d iova %#x",
 		str, inst->sess_id, cbuf->fd,
 		cbuf->offset, cbuf->smem->dma_buf, cbuf->smem->dma_buf->name,
 		cbuf->size, cbuf->smem->device_addr);
 	} else {
 		dprintk(tag,
-		"%s: %x : idx %2d fd %d off %d size %d iova %#x",
+		"%s: %x : fd %d off %d size %d iova %#x",
 		str, inst->sess_id, cbuf->fd,
 		cbuf->offset, cbuf->size, cbuf->smem->device_addr);
 	}
@@ -101,7 +101,7 @@ void print_cvp_buffer(u32 tag, const char *str, struct msm_cvp_inst *inst,
 {
 	if (!inst || !cbuf) {
 		dprintk(CVP_ERR,
-			"%s Invalid params inst %pK, cbuf %pK\n", inst, cbuf);
+			"%s Invalid params inst %pK, cbuf %pK\n", __func__, inst, cbuf);
 		return;
 	}
 
@@ -242,7 +242,7 @@ loop:
 		 */
 		if (file->f_mode & mask)
 			file = NULL;
-		else if (!get_file_rcu_many(file, refs))
+		else if (!get_file_rcu(file))
 			goto loop;
 	}
 	rcu_read_unlock();
@@ -291,7 +291,7 @@ int msm_cvp_map_buf_dsp(struct msm_cvp_inst *inst, struct eva_kmd_buffer *buf)
 		goto exit;
 	}
 
-	dprintk(CVP_MEM, "dma_buf from internal %llu\n", dma_buf);
+	dprintk(CVP_MEM, "dma_buf from internal %pK\n", dma_buf);
 
 	cbuf = cvp_kmem_cache_zalloc(&cvp_driver->buf_cache, GFP_KERNEL);
 	if (!cbuf) {
@@ -310,7 +310,7 @@ int msm_cvp_map_buf_dsp(struct msm_cvp_inst *inst, struct eva_kmd_buffer *buf)
 	smem->pkt_type = 0;
 	smem->buf_idx = 0;
 	smem->fd = buf->fd;
-	dprintk(CVP_MEM, "%s: dma_buf = %llx\n", __func__, dma_buf);
+	dprintk(CVP_MEM, "%s: dma_buf = %pK\n", __func__, dma_buf);
 	rc = msm_cvp_map_smem(inst, smem, "map dsp");
 	if (rc) {
 		print_client_buffer(CVP_ERR, "map failed", inst, buf);
@@ -470,7 +470,7 @@ int msm_cvp_map_buf_wncc(struct msm_cvp_inst *inst,
 	smem->pkt_type = 0;
 	smem->buf_idx = 0;
 	smem->fd = buf->fd;
-	dprintk(CVP_MEM, "%s: dma_buf = %llx", __func__, dma_buf);
+	dprintk(CVP_MEM, "%s: dma_buf = %pK", __func__, dma_buf);
 	rc = msm_cvp_map_smem(inst, smem, "map wncc");
 	if (rc) {
 		dprintk(CVP_ERR, "%s: map failed", __func__);
@@ -683,7 +683,7 @@ static void _wncc_print_cvpwnccbufs_table(struct msm_cvp_inst* inst)
 		return;
 	}
 
-	dprintk(CVP_DBG, "%s: wncc buffer table:");
+	dprintk(CVP_DBG, "%s: wncc buffer table:", __func__);
 	for (i = 0; i < EVA_KMD_WNCC_MAX_SRC_BUFS &&
 		entries < inst->cvpwnccbufs_num; i++) {
 		if (inst->cvpwnccbufs_table[i].iova != 0) {
@@ -840,7 +840,7 @@ static int _wncc_map_metadata_bufs(struct eva_kmd_hfi_packet* in_pkt,
 	int rc = 0, i;
 	struct cvp_buf_type* wncc_metadata_bufs;
 	struct dma_buf* dmabuf;
-	struct dma_buf_map map;
+	struct iosys_map map;
 	__u32 num_layers;
 
 	if (!in_pkt || !wncc_metadata || !wncc_oob) {
@@ -887,7 +887,7 @@ static int _wncc_map_metadata_bufs(struct eva_kmd_hfi_packet* in_pkt,
 			break;
 		}
 
-		rc = dma_buf_vmap(dmabuf, &map);
+		rc = dma_buf_vmap_unlocked(dmabuf, &map);
 		if (rc) {
 			dprintk(CVP_ERR,
 				"%s: dma_buf_vmap() failed for "
@@ -917,7 +917,7 @@ static int _wncc_unmap_metadata_bufs(struct eva_kmd_hfi_packet* in_pkt,
 	int rc = 0, i;
 	struct cvp_buf_type* wncc_metadata_bufs;
 	struct dma_buf* dmabuf;
-	struct dma_buf_map map;
+	struct iosys_map map;
 	__u32 num_layers;
 
 	if (!in_pkt || !wncc_metadata || !wncc_oob) {
@@ -948,8 +948,8 @@ static int _wncc_unmap_metadata_bufs(struct eva_kmd_hfi_packet* in_pkt,
 			break;
 		}
 
-		dma_buf_map_set_vaddr(&map, wncc_metadata[i]);
-		dma_buf_vunmap(dmabuf, &map);
+		iosys_map_set_vaddr(&map, wncc_metadata[i]);
+		dma_buf_vunmap_unlocked(dmabuf, &map);
 		wncc_metadata[i] = NULL;
 
 		rc = dma_buf_end_cpu_access(dmabuf, DMA_TO_DEVICE);
@@ -1118,7 +1118,7 @@ void msm_cvp_cache_operations(struct msm_cvp_smem *smem, u32 type,
 	}
 
 	dprintk(CVP_MEM,
-		"%s: cache operation enabled for dma_buf: %llx, cache_op: %d, offset: %d, size: %d\n",
+		"%s: cache operation enabled for dma_buf: %pK, cache_op: %d, offset: %d, size: %d\n",
 		__func__, smem->dma_buf, cache_op, offset, size);
 	msm_cvp_smem_cache_operations(smem->dma_buf, cache_op, offset, size);
 }
@@ -1218,7 +1218,7 @@ static int msm_cvp_session_add_smem(struct msm_cvp_inst *inst,
 			dprintk(CVP_WARN,
 				"%s: reached limit, fallback to buf mapping list\n", __func__);
 			dprintk(CVP_WARN,
-				"%s: fd %d, dma_buf %#llx, smem->refcount %d\n",
+				"%s: fd %d, dma_buf %pK, smem->refcount %d\n",
 				__func__, smem->fd, smem->dma_buf, atomic_read(&smem->refcount));
 			mutex_unlock(&inst->dma_cache.lock);
 			return -ENOMEM;
@@ -1228,7 +1228,7 @@ static int msm_cvp_session_add_smem(struct msm_cvp_inst *inst,
 	atomic_inc(&smem->refcount);
 	mutex_unlock(&inst->dma_cache.lock);
 	dprintk(CVP_MEM, "%s: Added entry %d into cache\n", __func__, i);
-	dprintk(CVP_MEM, "%s: fd %d, dma_buf %#llx, smem->refcount %d\n",
+	dprintk(CVP_MEM, "%s: fd %d, dma_buf %pK, smem->refcount %d\n",
 		__func__, smem->fd, smem->dma_buf, atomic_read(&smem->refcount));
 
 	return 0;
@@ -1293,7 +1293,7 @@ static struct msm_cvp_smem *msm_cvp_session_get_smem(struct msm_cvp_inst *inst,
 			goto exit;
 		if (!IS_CVP_BUF_VALID(buf, smem)) {
 			dprintk(CVP_ERR,
-				"%s: invalid buf %d %d fd %d dma 0x%llx %s %d type %#x\n",
+				"%s: invalid buf %d %d fd %d dma %pK %s %zu type %#x\n",
 				__func__, buf->offset, buf->size, buf->fd,
 				dma_buf, dma_buf->name, dma_buf->size, pkt_type);
 			goto exit2;
@@ -1355,7 +1355,7 @@ static int msm_cvp_unmap_user_persist_buf(struct msm_cvp_inst *inst,
 			if (atomic_dec_and_test(&smem->refcount)) {
 				*iova = smem->device_addr;
 				dprintk(CVP_MEM,
-					"Unmap persist fd %d, dma_buf %#llx iova %#x\n",
+					"Unmap persist fd %d, dma_buf %pK iova %#x\n",
 					pbuf->fd, smem->dma_buf, *iova);
 				list_del(&pbuf->list);
 
@@ -1382,7 +1382,7 @@ static int msm_cvp_unmap_user_persist_buf(struct msm_cvp_inst *inst,
 				return 0;
 			}
 			dprintk(CVP_INFO, "%s - pbuf in use, smem refcount: %d",
-					__func__, pbuf->smem->refcount);
+					__func__, atomic_read(&pbuf->smem->refcount));
 			mutex_unlock(&inst->dma_cache.lock);
 			mutex_unlock(&inst->persistbufs.lock);
 			dma_buf_put(dma_buf);
@@ -1427,7 +1427,7 @@ static u32 msm_cvp_map_user_persist_buf(struct msm_cvp_inst *inst,
 			atomic_inc(&pbuf->smem->refcount);
 			dma_buf_put(dma_buf);
 			dprintk(CVP_MEM,
-				"map persist Reuse fd %d, dma_buf %#llx\n",
+				"map persist Reuse fd %d, dma_buf %pK\n",
 				pbuf->fd, pbuf->smem->dma_buf);
 			return iova;
 		}

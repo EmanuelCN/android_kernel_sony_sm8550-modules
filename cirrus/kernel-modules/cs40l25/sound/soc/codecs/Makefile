@@ -11,4 +11,4 @@ KBUILD_OPTIONS += CONFIG_SND_SOC_CS40L2X=m \
 KBUILD_EXTRA_SYMBOLS := $(M)/../../../drivers/misc/Module.symvers
 
 modules modules_install clean:
-	$(MAKE) -C $(KERNEL_SRC) M=$(M) $(KBUILD_OPTIONS) $(KBUILD_EXTRA_SYMBOLS) W=1 $(@)
+	$(MAKE) -C $(KERNEL_SRC) M=$(M) $(KBUILD_OPTIONS) $(KBUILD_EXTRA_SYMBOLS) $(@)

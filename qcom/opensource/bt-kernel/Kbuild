@@ -11,6 +11,8 @@ ifeq ($(CONFIG_ARCH_KALAMA), y)
 export CONFIG_MSM_BT_POWER := m
 export CONFIG_BTFM_SLIM := m
 export CONFIG_I2C_RTC6226_QCA := m
+# The Kalama BT HAL reads BT_CMD_GETVAL_POWER_SRCS in the 5.15 layout
+export CONFIG_BT_LEGACY_POWER_SRCS := y
 endif
 
 ifeq ($(CONFIG_MSM_BT_POWER),m)
@@ -39,6 +41,10 @@ endif
 
 ifeq ($(CONFIG_FMD_ENABLE), y)
 KBUILD_CPPFLAGS += -DCONFIG_FMD_ENABLE
+endif
+
+ifeq ($(CONFIG_BT_LEGACY_POWER_SRCS), y)
+KBUILD_CPPFLAGS += -DCONFIG_BT_LEGACY_POWER_SRCS
 endif
 
 obj-$(CONFIG_MSM_BT_POWER) += pwr/

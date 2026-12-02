@@ -425,6 +425,51 @@ static struct {
 	int uwb_state[BT_POWER_SRC_SIZE];
 } power_src;
 
+#ifdef CONFIG_BT_LEGACY_POWER_SRCS
+/*
+ * BT_CMD_GETVAL_POWER_SRCS as the 5.15 driver answered it, which is what
+ * the Kalama BT HAL reads into a 32 entry array: one state per power
+ * source, in this order, without the ANT and WLAN AON LDOs.
+ */
+static const u8 legacy_power_src_pos[] = {
+	BT_RESET_GPIO, BT_SW_CTRL_GPIO,
+	BT_VDD_AON_LDO, BT_VDD_DIG_LDO, BT_VDD_RFA1_LDO, BT_VDD_RFA2_LDO,
+	BT_VDD_ASD_LDO, BT_VDD_XTAL_LDO, BT_VDD_PA_LDO, BT_VDD_CORE_LDO,
+	BT_VDD_IO_LDO, BT_VDD_LDO, BT_VDD_RFA_0p8, BT_VDD_RFACMN,
+	BT_RESET_GPIO_CURRENT, BT_SW_CTRL_GPIO_CURRENT,
+	BT_VDD_AON_LDO_CURRENT, BT_VDD_DIG_LDO_CURRENT,
+	BT_VDD_RFA1_LDO_CURRENT, BT_VDD_RFA2_LDO_CURRENT,
+	BT_VDD_ASD_LDO_CURRENT, BT_VDD_XTAL_LDO_CURRENT,
+	BT_VDD_PA_LDO_CURRENT, BT_VDD_CORE_LDO_CURRENT,
+	BT_VDD_IO_LDO_CURRENT, BT_VDD_LDO_CURRENT,
+	BT_VDD_RFA_0p8_CURRENT, BT_VDD_RFACMN_CURRENT,
+	BT_VDD_IPA_2p2, BT_VDD_IPA_2p2_CURRENT,
+	BT_VDD_SMPS, BT_VDD_SMPS_CURRENT,
+};
+static_assert(ARRAY_SIZE(legacy_power_src_pos) == 32);
+
+static int btpower_get_legacy_power_srcs(int __user *arg)
+{
+	int state[ARRAY_SIZE(legacy_power_src_pos)];
+	int i, bt, platform;
+
+	/*
+	 * The states are kept per client now. Report each source from the
+	 * client that read it; Kalama has no UWB client.
+	 */
+	for (i = 0; i < ARRAY_SIZE(legacy_power_src_pos); i++) {
+		bt = power_src.bt_state[legacy_power_src_pos[i]];
+		platform = power_src.platform_state[legacy_power_src_pos[i]];
+		if (bt >= 0 || (bt == DEFAULT_INVALID_VALUE && platform < 0))
+			state[i] = bt;
+		else
+			state[i] = platform;
+	}
+
+	return copy_to_user(arg, state, sizeof(state)) ? -EFAULT : 0;
+}
+#endif /* CONFIG_BT_LEGACY_POWER_SRCS */
+
 struct Crash_struct {
 //	char SubSystem[10];
 	char PrimaryReason[50];
@@ -2976,10 +3021,16 @@ static long bt_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	case BT_CMD_GETVAL_POWER_SRCS:
 		pr_info("BT_CMD_GETVAL_POWER_SRCS\n");
 		log_power_src_val();
+#ifdef CONFIG_BT_LEGACY_POWER_SRCS
+		ret = btpower_get_legacy_power_srcs((int __user *)arg);
+		if (ret)
+			pr_err("%s: copy to user failed\n", __func__);
+#else
 		if (copy_to_user((void __user *)arg, &power_src, sizeof(power_src))) {
 			pr_err("%s: copy to user failed\n", __func__);
 			ret = -EFAULT;
 		}
+#endif
 		break;
 	case BT_CMD_SET_IPA_TCS_INFO:
 		pr_info("%s: BT_CMD_SET_IPA_TCS_INFO\n", __func__);

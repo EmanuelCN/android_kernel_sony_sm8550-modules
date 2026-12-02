@@ -1,1 +1,6 @@
-obj-m := msm_video/ video/
+obj-m := msm_video/
+
+# Kalama is only supported by the msm_vidc platform data of msm_video
+ifneq ($(CONFIG_ARCH_KALAMA), y)
+obj-m += video/
+endif

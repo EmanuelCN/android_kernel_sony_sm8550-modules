@@ -33,6 +33,10 @@
 #include "msm_vidc_pineapple.h"
 #include "msm_vidc_iris33.h"
 #endif
+#if defined(CONFIG_MSM_VIDC_KALAMA)
+#include "msm_vidc_kalama.h"
+#include "msm_vidc_iris3.h"
+#endif
 
 #define CAP_TO_8BIT_QP(a) {          \
 	if ((a) < MIN_QP_8BIT)                 \
@@ -205,6 +209,18 @@ static struct v4l2_m2m_ops msm_v4l2_m2m_ops = {
 };
 
 static const struct msm_vidc_compat_handle compat_handle[] = {
+#if defined(CONFIG_MSM_VIDC_KALAMA)
+	{
+		.compat                     = "qcom,sm8550-vidc",
+		.init_platform              = msm_vidc_init_platform_kalama,
+		.init_iris                  = msm_vidc_init_iris3,
+	},
+	{
+		.compat                     = "qcom,sm8550-vidc-v2",
+		.init_platform              = msm_vidc_init_platform_kalama,
+		.init_iris                  = msm_vidc_init_iris3,
+	},
+#endif
 #if defined(CONFIG_MSM_VIDC_PINEAPPLE)
 	{
 		.compat                     = "qcom,sm8650-vidc",

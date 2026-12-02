@@ -501,7 +501,7 @@ static void somc_bcext_offchg_termination_work(struct work_struct *work)
 	input_sync(bcext_dev->unplug_key);
 }
 
-static ssize_t ets_mode_en_store(struct class *c, struct class_attribute *attr,
+static ssize_t ets_mode_en_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -516,7 +516,7 @@ static ssize_t ets_mode_en_store(struct class *c, struct class_attribute *attr,
 
 	return count;
 }
-static ssize_t ets_mode_en_show(struct class *c, struct class_attribute *attr,
+static ssize_t ets_mode_en_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -530,7 +530,7 @@ static ssize_t ets_mode_en_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(ets_mode_en);
 
-static ssize_t batt_id_show(struct class *c, struct class_attribute *attr,
+static ssize_t batt_id_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -543,8 +543,8 @@ static ssize_t batt_id_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(batt_id);
 
-static ssize_t usb_input_suspend_store(struct class *c,
-		struct class_attribute *attr, const char *buf, size_t count)
+static ssize_t usb_input_suspend_store(const struct class *c,
+		const struct class_attribute *attr, const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -568,8 +568,8 @@ static ssize_t usb_input_suspend_store(struct class *c,
 
 	return count;
 }
-static ssize_t usb_input_suspend_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t usb_input_suspend_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -585,8 +585,8 @@ static ssize_t usb_input_suspend_show(struct class *c,
 }
 static CLASS_ATTR_RW(usb_input_suspend);
 
-static ssize_t batt_aging_level_store(struct class *c,
-						struct class_attribute *attr,
+static ssize_t batt_aging_level_store(const struct class *c,
+						const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -602,8 +602,8 @@ static ssize_t batt_aging_level_store(struct class *c,
 	return count;
 
 }
-static ssize_t batt_aging_level_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t batt_aging_level_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -616,8 +616,8 @@ static ssize_t batt_aging_level_show(struct class *c,
 }
 static CLASS_ATTR_RW(batt_aging_level);
 
-static ssize_t real_nom_cap_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t real_nom_cap_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -630,8 +630,8 @@ static ssize_t real_nom_cap_show(struct class *c,
 }
 static CLASS_ATTR_RO(real_nom_cap);
 
-static ssize_t wls_fw_update_store(struct class *c,
-						struct class_attribute *attr,
+static ssize_t wls_fw_update_store(const struct class *c,
+						const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -646,7 +646,7 @@ static ssize_t wls_fw_update_store(struct class *c,
 
 	return count;
 }
-static ssize_t wls_fw_update_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_fw_update_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -660,7 +660,7 @@ static ssize_t wls_fw_update_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(wls_fw_update);
 
-static ssize_t wls_int_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_int_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -673,7 +673,7 @@ static ssize_t wls_int_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(wls_int);
 
-static ssize_t wls_en_store(struct class *c, struct class_attribute *attr,
+static ssize_t wls_en_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -687,7 +687,7 @@ static ssize_t wls_en_store(struct class *c, struct class_attribute *attr,
 
 	return count;
 }
-static ssize_t wls_en_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_en_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -700,7 +700,7 @@ static ssize_t wls_en_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(wls_en);
 
-static ssize_t wls_iout_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_iout_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -713,7 +713,7 @@ static ssize_t wls_iout_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(wls_iout);
 
-static ssize_t wls_chip_id_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_chip_id_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -727,8 +727,8 @@ static ssize_t wls_chip_id_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(wls_chip_id);
 
-static ssize_t wls_guaranteed_pwr_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t wls_guaranteed_pwr_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -741,7 +741,7 @@ static ssize_t wls_guaranteed_pwr_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_guaranteed_pwr);
 
-static ssize_t wls_vrect_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_vrect_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -754,7 +754,7 @@ static ssize_t wls_vrect_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(wls_vrect);
 
-static ssize_t wls_vout_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_vout_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -767,8 +767,8 @@ static ssize_t wls_vout_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(wls_vout);
 
-static ssize_t wls_potential_pwr_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_potential_pwr_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -781,7 +781,7 @@ static ssize_t wls_potential_pwr_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_potential_pwr);
 
-static ssize_t wls_fw_rev_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_fw_rev_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -794,8 +794,8 @@ static ssize_t wls_fw_rev_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(wls_fw_rev);
 
-static ssize_t batt_soc_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t batt_soc_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -808,8 +808,8 @@ static ssize_t batt_soc_show(struct class *c,
 }
 static CLASS_ATTR_RO(batt_soc);
 
-static ssize_t monotonic_soc_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t monotonic_soc_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -822,8 +822,8 @@ static ssize_t monotonic_soc_show(struct class *c,
 }
 static CLASS_ATTR_RO(monotonic_soc);
 
-static ssize_t system_soc_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t system_soc_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -836,7 +836,7 @@ static ssize_t system_soc_show(struct class *c,
 }
 static CLASS_ATTR_RO(system_soc);
 
-static ssize_t wls_tx_ssp_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_tx_ssp_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -849,7 +849,7 @@ static ssize_t wls_tx_ssp_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(wls_tx_ssp);
 
-static ssize_t wls_tx_dc_pwr_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_tx_dc_pwr_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -863,7 +863,7 @@ static ssize_t wls_tx_dc_pwr_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(wls_tx_dc_pwr);
 
-static ssize_t wls_tx_iin_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_tx_iin_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -876,8 +876,8 @@ static ssize_t wls_tx_iin_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(wls_tx_iin);
 
-static ssize_t wls_cmd_reg_addr_store(struct class *c,
-						struct class_attribute *attr,
+static ssize_t wls_cmd_reg_addr_store(const struct class *c,
+						const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -892,8 +892,8 @@ static ssize_t wls_cmd_reg_addr_store(struct class *c,
 
 	return count;
 }
-static ssize_t wls_cmd_reg_addr_show(struct class *c,
-						struct class_attribute *attr,
+static ssize_t wls_cmd_reg_addr_show(const struct class *c,
+						const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -907,8 +907,8 @@ static ssize_t wls_cmd_reg_addr_show(struct class *c,
 }
 static CLASS_ATTR_RW(wls_cmd_reg_addr);
 
-static ssize_t wls_cmd_reg_data_store(struct class *c,
-						struct class_attribute *attr,
+static ssize_t wls_cmd_reg_data_store(const struct class *c,
+						const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -923,8 +923,8 @@ static ssize_t wls_cmd_reg_data_store(struct class *c,
 
 	return count;
 }
-static ssize_t wls_cmd_reg_data_show(struct class *c,
-						struct class_attribute *attr,
+static ssize_t wls_cmd_reg_data_show(const struct class *c,
+						const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -938,8 +938,8 @@ static ssize_t wls_cmd_reg_data_show(struct class *c,
 }
 static CLASS_ATTR_RW(wls_cmd_reg_data);
 
-static ssize_t wls_negotiated_pwr_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_negotiated_pwr_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -952,8 +952,8 @@ static ssize_t wls_negotiated_pwr_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_negotiated_pwr);
 
-static ssize_t wls_status_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t wls_status_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -996,8 +996,8 @@ static ssize_t wls_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_status);
 
-static ssize_t wls_type_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_type_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1031,8 +1031,8 @@ static ssize_t wls_type_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_type);
 
-static ssize_t wls_mfr_code_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_mfr_code_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1045,8 +1045,8 @@ static ssize_t wls_mfr_code_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_mfr_code);
 
-static ssize_t wls_ping_freq_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_ping_freq_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1059,8 +1059,8 @@ static ssize_t wls_ping_freq_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_ping_freq);
 
-static ssize_t wls_op_freq_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_op_freq_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1073,8 +1073,8 @@ static ssize_t wls_op_freq_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_op_freq);
 
-static ssize_t wls_sig_str_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_sig_str_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1087,8 +1087,8 @@ static ssize_t wls_sig_str_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_sig_str);
 
-static ssize_t wls_rpp_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_rpp_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1101,8 +1101,8 @@ static ssize_t wls_rpp_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_rpp);
 
-static ssize_t wls_current_icl_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_current_icl_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1115,8 +1115,8 @@ static ssize_t wls_current_icl_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_current_icl);
 
-static ssize_t wls_target_icl_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_target_icl_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1129,8 +1129,8 @@ static ssize_t wls_target_icl_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_target_icl);
 
-static ssize_t wls_current_vout_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_current_vout_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1143,8 +1143,8 @@ static ssize_t wls_current_vout_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_current_vout);
 
-static ssize_t wls_target_vout_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_target_vout_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1157,8 +1157,8 @@ static ssize_t wls_target_vout_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_target_vout);
 
-static ssize_t wls_reg_sys_sts_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_reg_sys_sts_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1171,8 +1171,8 @@ static ssize_t wls_reg_sys_sts_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_reg_sys_sts);
 
-static ssize_t wls_cep_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_cep_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1185,8 +1185,8 @@ static ssize_t wls_cep_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_cep);
 
-static ssize_t wls_tx_notify_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_tx_notify_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1227,8 +1227,8 @@ static ssize_t wls_tx_notify_show(struct class *c,
 }
 static CLASS_ATTR_RO(wls_tx_notify);
 
-static ssize_t wls_monitor_for_debug_store(struct class *c,
-						struct class_attribute *attr,
+static ssize_t wls_monitor_for_debug_store(const struct class *c,
+						const struct class_attribute *attr,
 						const char *buf,size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1242,8 +1242,8 @@ static ssize_t wls_monitor_for_debug_store(struct class *c,
 							(u32)monitor_for_debug);
 	return count;
 }
-static ssize_t wls_monitor_for_debug_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t wls_monitor_for_debug_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1256,7 +1256,7 @@ static ssize_t wls_monitor_for_debug_show(struct class *c,
 }
 static CLASS_ATTR_RW(wls_monitor_for_debug);
 
-static ssize_t wls_id_auth_show(struct class *c, struct class_attribute *attr,
+static ssize_t wls_id_auth_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1270,7 +1270,7 @@ static ssize_t wls_id_auth_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(wls_id_auth);
 
-static ssize_t usb2_ccstat_show(struct class *c, struct class_attribute *attr,
+static ssize_t usb2_ccstat_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1284,8 +1284,8 @@ static ssize_t usb2_ccstat_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(usb2_ccstat);
 
-static ssize_t usb2_nvm_write_show(struct class *c,
-					struct class_attribute *attr,char *buf)
+static ssize_t usb2_nvm_write_show(const struct class *c,
+					const struct class_attribute *attr,char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1298,8 +1298,8 @@ static ssize_t usb2_nvm_write_show(struct class *c,
 }
 static CLASS_ATTR_RO(usb2_nvm_write);
 
-static ssize_t lrc_input_suspend_store(struct class *c,
-		struct class_attribute *attr, const char *buf, size_t count)
+static ssize_t lrc_input_suspend_store(const struct class *c,
+		const struct class_attribute *attr, const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1323,8 +1323,8 @@ static ssize_t lrc_input_suspend_store(struct class *c,
 
 	return count;
 }
-static ssize_t lrc_input_suspend_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t lrc_input_suspend_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1339,8 +1339,8 @@ static ssize_t lrc_input_suspend_show(struct class *c,
 }
 static CLASS_ATTR_RW(lrc_input_suspend);
 
-static ssize_t lrc_charge_disable_store(struct class *c,
-		struct class_attribute *attr, const char *buf, size_t count)
+static ssize_t lrc_charge_disable_store(const struct class *c,
+		const struct class_attribute *attr, const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1364,8 +1364,8 @@ static ssize_t lrc_charge_disable_store(struct class *c,
 
 	return count;
 }
-static ssize_t lrc_charge_disable_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t lrc_charge_disable_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1380,8 +1380,8 @@ static ssize_t lrc_charge_disable_show(struct class *c,
 }
 static CLASS_ATTR_RW(lrc_charge_disable);
 
-static ssize_t smart_charging_activation_store(struct class *c,
-		struct class_attribute *attr, const char *buf, size_t count)
+static ssize_t smart_charging_activation_store(const struct class *c,
+		const struct class_attribute *attr, const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1399,8 +1399,8 @@ static ssize_t smart_charging_activation_store(struct class *c,
 
 	return count;
 }
-static ssize_t smart_charging_activation_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t smart_charging_activation_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1410,8 +1410,8 @@ static ssize_t smart_charging_activation_show(struct class *c,
 }
 static CLASS_ATTR_RW(smart_charging_activation);
 
-static ssize_t smart_charging_interruption_store(struct class *c,
-		struct class_attribute *attr, const char *buf, size_t count)
+static ssize_t smart_charging_interruption_store(const struct class *c,
+		const struct class_attribute *attr, const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1435,8 +1435,8 @@ static ssize_t smart_charging_interruption_store(struct class *c,
 
 	return count;
 }
-static ssize_t smart_charging_interruption_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t smart_charging_interruption_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1451,8 +1451,8 @@ static ssize_t smart_charging_interruption_show(struct class *c,
 }
 static CLASS_ATTR_RW(smart_charging_interruption);
 
-static ssize_t smart_charging_status_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t smart_charging_status_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1467,8 +1467,8 @@ static ssize_t smart_charging_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(smart_charging_status);
 
-static ssize_t bootup_shutdown_phase_store(struct class *c,
-		struct class_attribute *attr, const char *buf, size_t count)
+static ssize_t bootup_shutdown_phase_store(const struct class *c,
+		const struct class_attribute *attr, const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1478,8 +1478,8 @@ static ssize_t bootup_shutdown_phase_store(struct class *c,
 
 	return count;
 }
-static ssize_t bootup_shutdown_phase_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t bootup_shutdown_phase_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1489,8 +1489,8 @@ static ssize_t bootup_shutdown_phase_show(struct class *c,
 }
 static CLASS_ATTR_RW(bootup_shutdown_phase);
 
-static ssize_t system_temp_level_store(struct class *c,
-		struct class_attribute *attr, const char *buf, size_t count)
+static ssize_t system_temp_level_store(const struct class *c,
+		const struct class_attribute *attr, const char *buf, size_t count)
 {
 	struct power_supply *psy;
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1515,8 +1515,8 @@ static ssize_t system_temp_level_store(struct class *c,
 
 	return count;
 }
-static ssize_t system_temp_level_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t system_temp_level_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1525,15 +1525,15 @@ static ssize_t system_temp_level_show(struct class *c,
 }
 static CLASS_ATTR_RW(system_temp_level);
 
-static ssize_t system_temp_level_max_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t system_temp_level_max_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	return scnprintf(buf, PAGE_SIZE, "%d\n", MAX_THERM_LEVEL);
 }
 static CLASS_ATTR_RO(system_temp_level_max);
 
-static ssize_t usb_cc_open_status_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t usb_cc_open_status_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1546,7 +1546,7 @@ static ssize_t usb_cc_open_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(usb_cc_open_status);
 
-static ssize_t real_temp_store(struct class *c, struct class_attribute *attr,
+static ssize_t real_temp_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1561,7 +1561,7 @@ static ssize_t real_temp_store(struct class *c, struct class_attribute *attr,
 
 	return count;
 }
-static ssize_t real_temp_show(struct class *c, struct class_attribute *attr,
+static ssize_t real_temp_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1574,7 +1574,7 @@ static ssize_t real_temp_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(real_temp);
 
-static ssize_t batt_temp_show(struct class *c, struct class_attribute *attr,
+static ssize_t batt_temp_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1588,7 +1588,7 @@ static ssize_t batt_temp_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(batt_temp);
 
-static ssize_t typec_mode_show(struct class *c, struct class_attribute *attr,
+static ssize_t typec_mode_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1624,7 +1624,7 @@ static ssize_t typec_mode_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(typec_mode);
 
-static ssize_t vcell_max_show(struct class *c, struct class_attribute *attr,
+static ssize_t vcell_max_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1637,7 +1637,7 @@ static ssize_t vcell_max_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(vcell_max);
 
-static ssize_t product_code_show(struct class *c, struct class_attribute *attr,
+static ssize_t product_code_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1647,7 +1647,7 @@ static ssize_t product_code_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(product_code);
 
-static ssize_t sdm_therm_store(struct class *c, struct class_attribute *attr,
+static ssize_t sdm_therm_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1662,7 +1662,7 @@ static ssize_t sdm_therm_store(struct class *c, struct class_attribute *attr,
 
 	return count;
 }
-static ssize_t sdm_therm_show(struct class *c, struct class_attribute *attr,
+static ssize_t sdm_therm_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1672,7 +1672,7 @@ static ssize_t sdm_therm_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(sdm_therm);
 
-static ssize_t pdo1_show(struct class *c, struct class_attribute *attr,
+static ssize_t pdo1_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1685,7 +1685,7 @@ static ssize_t pdo1_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(pdo1);
 
-static ssize_t pdo2_show(struct class *c, struct class_attribute *attr,
+static ssize_t pdo2_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1698,7 +1698,7 @@ static ssize_t pdo2_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(pdo2);
 
-static ssize_t pdo3_show(struct class *c, struct class_attribute *attr,
+static ssize_t pdo3_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1711,7 +1711,7 @@ static ssize_t pdo3_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(pdo3);
 
-static ssize_t pdo4_show(struct class *c, struct class_attribute *attr,
+static ssize_t pdo4_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1724,7 +1724,7 @@ static ssize_t pdo4_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(pdo4);
 
-static ssize_t pdo5_show(struct class *c, struct class_attribute *attr,
+static ssize_t pdo5_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1737,7 +1737,7 @@ static ssize_t pdo5_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(pdo5);
 
-static ssize_t pdo6_show(struct class *c, struct class_attribute *attr,
+static ssize_t pdo6_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1750,7 +1750,7 @@ static ssize_t pdo6_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(pdo6);
 
-static ssize_t pdo7_show(struct class *c, struct class_attribute *attr,
+static ssize_t pdo7_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1763,7 +1763,7 @@ static ssize_t pdo7_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(pdo7);
 
-static ssize_t pdo_h_show(struct class *c, struct class_attribute *attr,
+static ssize_t pdo_h_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1839,7 +1839,7 @@ static ssize_t pdo_h_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(pdo_h);
 
-static ssize_t apsd_result_show(struct class *c, struct class_attribute *attr,
+static ssize_t apsd_result_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1853,8 +1853,8 @@ static ssize_t apsd_result_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(apsd_result);
 
-static ssize_t current_step_phase_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t current_step_phase_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1867,8 +1867,8 @@ static ssize_t current_step_phase_show(struct class *c,
 }
 static CLASS_ATTR_RO(current_step_phase);
 
-static ssize_t current_jeita_zone_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t current_jeita_zone_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1882,8 +1882,8 @@ static ssize_t current_jeita_zone_show(struct class *c,
 static CLASS_ATTR_RO(current_jeita_zone);
 
 #define BATT_CHG_STS_VALID 7
-static ssize_t battery_charger_status_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t battery_charger_status_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -1903,7 +1903,7 @@ static ssize_t battery_charger_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(battery_charger_status);
 
-static ssize_t d2cp_cfg_store(struct class *c, struct class_attribute *attr,
+static ssize_t d2cp_cfg_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1918,7 +1918,7 @@ static ssize_t d2cp_cfg_store(struct class *c, struct class_attribute *attr,
 
 	return count;
 }
-static ssize_t d2cp_cfg_show(struct class *c, struct class_attribute *attr,
+static ssize_t d2cp_cfg_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1932,7 +1932,7 @@ static ssize_t d2cp_cfg_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(d2cp_cfg);
 
-static ssize_t icm_state_show(struct class *c, struct class_attribute *attr,
+static ssize_t icm_state_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1946,7 +1946,7 @@ static ssize_t icm_state_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(icm_state);
 
-static ssize_t fv_show(struct class *c, struct class_attribute *attr,
+static ssize_t fv_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1959,7 +1959,7 @@ static ssize_t fv_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(fv);
 
-static ssize_t fcc_show(struct class *c, struct class_attribute *attr,
+static ssize_t fcc_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1972,8 +1972,8 @@ static ssize_t fcc_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RO(fcc);
 
-static ssize_t rvschg_suspend_store(struct class *c,
-						struct class_attribute *attr,
+static ssize_t rvschg_suspend_store(const struct class *c,
+						const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -1988,8 +1988,8 @@ static ssize_t rvschg_suspend_store(struct class *c,
 
 	return count;
 }
-static ssize_t rvschg_suspend_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t rvschg_suspend_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2002,8 +2002,8 @@ static ssize_t rvschg_suspend_show(struct class *c,
 }
 static CLASS_ATTR_RW(rvschg_suspend);
 
-static ssize_t learned_capacity_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t learned_capacity_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2016,8 +2016,8 @@ static ssize_t learned_capacity_show(struct class *c,
 }
 static CLASS_ATTR_RO(learned_capacity);
 
-static ssize_t learning_counter_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t learning_counter_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2030,8 +2030,8 @@ static ssize_t learning_counter_show(struct class *c,
 }
 static CLASS_ATTR_RO(learning_counter);
 
-static ssize_t restored_capacity_store(struct class *c,
-						struct class_attribute *attr,
+static ssize_t restored_capacity_store(const struct class *c,
+						const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2046,8 +2046,8 @@ static ssize_t restored_capacity_store(struct class *c,
 
 	return count;
 }
-static ssize_t restored_capacity_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t restored_capacity_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2060,8 +2060,8 @@ static ssize_t restored_capacity_show(struct class *c,
 }
 static CLASS_ATTR_RW(restored_capacity);
 
-static ssize_t usb_icl_votable_status_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t usb_icl_votable_status_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2074,8 +2074,8 @@ static ssize_t usb_icl_votable_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(usb_icl_votable_status);
 
-static ssize_t fcc_votable_status_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t fcc_votable_status_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2088,8 +2088,8 @@ static ssize_t fcc_votable_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(fcc_votable_status);
 
-static ssize_t fake_chg_votable_status_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t fake_chg_votable_status_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2102,8 +2102,8 @@ static ssize_t fake_chg_votable_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(fake_chg_votable_status);
 
-static ssize_t fake_chg_disallow_votable_status_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t fake_chg_disallow_votable_status_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2116,8 +2116,8 @@ static ssize_t fake_chg_disallow_votable_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(fake_chg_disallow_votable_status);
 
-static ssize_t aicl_result_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t aicl_result_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2130,8 +2130,8 @@ static ssize_t aicl_result_show(struct class *c,
 }
 static CLASS_ATTR_RO(aicl_result);
 
-static ssize_t charger_max_wattage_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t charger_max_wattage_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2144,8 +2144,8 @@ static ssize_t charger_max_wattage_show(struct class *c,
 }
 static CLASS_ATTR_RO(charger_max_wattage);
 
-static ssize_t active_charger_type_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t active_charger_type_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2158,8 +2158,8 @@ static ssize_t active_charger_type_show(struct class *c,
 }
 static CLASS_ATTR_RO(active_charger_type);
 
-static ssize_t fcss_err_cnt_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t fcss_err_cnt_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2172,8 +2172,8 @@ static ssize_t fcss_err_cnt_show(struct class *c,
 }
 static CLASS_ATTR_RO(fcss_err_cnt);
 
-static ssize_t weak_limit_current_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t weak_limit_current_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2186,8 +2186,8 @@ static ssize_t weak_limit_current_show(struct class *c,
 }
 static CLASS_ATTR_RO(weak_limit_current);
 
-static ssize_t usb2_alert_irq_status_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t usb2_alert_irq_status_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2202,8 +2202,8 @@ static ssize_t usb2_alert_irq_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(usb2_alert_irq_status);
 
-static ssize_t usb2_attach_irq_status_show(struct class *c,
-				struct class_attribute *attr, char *buf)
+static ssize_t usb2_attach_irq_status_show(const struct class *c,
+				const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2218,7 +2218,7 @@ static ssize_t usb2_attach_irq_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(usb2_attach_irq_status);
 
-static ssize_t ets_usb_icl_store(struct class *c, struct class_attribute *attr,
+static ssize_t ets_usb_icl_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2233,7 +2233,7 @@ static ssize_t ets_usb_icl_store(struct class *c, struct class_attribute *attr,
 
 	return count;
 }
-static ssize_t ets_usb_icl_show(struct class *c, struct class_attribute *attr,
+static ssize_t ets_usb_icl_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2247,7 +2247,7 @@ static ssize_t ets_usb_icl_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(ets_usb_icl);
 
-static ssize_t ets_wls_icl_store(struct class *c, struct class_attribute *attr,
+static ssize_t ets_wls_icl_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2262,7 +2262,7 @@ static ssize_t ets_wls_icl_store(struct class *c, struct class_attribute *attr,
 
 	return count;
 }
-static ssize_t ets_wls_icl_show(struct class *c, struct class_attribute *attr,
+static ssize_t ets_wls_icl_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2276,7 +2276,7 @@ static ssize_t ets_wls_icl_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(ets_wls_icl);
 
-static ssize_t ets_fcc_store(struct class *c, struct class_attribute *attr,
+static ssize_t ets_fcc_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2290,7 +2290,7 @@ static ssize_t ets_fcc_store(struct class *c, struct class_attribute *attr,
 
 	return count;
 }
-static ssize_t ets_fcc_show(struct class *c, struct class_attribute *attr,
+static ssize_t ets_fcc_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2303,7 +2303,7 @@ static ssize_t ets_fcc_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(ets_fcc);
 
-static ssize_t ets_i_term_store(struct class *c, struct class_attribute *attr,
+static ssize_t ets_i_term_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2318,7 +2318,7 @@ static ssize_t ets_i_term_store(struct class *c, struct class_attribute *attr,
 
 	return count;
 }
-static ssize_t ets_i_term_show(struct class *c, struct class_attribute *attr,
+static ssize_t ets_i_term_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2331,7 +2331,7 @@ static ssize_t ets_i_term_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(ets_i_term);
 
-static ssize_t ets_vconn_store(struct class *c, struct class_attribute *attr,
+static ssize_t ets_vconn_store(const struct class *c, const struct class_attribute *attr,
 						const char *buf, size_t count)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2346,7 +2346,7 @@ static ssize_t ets_vconn_store(struct class *c, struct class_attribute *attr,
 
 	return count;
 }
-static ssize_t ets_vconn_show(struct class *c, struct class_attribute *attr,
+static ssize_t ets_vconn_show(const struct class *c, const struct class_attribute *attr,
 								char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
@@ -2359,8 +2359,8 @@ static ssize_t ets_vconn_show(struct class *c, struct class_attribute *attr,
 }
 static CLASS_ATTR_RW(ets_vconn);
 
-static ssize_t ets_cc_status_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t ets_cc_status_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2373,8 +2373,8 @@ static ssize_t ets_cc_status_show(struct class *c,
 }
 static CLASS_ATTR_RO(ets_cc_status);
 
-static ssize_t ets_snk_status_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t ets_snk_status_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2396,8 +2396,8 @@ static CLASS_ATTR_RO(ets_snk_status);
 #define ETS_USB_TYPE_PC_PORT		1
 #define ETS_USB_TYPE_WALL		2
 
-static ssize_t ets_usb_type_show(struct class *c,
-					struct class_attribute *attr, char *buf)
+static ssize_t ets_usb_type_show(const struct class *c,
+					const struct class_attribute *attr, char *buf)
 {
 	struct somc_bcext_dev *bcext_dev = container_of(c,
 					struct somc_bcext_dev, bcext_class);
@@ -2952,7 +2952,7 @@ static int somc_bcext_probe(struct platform_device *pdev)
 	bcext_dev->usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
 
 	/* virtual device resistration */
-	bcext_dev->vcls = class_create(THIS_MODULE, "wlc_switch");
+	bcext_dev->vcls = class_create("wlc_switch");
 	if (IS_ERR(bcext_dev->vcls)) {
 		rc = PTR_ERR(bcext_dev->vcls);
 		bcext_err("Could not create class (rc=%d)\n", rc);

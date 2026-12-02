@@ -12,6 +12,8 @@
  * changes need to be made in the HA/AGM to ensure they still match.
  */
 
+/* Single DP backend name of targets whose HAL/AGM predate the DP RX split (kalama) */
+#define LPASS_BE_DISPLAY_PORT_RX "DISPLAY_PORT-RX"
 #define LPASS_BE_DISPLAY_PORT_RX_0 "DISPLAY_PORT-RX-0"
 #define LPASS_BE_DISPLAY_PORT_RX_1 "DISPLAY_PORT-RX-1"
 #define LPASS_BE_HDMI_RX_0 "DISPLAY_PORT-RX-2"

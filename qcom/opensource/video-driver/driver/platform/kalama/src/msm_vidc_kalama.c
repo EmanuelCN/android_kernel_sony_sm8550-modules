@@ -22,6 +22,16 @@
 #include "hfi_property.h"
 #include "hfi_command.h"
 
+/*
+ * The Kalama userspace (LA.VENDOR.13.2 media stack) speaks the UAPI of the
+ * Kalama video-driver, which used private controls for the encoder intra
+ * refresh and its own fourcc for 8-bit UBWC NV12 where newer releases use
+ * the upstream controls and V4L2_PIX_FMT_QC08C.
+ */
+#define V4L2_CID_MPEG_VIDC_INTRA_REFRESH_PERIOD		(V4L2_CID_MPEG_VIDC_BASE + 0xB)
+#define V4L2_CID_MPEG_VIDEO_VIDC_INTRA_REFRESH_TYPE	(V4L2_CID_MPEG_VIDC_BASE + 0xC)
+#define V4L2_PIX_FMT_VIDC_NV12C				v4l2_fourcc('Q', '1', '2', 'C')
+
 /* version: major[24:31], minor[16:23], revision[0:15] */
 #define DRIVER_VERSION          0x04000000
 #define DEFAULT_VIDEO_CONCEAL_COLOR_BLACK 0x8020010
@@ -91,7 +101,7 @@ static struct color_format_info color_format_data_kalama[] = {
 		.pixfmt_name       = "NV21",
 	},
 	{
-		.v4l2_color_format = V4L2_PIX_FMT_QC08C,
+		.v4l2_color_format = V4L2_PIX_FMT_VIDC_NV12C,
 		.vidc_color_format = MSM_VIDC_FMT_NV12C,
 		.pixfmt_name       = "NV12C",
 	},
@@ -874,13 +884,13 @@ static struct msm_platform_inst_capability instance_cap_data_kalama[] = {
 		BIT(V4L2_CID_MPEG_VIDEO_INTRA_REFRESH_PERIOD_TYPE_RANDOM) |
 		BIT(V4L2_CID_MPEG_VIDEO_INTRA_REFRESH_PERIOD_TYPE_CYCLIC),
 		V4L2_CID_MPEG_VIDEO_INTRA_REFRESH_PERIOD_TYPE_RANDOM,
-		V4L2_CID_MPEG_VIDEO_INTRA_REFRESH_PERIOD_TYPE,
+		V4L2_CID_MPEG_VIDEO_VIDC_INTRA_REFRESH_TYPE,
 		0,
 		CAP_FLAG_OUTPUT_PORT | CAP_FLAG_MENU},
 
 	{IR_PERIOD, ENC, H264 | HEVC,
 		0, INT_MAX, 1, 0,
-		V4L2_CID_MPEG_VIDEO_INTRA_REFRESH_PERIOD,
+		V4L2_CID_MPEG_VIDC_INTRA_REFRESH_PERIOD,
 		0,
 		CAP_FLAG_INPUT_PORT | CAP_FLAG_OUTPUT_PORT |
 		CAP_FLAG_DYNAMIC_ALLOWED},

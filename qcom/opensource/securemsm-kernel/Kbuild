@@ -39,6 +39,7 @@ ifneq (, $(filter y, $(CONFIG_ARCH_SUN)))
 endif
 
 ifneq ($(CONFIG_QCOM_SI_CORE), y)
+    ccflags-y += -DSMCINVOKE_TRACE_INCLUDE_PATH=$(SSG_MODULE_ROOT)/smcinvoke/compat
     smcinvoke_dlkm-objs := smcinvoke/compat/smcinvoke_kernel.o
     smcinvoke_dlkm-objs += smcinvoke/compat/smcinvoke.o
 else

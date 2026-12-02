@@ -24,7 +24,12 @@ ifeq ($(CONFIG_ARCH_QTI_VM), y)
     endif
 endif
 
+# Kalama has the QSEECOM compat of smcinvoke_dlkm only, like its 5.15
+# builds, where just the legacy qseecom targets built this driver; it
+# would bind the qcom,qseecom node of kalama.dtsi next to smcinvoke.
+ifneq ($(CONFIG_ARCH_KALAMA), y)
 obj-$(CONFIG_QSEECOM) += qseecom_dlkm.o
+endif
 qseecom_dlkm-objs := qseecom/qseecom.o
 qseecom_dlkm-$(CONFIG_COMPAT) += qseecom/qseecom_32bit_impl.o
 

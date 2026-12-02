@@ -405,7 +405,7 @@ static int slg51000_regulator_init(struct slg51000 *chip)
 				rdesc->linear_min_sel = 0;
 				break;
 			}
-			/* Fall through - to the check below.*/
+			fallthrough; /* to the check below */
 
 		default:
 			rdesc->linear_min_sel = vsel_range[0];
@@ -526,8 +526,7 @@ static void slg51000_clear_fault_log(struct slg51000 *chip)
 		dev_dbg(chip->dev, "Fault log: FLT_POR\n");
 }
 
-static int slg51000_i2c_probe(struct i2c_client *client,
-			      const struct i2c_device_id *id)
+static int slg51000_i2c_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
 	struct slg51000 *chip;
@@ -626,18 +625,18 @@ static int slg51000_i2c_probe(struct i2c_client *client,
 	return ret;
 }
 
-static int slg51000_i2c_remove(struct i2c_client *client)
+static void slg51000_i2c_remove(struct i2c_client *client)
 {
 	struct slg51000 *chip = i2c_get_clientdata(client);
 	struct gpio_desc *desc;
-	int ret = 0;
+	int ret;
 
 	if (chip->chip_cs_pin > 0) {
 		desc = gpio_to_desc(chip->chip_cs_pin);
 		ret = gpiod_direction_output_raw(desc, GPIOF_INIT_LOW);
+		if (ret)
+			dev_warn(&client->dev, "failed to drive the CS pin low: %d\n", ret);
 	}
-
-	return ret;
 }
 
 static const struct i2c_device_id slg51000_i2c_id[] = {

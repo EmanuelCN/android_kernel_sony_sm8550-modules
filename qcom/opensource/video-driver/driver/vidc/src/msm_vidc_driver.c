@@ -3195,7 +3195,13 @@ int msm_vidc_vb2_queue_init(struct msm_vidc_inst *inst)
 		i_vpr_e(inst, "%s: v4l2_m2m_ctx_init failed\n", __func__);
 		goto fail_m2m_ctx_init;
 	}
-	inst->fh.m2m_ctx = inst->m2m_ctx;
+	/*
+	 * inst->fh.m2m_ctx stays unset. With it, the v4l2 core takes the m2m
+	 * queue lock (ctx_q_lock) around every queue ioctl, outside the
+	 * client_lock and inst lock that the ioctl handlers take. vb2 takes
+	 * ctx_q_lock itself in the media request ops, whose buffer callbacks
+	 * need client_lock and the inst lock to be held already.
+	 */
 
 	inst->bufq[INPUT_META_PORT].vb2q = vzalloc(sizeof(*inst->bufq[INPUT_META_PORT].vb2q));
 	if (!inst->bufq[INPUT_META_PORT].vb2q) {
@@ -3234,7 +3240,6 @@ fail_in_meta_vb2q_init:
 fail_in_meta_alloc:
 	v4l2_m2m_ctx_release(inst->m2m_ctx);
 	inst->m2m_ctx = NULL;
-	inst->fh.m2m_ctx = NULL;
 	inst->bufq[OUTPUT_PORT].vb2q = NULL;
 	inst->bufq[INPUT_PORT].vb2q = NULL;
 fail_m2m_ctx_init:
@@ -4711,6 +4716,7 @@ static void msm_vidc_close_helper(struct kref *kref)
 	msm_vidc_remove_session(inst);
 	msm_vidc_remove_dangling_session(inst);
 	mutex_destroy(&inst->client_lock);
+	mutex_destroy(&inst->request_lock);
 	mutex_destroy(&inst->ctx_q_lock);
 	mutex_destroy(&inst->lock);
 	vfree(inst);
@@ -4790,6 +4796,29 @@ void client_lock(struct msm_vidc_inst *inst, const char *function)
 void client_unlock(struct msm_vidc_inst *inst, const char *function)
 {
 	mutex_unlock(&inst->client_lock);
+}
+
+/*
+ * The request lock serializes the vb2 queue ioctls of an instance with its
+ * media request ops, as the vb2 queue lock did when the v4l2 core took it
+ * around the queue ioctls. It is taken before every other instance lock:
+ * req_queue_mutex -> request lock -> control handler lock -> client_lock ->
+ * inst lock -> ctx_q_lock.
+ *
+ * The queue ioctls hold the inst lock while vb2 drops request references
+ * (DQBUF, REQBUFS, STREAMOFF). Dropping the last one unbinds the control
+ * objects of the request, which takes the control handler lock, while
+ * msm_v4l2_request_queue() takes the control handler lock before
+ * client_lock and the inst lock. The request lock keeps the two apart.
+ */
+void request_lock(struct msm_vidc_inst *inst, const char *function)
+{
+	mutex_lock(&inst->request_lock);
+}
+
+void request_unlock(struct msm_vidc_inst *inst, const char *function)
+{
+	mutex_unlock(&inst->request_lock);
 }
 
 int msm_vidc_update_bitstream_buffer_size(struct msm_vidc_inst *inst)

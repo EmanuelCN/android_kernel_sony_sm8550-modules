@@ -605,7 +605,6 @@ void msm_vb2_buf_queue(struct vb2_buffer *vb2)
 {
 	int rc = 0;
 	struct msm_vidc_inst *inst;
-	struct msm_vidc_core *core;
 	u64 timestamp_us = 0;
 	u64 ktime_ns = ktime_get_ns();
 
@@ -619,36 +618,12 @@ void msm_vb2_buf_queue(struct vb2_buffer *vb2)
 		d_vpr_e("%s: invalid params\n", __func__);
 		return;
 	}
-	core = inst->core;
 
 	/*
-	 * As part of every qbuf initalise request to true.
-	 * If there are any dynamic controls associated with qbuf,
-	 * they will set as part s_ctrl() from v4l2_ctrl_request_setup().
-	 * Once v4l2_ctrl_request_setup() is done, reset request variable.
-	 * If the buffer does not have any requests with it, then
-	 * v4l2_ctrl_request_setup() will return 0.
+	 * The controls of a request were applied by msm_v4l2_request_queue()
+	 * before it queued the buffer. They cannot be applied here: every
+	 * caller holds client_lock and the inst lock, which s_ctrl takes.
 	 */
-	if (core->capabilities[SUPPORTS_REQUESTS].value) {
-		/*
-		 * If Request API is enabled:
-		 * Call request_setup and request_complete without acquiring lock
-		 * to avoid deadlock issues because request_setup or request_complete
-		 * would call .s_ctrl and .g_volatile_ctrl respectively which acquire
-		 * lock too.
-		 */
-		inst->request = true;
-		rc = v4l2_ctrl_request_setup(vb2->req_obj.req,
-				&inst->ctrl_handler);
-		inst->request = false;
-		v4l2_ctrl_request_complete(vb2->req_obj.req, &inst->ctrl_handler);
-		if (rc) {
-			i_vpr_e(inst, "%s: request setup failed, error %d\n",
-				__func__, rc);
-			goto exit;
-		}
-	}
-
 	if (!vb2->planes[0].bytesused) {
 		if (vb2->type == INPUT_MPLANE) {
 			/* Expecting non-zero filledlen on INPUT port */
@@ -726,7 +701,14 @@ void msm_vb2_request_complete(struct vb2_buffer *vb)
 		return;
 	}
 
+	/*
+	 * vb2 cancels a buffer of a queued request that had not reached the
+	 * driver. msm_v4l2_request_queue() completed the controls of the
+	 * request before it queued the buffer, so nothing else is left to
+	 * complete. Completing them again would warn, and would call the
+	 * g_volatile_ctrl op, which takes the inst lock that the canceling
+	 * path (STREAMOFF, REQBUFS or the release of the instance) holds.
+	 */
 	i_vpr_l(inst, "%s: vb type %d, index %d\n",
 		__func__, vb->type, vb->index);
-	v4l2_ctrl_request_complete(vb->req_obj.req, &inst->ctrl_handler);
 }

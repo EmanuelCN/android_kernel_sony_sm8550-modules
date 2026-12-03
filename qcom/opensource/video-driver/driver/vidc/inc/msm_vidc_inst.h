@@ -69,6 +69,7 @@ struct msm_vidc_inst {
 	struct mutex                       lock;
 	struct mutex                       ctx_q_lock;
 	struct mutex                       client_lock;
+	struct mutex                       request_lock;
 	enum msm_vidc_state                state;
 	int                              (*event_handle)(struct msm_vidc_inst *inst,
 							 enum msm_vidc_event event,

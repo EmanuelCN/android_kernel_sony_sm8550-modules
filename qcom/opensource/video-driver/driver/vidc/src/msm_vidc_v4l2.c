@@ -417,6 +417,7 @@ int msm_v4l2_reqbufs(struct file *filp, void *fh,
 		return -EINVAL;
 	}
 
+	request_lock(inst, __func__);
 	client_lock(inst, __func__);
 	inst_lock(inst, __func__);
 	if (is_session_error(inst)) {
@@ -431,6 +432,7 @@ int msm_v4l2_reqbufs(struct file *filp, void *fh,
 unlock:
 	inst_unlock(inst, __func__);
 	client_unlock(inst, __func__);
+	request_unlock(inst, __func__);
 	put_inst(inst);
 
 	return rc;
@@ -452,6 +454,7 @@ int msm_v4l2_querybuf(struct file *filp, void *fh,
 		return -EINVAL;
 	}
 
+	request_lock(inst, __func__);
 	client_lock(inst, __func__);
 	inst_lock(inst, __func__);
 	if (is_session_error(inst)) {
@@ -466,6 +469,7 @@ int msm_v4l2_querybuf(struct file *filp, void *fh,
 unlock:
 	inst_unlock(inst, __func__);
 	client_unlock(inst, __func__);
+	request_unlock(inst, __func__);
 	put_inst(inst);
 
 	return rc;
@@ -487,6 +491,7 @@ int msm_v4l2_create_bufs(struct file *filp, void *fh,
 		return -EINVAL;
 	}
 
+	request_lock(inst, __func__);
 	client_lock(inst, __func__);
 	inst_lock(inst, __func__);
 	if (is_session_error(inst)) {
@@ -501,6 +506,7 @@ int msm_v4l2_create_bufs(struct file *filp, void *fh,
 unlock:
 	inst_unlock(inst, __func__);
 	client_unlock(inst, __func__);
+	request_unlock(inst, __func__);
 	put_inst(inst);
 
 	return rc;
@@ -523,6 +529,7 @@ int msm_v4l2_prepare_buf(struct file *filp, void *fh,
 		return -EINVAL;
 	}
 
+	request_lock(inst, __func__);
 	client_lock(inst, __func__);
 	inst_lock(inst, __func__);
 	if (is_session_error(inst)) {
@@ -537,6 +544,7 @@ int msm_v4l2_prepare_buf(struct file *filp, void *fh,
 unlock:
 	inst_unlock(inst, __func__);
 	client_unlock(inst, __func__);
+	request_unlock(inst, __func__);
 	put_inst(inst);
 
 	return rc;
@@ -560,18 +568,14 @@ int msm_v4l2_qbuf(struct file *filp, void *fh,
 	}
 
 	/*
-	 * [1] If request_fd enabled, msm_vb2_buf_queue() is not called from here.
-	 *   instead it's called as part of msm_v4l2_request_queue().
-	 *   Hence inst lock should be acquired in common function i.e
-	 *   msm_vb2_buf_queue, to handle both requests and non-request
-	 *   scenarios.
-	 * [2] If request_fd is disabled, inst_lock can be acquired here.
-	 *   Acquiring inst_lock from here will ensure RO list insertion
-	 *   and deletion i.e. attach/map will happen under lock.
-	 * Currently, request_fd is disabled. Therefore, acquire inst_lock
-	 * from this function to ensure RO list insertion/updation is under
-	 * lock to avoid stability usecase.
+	 * vb2 runs the dmabuf attach/map mem ops and msm_vb2_buf_queue()
+	 * from here, so hold client_lock and the inst lock. This also keeps
+	 * the RO list insertion and deletion of attach/map under the lock.
+	 * For a buffer queued with a request, vb2 runs them later, from
+	 * msm_v4l2_request_validate() and msm_v4l2_request_queue(), which
+	 * take the same locks.
 	 */
+	request_lock(inst, __func__);
 	client_lock(inst, __func__);
 	inst_lock(inst, __func__);
 	if (is_session_error(inst)) {
@@ -587,6 +591,7 @@ int msm_v4l2_qbuf(struct file *filp, void *fh,
 exit:
 	inst_unlock(inst, __func__);
 	client_unlock(inst, __func__);
+	request_unlock(inst, __func__);
 	put_inst(inst);
 
 	return rc;
@@ -608,6 +613,7 @@ int msm_v4l2_dqbuf(struct file *filp, void *fh,
 		return -EINVAL;
 	}
 
+	request_lock(inst, __func__);
 	client_lock(inst, __func__);
 	inst_lock(inst, __func__);
 	rc = msm_vidc_dqbuf(inst, b);
@@ -617,6 +623,7 @@ int msm_v4l2_dqbuf(struct file *filp, void *fh,
 unlock:
 	inst_unlock(inst, __func__);
 	client_unlock(inst, __func__);
+	request_unlock(inst, __func__);
 	put_inst(inst);
 
 	return rc;
@@ -634,6 +641,7 @@ int msm_v4l2_streamon(struct file *filp, void *fh,
 		return -EINVAL;
 	}
 
+	request_lock(inst, __func__);
 	client_lock(inst, __func__);
 	inst_lock(inst, __func__);
 	if (is_session_error(inst)) {
@@ -649,6 +657,7 @@ int msm_v4l2_streamon(struct file *filp, void *fh,
 exit:
 	inst_unlock(inst, __func__);
 	client_unlock(inst, __func__);
+	request_unlock(inst, __func__);
 	put_inst(inst);
 
 	return rc;
@@ -666,6 +675,7 @@ int msm_v4l2_streamoff(struct file *filp, void *fh,
 		return -EINVAL;
 	}
 
+	request_lock(inst, __func__);
 	client_lock(inst, __func__);
 	inst_lock(inst, __func__);
 	rc = msm_vidc_streamoff((void *)inst, i);
@@ -674,6 +684,7 @@ int msm_v4l2_streamoff(struct file *filp, void *fh,
 
 	inst_unlock(inst, __func__);
 	client_unlock(inst, __func__);
+	request_unlock(inst, __func__);
 	put_inst(inst);
 
 	return rc;
@@ -1045,16 +1056,139 @@ unlock:
 	return rc;
 }
 
+/*
+ * Return the instance that owns the buffers of @req, with a reference held.
+ * The request ops take the locks of that instance, so all buffers of a
+ * request must belong to it.
+ */
+static struct msm_vidc_inst *msm_v4l2_get_request_inst(struct media_request *req)
+{
+	struct msm_vidc_inst *inst = NULL, *buf_inst;
+	struct media_request_object *obj;
+	struct vb2_buffer *vb;
+
+	list_for_each_entry(obj, &req->objects, list) {
+		if (!vb2_request_object_is_buffer(obj))
+			continue;
+
+		vb = container_of(obj, struct vb2_buffer, req_obj);
+		buf_inst = vb2_get_drv_priv(vb->vb2_queue);
+		if (inst && buf_inst != inst) {
+			d_vpr_e("%s: request has buffers of two sessions\n",
+				__func__);
+			return ERR_PTR(-EINVAL);
+		}
+		inst = buf_inst;
+	}
+
+	if (!inst) {
+		d_vpr_e("%s: request has no buffer\n", __func__);
+		return ERR_PTR(-ENOENT);
+	}
+
+	inst = get_inst_ref(g_core, inst);
+	if (!inst) {
+		d_vpr_e("%s: invalid instance\n", __func__);
+		return ERR_PTR(-EINVAL);
+	}
+
+	return inst;
+}
+
 int msm_v4l2_request_validate(struct media_request *req)
 {
+	struct msm_vidc_inst *inst;
+	int rc = 0;
+
 	d_vpr_l("%s()\n", __func__);
-	return vb2_request_validate(req);
+
+	inst = msm_v4l2_get_request_inst(req);
+	if (IS_ERR(inst))
+		return PTR_ERR(inst);
+
+	/*
+	 * vb2_request_validate() prepares the buffers of the request, which
+	 * runs the dmabuf attach/map mem ops. Hold the locks of
+	 * msm_v4l2_qbuf(). vb2 takes the queue lock inside them.
+	 */
+	request_lock(inst, __func__);
+	client_lock(inst, __func__);
+	inst_lock(inst, __func__);
+	if (is_session_error(inst)) {
+		i_vpr_e(inst, "%s: inst in error state\n", __func__);
+		rc = -EINVAL;
+		goto unlock;
+	}
+
+	rc = vb2_request_validate(req);
+
+unlock:
+	inst_unlock(inst, __func__);
+	client_unlock(inst, __func__);
+	request_unlock(inst, __func__);
+	put_inst(inst);
+
+	return rc;
 }
 
 void msm_v4l2_request_queue(struct media_request *req)
 {
+	struct media_request_object *obj, *obj_safe;
+	struct msm_vidc_inst *inst;
+	int rc;
+
 	d_vpr_l("%s()\n", __func__);
-	v4l2_m2m_request_queue(req);
+
+	inst = msm_v4l2_get_request_inst(req);
+	if (IS_ERR(inst))
+		return;
+
+	/*
+	 * The request lock keeps the queue ioctls of the instance out until
+	 * the request is queued (see request_lock()).
+	 */
+	request_lock(inst, __func__);
+
+	/*
+	 * Queue the control objects and apply the controls of the request
+	 * first, without client_lock and the inst lock. This takes the
+	 * control handler lock, and the s_ctrl and g_volatile_ctrl ops take
+	 * client_lock and the inst lock under it. While inst->request is
+	 * set, the HFI packets of dynamic controls are cached and sent with
+	 * the next buffer.
+	 */
+	list_for_each_entry_safe(obj, obj_safe, &req->objects, list) {
+		if (obj->ops->queue && !vb2_request_object_is_buffer(obj))
+			obj->ops->queue(obj);
+	}
+
+	inst->request = true;
+	rc = v4l2_ctrl_request_setup(req, &inst->ctrl_handler);
+	inst->request = false;
+	v4l2_ctrl_request_complete(req, &inst->ctrl_handler);
+
+	/*
+	 * Then queue the buffers, which calls msm_vb2_buf_queue(), under the
+	 * locks of msm_v4l2_qbuf(). vb2 takes the queue lock inside them.
+	 * A buffer object may be unbound as soon as it is queued.
+	 */
+	client_lock(inst, __func__);
+	inst_lock(inst, __func__);
+	if (rc) {
+		i_vpr_e(inst, "%s: request setup failed, error %d\n",
+			__func__, rc);
+		msm_vidc_change_state(inst, MSM_VIDC_ERROR, __func__);
+	}
+
+	list_for_each_entry_safe(obj, obj_safe, &req->objects, list) {
+		if (obj->ops->queue && vb2_request_object_is_buffer(obj))
+			obj->ops->queue(obj);
+	}
+
+	inst_unlock(inst, __func__);
+	client_unlock(inst, __func__);
+	request_unlock(inst, __func__);
+	put_inst(inst);
 }
 
 void msm_v4l2_m2m_device_run(void *priv)

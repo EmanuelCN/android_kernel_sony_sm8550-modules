@@ -734,6 +734,7 @@ void *msm_vidc_open(struct msm_vidc_core *core, u32 session_type)
 	mutex_init(&inst->lock);
 	mutex_init(&inst->ctx_q_lock);
 	mutex_init(&inst->client_lock);
+	mutex_init(&inst->request_lock);
 	msm_vidc_update_debug_str(inst);
 	i_vpr_h(inst, "Opening video instance: %d\n", session_type);
 

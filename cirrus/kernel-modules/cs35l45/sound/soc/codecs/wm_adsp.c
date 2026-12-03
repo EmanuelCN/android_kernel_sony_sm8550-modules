@@ -2047,9 +2047,11 @@ static struct wm_coeff_ctl *wm_adsp_get_ctl(struct wm_adsp *dsp,
 	return rslt;
 }
 
-int wm_adsp_write_ctl(struct wm_adsp *dsp, const char *name, int type,
-		      unsigned int alg, void *buf, size_t len)
+static int __wm_adsp_write_ctl(struct wm_adsp *dsp, const char *name,
+			       int type, unsigned int alg, void *buf,
+			       size_t len, bool locked)
 {
+	struct snd_soc_card *card;
 	struct wm_coeff_ctl *ctl;
 	struct snd_kcontrol *kcontrol;
 	char ctl_name[SNDRV_CTL_ELEM_ID_NAME_MAXLEN];
@@ -2076,18 +2078,39 @@ int wm_adsp_write_ctl(struct wm_adsp *dsp, const char *name, int type,
 		snprintf(ctl_name, SNDRV_CTL_ELEM_ID_NAME_MAXLEN, "%s",
 			 ctl->name);
 
-	kcontrol = snd_soc_card_get_kcontrol(dsp->component->card, ctl_name);
+	card = dsp->component->card;
+	if (locked)
+		kcontrol = snd_soc_card_get_kcontrol_locked(card, ctl_name);
+	else
+		kcontrol = snd_soc_card_get_kcontrol(card, ctl_name);
 	if (!kcontrol) {
 		adsp_err(dsp, "Can't find kcontrol %s\n", ctl_name);
 		return -EINVAL;
 	}
 
-	snd_ctl_notify(dsp->component->card->snd_card,
-		       SNDRV_CTL_EVENT_MASK_VALUE, &kcontrol->id);
+	snd_ctl_notify(card->snd_card, SNDRV_CTL_EVENT_MASK_VALUE,
+		       &kcontrol->id);
 
 	return 0;
 }
+
+int wm_adsp_write_ctl(struct wm_adsp *dsp, const char *name, int type,
+		      unsigned int alg, void *buf, size_t len)
+{
+	return __wm_adsp_write_ctl(dsp, name, type, alg, buf, len, false);
+}
 EXPORT_SYMBOL_GPL(wm_adsp_write_ctl);
+
+/*
+ * For callers that hold the card's controls_rwsem, such as control put
+ * handlers (snd_ctl_elem_write() takes it for write around the put).
+ */
+int wm_adsp_write_ctl_locked(struct wm_adsp *dsp, const char *name, int type,
+			     unsigned int alg, void *buf, size_t len)
+{
+	return __wm_adsp_write_ctl(dsp, name, type, alg, buf, len, true);
+}
+EXPORT_SYMBOL_GPL(wm_adsp_write_ctl_locked);
 
 int wm_adsp_read_ctl(struct wm_adsp *dsp, const char *name, int type,
 		     unsigned int alg, void *buf, size_t len)

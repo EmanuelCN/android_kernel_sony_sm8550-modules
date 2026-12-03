@@ -1306,6 +1306,10 @@ static int cs35l45_fast_switch_en_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
+/*
+ * Called from the fast switch enable put handler, with the card's
+ * controls_rwsem held.
+ */
 static int cs35l45_do_fast_switch(struct cs35l45_private *cs35l45)
 {
 	char			val_str[CS35L45_BUFSIZE];
@@ -1397,9 +1401,11 @@ static int cs35l45_do_fast_switch(struct cs35l45_private *cs35l45)
 		}
 	}
 
-	ret = wm_adsp_write_ctl(&cs35l45->dsp, "CSPL_UPDATE_PARAMS_CONFIG",
-				WMFW_ADSP2_YM, CS35L45_ALGID, data_ctl_buf,
-				data_ctl_len * sizeof(__be32));
+	ret = wm_adsp_write_ctl_locked(&cs35l45->dsp,
+				       "CSPL_UPDATE_PARAMS_CONFIG",
+				       WMFW_ADSP2_YM, CS35L45_ALGID,
+				       data_ctl_buf,
+				       data_ctl_len * sizeof(__be32));
 	if (ret < 0) {
 		dev_err(cs35l45->dev,
 			"Failed to write CSPL_UPDATE_PARAMS_CONFIG\n");
@@ -1422,8 +1428,9 @@ static int cs35l45_do_fast_switch(struct cs35l45_private *cs35l45)
 		dev_dbg(cs35l45->dev, "%u\n", be32_to_cpu(data_ctl_buf[i]));
 #endif
 	cmd_ctl		= cpu_to_be32(CSPL_CMD_UPDATE_PARAM);
-	ret = wm_adsp_write_ctl(&cs35l45->dsp, "CSPL_COMMAND", WMFW_ADSP2_XM,
-				CS35L45_ALGID, &cmd_ctl, sizeof(__be32));
+	ret = wm_adsp_write_ctl_locked(&cs35l45->dsp, "CSPL_COMMAND",
+				       WMFW_ADSP2_XM, CS35L45_ALGID, &cmd_ctl,
+				       sizeof(__be32));
 	if (ret < 0) {
 		dev_err(cs35l45->dev, "Failed to write CSPL_COMMAND\n");
 		goto exit;

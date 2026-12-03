@@ -215,6 +215,8 @@ int wm_adsp_compr_copy(struct snd_soc_component *component,
 		       char __user *buf, size_t count);
 int wm_adsp_write_ctl(struct wm_adsp *dsp, const char *name,  int type,
 		      unsigned int alg, void *buf, size_t len);
+int wm_adsp_write_ctl_locked(struct wm_adsp *dsp, const char *name, int type,
+			     unsigned int alg, void *buf, size_t len);
 int wm_adsp_read_ctl(struct wm_adsp *dsp, const char *name,  int type,
 		      unsigned int alg, void *buf, size_t len);
 

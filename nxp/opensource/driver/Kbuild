@@ -10,6 +10,13 @@ LINUXINCLUDE   += -I$(NFC_ROOT)/../../../qcom/opensource/securemsm-kernel/smcinv
 LINUXINCLUDE   += -I$(NFC_ROOT)/../../../qcom/opensource/securemsm-kernel/linux/
 LINUXINCLUDE   += -I$(NFC_ROOT)/../../../qcom/opensource/securemsm-kernel/include/linux/
 
+# Kalama: the 5.15 driver never made CLKREQ a TLMM wakeup source, and
+# msm_gpio_mpm_wake_set() on the NFC CLKREQ GPIO hangs the SoC. Keep the
+# CLKREQ wakeup setup out, as the parrot DDK build does.
+ifeq ($(CONFIG_ARCH_KALAMA),y)
+ccflags-y += -DNFC_CLK_REQ_GPIO_WAKEUP
+endif
+
 obj-$(CONFIG_NXP_NFC_I2C) += nxp-nci.o
 
 #source files

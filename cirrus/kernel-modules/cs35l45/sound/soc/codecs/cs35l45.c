@@ -35,7 +35,7 @@ static int cs35l45_set_sysclk(struct cs35l45_private *cs35l45, int clk_id,
 			      unsigned int freq);
 static int cs35l45_gpio_configuration(struct cs35l45_private *cs35l45);
 static int cs35l45_activate_ctl(struct cs35l45_private *cs35l45,
-				const char *ctl_name, bool active);
+				const char *ctl_name, bool active, bool locked);
 static int cs35l45_buffer_update_avail(struct cs35l45_private *cs35l45);
 static void cs35l45_pm_runtime_setup(struct cs35l45_private *cs35l45);
 
@@ -1168,7 +1168,7 @@ static int cs35l45_amplifier_mode_put(struct snd_kcontrol *kcontrol,
 				   CS35L45_HVLV_OPERATION <<
 				   CS35L45_HVLV_MODE_SHIFT);
 
-		ret = cs35l45_activate_ctl(cs35l45, "AMP PCM Gain", true);
+		ret = cs35l45_activate_ctl(cs35l45, "AMP PCM Gain", true, true);
 		if (ret < 0)
 			dev_err(cs35l45->dev,
 				"Unable to deactivate ctl (%d)\n", ret);
@@ -1218,7 +1218,8 @@ static int cs35l45_amplifier_mode_put(struct snd_kcontrol *kcontrol,
 				   CS35L45_AMP_GAIN_PCM_13DBV <<
 				   CS35L45_AMP_GAIN_PCM_SHIFT);
 
-		ret = cs35l45_activate_ctl(cs35l45, "AMP PCM Gain", false);
+		ret = cs35l45_activate_ctl(cs35l45, "AMP PCM Gain", false,
+					   true);
 		if (ret < 0)
 			dev_err(cs35l45->dev,
 				"Unable to deactivate ctl (%d)\n", ret);
@@ -3385,8 +3386,12 @@ gpio_cfg:
 	return 0;
 }
 
+/*
+ * @locked: the caller holds the card's controls_rwsem, as control put
+ * handlers do (snd_ctl_elem_write() takes it for write around the put).
+ */
 static int cs35l45_activate_ctl(struct cs35l45_private *cs35l45,
-				const char *ctl_name, bool active)
+				const char *ctl_name, bool active, bool locked)
 {
 	struct snd_soc_component *component = cs35l45->component;
 	struct snd_card *card = component->card->snd_card;
@@ -3401,7 +3406,11 @@ static int cs35l45_activate_ctl(struct cs35l45_private *cs35l45,
 	else
 		snprintf(name, SNDRV_CTL_ELEM_ID_NAME_MAXLEN, "%s", ctl_name);
 
-	kcontrol = snd_soc_card_get_kcontrol(component->card, name);
+	if (locked)
+		kcontrol = snd_soc_card_get_kcontrol_locked(component->card,
+							    name);
+	else
+		kcontrol = snd_soc_card_get_kcontrol(component->card, name);
 	if (!kcontrol) {
 		dev_err(cs35l45->dev, "Can't find kcontrol %s\n", name);
 		return -EINVAL;
@@ -3497,7 +3506,7 @@ static int cs35l45_hibernate(struct cs35l45_private *cs35l45, bool hiber_en)
 		regmap_write(cs35l45->regmap, CS35L45_DSP_VIRT1_MBOX_1, cmd);
 
 		ret = cs35l45_activate_ctl(cs35l45, "DSP1 Preload Switch",
-					   false);
+					   false, false);
 		if (ret < 0)
 			dev_err(cs35l45->dev, "Unable to deactivate ctl (%d)\n",
 				ret);
@@ -3563,7 +3572,7 @@ static int cs35l45_hibernate(struct cs35l45_private *cs35l45, bool hiber_en)
 					   mixer_cache[i].val);
 
 		ret = cs35l45_activate_ctl(cs35l45, "DSP1 Preload Switch",
-					   true);
+					   true, false);
 		if (ret < 0)
 			dev_err(cs35l45->dev, "Unable to activate ctl (%d)\n",
 				ret);

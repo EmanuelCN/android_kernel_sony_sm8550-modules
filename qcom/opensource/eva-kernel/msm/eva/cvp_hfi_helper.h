@@ -144,7 +144,11 @@ struct cvp_hfi_resource_subcache_type {
 
 struct cvp_hfi_resource_syscache_info_type {
 	u32 num_entries;
-	struct cvp_hfi_resource_subcache_type rg_subcache_entries[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		struct cvp_hfi_resource_subcache_type __rg_subcache_entries_placeholder;
+		DECLARE_FLEX_ARRAY(struct cvp_hfi_resource_subcache_type, rg_subcache_entries);
+	};
 };
 
 #define HFI_CMD_SYS_COMMON_START			\
@@ -221,7 +225,11 @@ struct cvp_hfi_cmd_sys_set_resource_packet {
 	u32 packet_type;
 	u32 resource_handle;
 	u32 resource_type;
-	u32 rg_resource_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u32 __rg_resource_data_placeholder;
+		DECLARE_FLEX_ARRAY(u32, rg_resource_data);
+	};
 };
 
 struct cvp_hfi_cmd_sys_release_resource_packet {
@@ -242,7 +250,11 @@ struct cvp_hfi_cmd_sys_get_property_packet {
 	u32 size;
 	u32 packet_type;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u32 __rg_property_data_placeholder;
+		DECLARE_FLEX_ARRAY(u32, rg_property_data);
+	};
 };
 
 struct cvp_hfi_cmd_sys_session_init_packet {
@@ -268,7 +280,11 @@ struct cvp_hfi_cmd_sys_set_buffers_packet {
 	u32 buffer_type;
 	u32 buffer_size;
 	u32 num_buffers;
-	u32 rg_buffer_addr[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u32 __rg_buffer_addr_placeholder;
+		DECLARE_FLEX_ARRAY(u32, rg_buffer_addr);
+	};
 };
 
 struct cvp_hfi_cmd_sys_set_ubwc_config_packet_type {
@@ -295,7 +311,11 @@ struct cvp_hfi_cmd_session_set_property_packet {
 	u32 packet_type;
 	u32 session_id;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u32 __rg_property_data_placeholder;
+		DECLARE_FLEX_ARRAY(u32, rg_property_data);
+	};
 };
 
 struct cvp_hfi_client {
@@ -396,7 +416,11 @@ struct cvp_hfi_cmd_session_sync_process_packet {
 	u32 packet_type;
 	u32 session_id;
 	u32 sync_id;
-	u32 rg_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u32 __rg_data_placeholder;
+		DECLARE_FLEX_ARRAY(u32, rg_data);
+	};
 };
 
 struct cvp_hfi_msg_event_notify_packet {
@@ -406,7 +430,11 @@ struct cvp_hfi_msg_event_notify_packet {
 	u32 event_id;
 	u32 event_data1;
 	u32 event_data2;
-	u32 rg_ext_event_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u32 __rg_ext_event_data_placeholder;
+		DECLARE_FLEX_ARRAY(u32, rg_ext_event_data);
+	};
 };
 
 struct cvp_hfi_msg_session_op_cfg_packet {
@@ -424,7 +452,11 @@ struct cvp_hfi_msg_sys_init_done_packet {
 	u32 packet_type;
 	u32 error_type;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u32 __rg_property_data_placeholder;
+		DECLARE_FLEX_ARRAY(u32, rg_property_data);
+	};
 };
 
 struct cvp_hfi_msg_sys_pc_prep_done_packet {
@@ -446,7 +478,11 @@ struct cvp_hfi_msg_sys_session_init_done_packet {
 	u32 session_id;
 	u32 error_type;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u32 __rg_property_data_placeholder;
+		DECLARE_FLEX_ARRAY(u32, rg_property_data);
+	};
 };
 
 struct cvp_hfi_msg_sys_session_end_done_packet {
@@ -472,7 +508,11 @@ struct cvp_hfi_msg_sys_debug_packet {
 	u32 msg_size;
 	u32 time_stamp_hi;
 	u32 time_stamp_lo;
-	u8 rg_msg_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u8 __rg_msg_data_placeholder;
+		DECLARE_FLEX_ARRAY(u8, rg_msg_data);
+	};
 };
 
 struct cvp_hfi_packet_header {
@@ -482,7 +522,11 @@ struct cvp_hfi_packet_header {
 
 struct cvp_hfi_sfr_struct {
 	u32 bufSize;
-	u8 rg_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u8 __rg_data_placeholder;
+		DECLARE_FLEX_ARRAY(u8, rg_data);
+	};
 };
 
 struct cvp_hfi_cmd_sys_test_ssr_packet {

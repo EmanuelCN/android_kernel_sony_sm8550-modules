@@ -305,7 +305,11 @@ struct cvp_hfi_cmd_session_get_property_packet {
 	u32 packet_type;
 	u32 session_id;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u32 __rg_property_data_placeholder;
+		DECLARE_FLEX_ARRAY(u32, rg_property_data);
+	};
 };
 
 struct cvp_hfi_msg_sys_session_abort_done_packet {

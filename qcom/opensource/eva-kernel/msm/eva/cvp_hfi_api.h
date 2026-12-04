@@ -228,7 +228,11 @@ struct cvp_hal_cmd_sys_get_property_packet {
 	u32 size;
 	u32 packet_type;
 	u32 num_properties;
-	u32 rg_property_data[1];
+	/* One-element placeholder keeps sizeof() and the HFI packet layout */
+	union {
+		u32 __rg_property_data_placeholder;
+		DECLARE_FLEX_ARRAY(u32, rg_property_data);
+	};
 };
 
 #define call_hfi_op(q, op, args...)			\

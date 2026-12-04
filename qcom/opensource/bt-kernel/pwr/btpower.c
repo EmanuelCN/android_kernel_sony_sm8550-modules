@@ -39,7 +39,7 @@
 #include <linux/pinctrl/pinctrl.h>
 
 #include "btpower.h"
-#ifdef CONFIG_FMD_ENABLE
+#if defined(CONFIG_FMD_ENABLE) || defined(CONFIG_BT_CONVERGED_DT)
 #include "cnss_utils.h"
 #endif
 #if (defined CONFIG_BT_SLIM)
@@ -1822,6 +1822,57 @@ static void uwb_signal_handler(struct work_struct *w_arg)
 				pwr_data->reftask_uwb->pid);
 }
 
+/*
+ * Kalama describes its Bluetooth chips under one "qcom,bt-qca-converged"
+ * node with a child per chip (bt_kiwi, bt_qca6490), and the WLAN switch
+ * control GPIO tells which one is fitted, as in the 5.15 driver: high is
+ * the QCA6490 (HSP), low the Kiwi (HMT). Point the device at that child so
+ * the GPIO, regulator, QMP and PDC lookups below find its properties.
+ */
+#ifdef CONFIG_BT_CONVERGED_DT
+static void bt_power_select_converged_node(struct platform_device *pdev)
+{
+	struct device_node *child;
+	const char *name;
+	int gpio, type;
+
+	if (!of_property_read_bool(pdev->dev.of_node, "qcom,converged-dt"))
+		return;
+
+	gpio = of_get_named_gpio(pdev->dev.of_node, WLAN_SW_CTRL_GPIO, 0);
+	if (gpio < 0) {
+		pr_err("%s: %s not provided in device tree\n", __func__,
+			WLAN_SW_CTRL_GPIO);
+		return;
+	}
+	pwr_data->wlan_sw_ctrl_gpio = gpio;
+	pr_info("%s: WLAN_SW_CNTRL_GPIO value = %d\n", __func__,
+		gpio_get_value(gpio));
+	type = cnss_utils_update_device_type(gpio_get_value(gpio) ?
+		CNSS_HSP_DEVICE_TYPE : CNSS_HMT_DEVICE_TYPE);
+	pwr_data->bt_device_type = type;
+
+	if (type == CNSS_HSP_DEVICE_TYPE)
+		name = "bt_qca6490";
+	else if (type == CNSS_HMT_DEVICE_TYPE)
+		name = "bt_kiwi";
+	else
+		return;
+
+	for_each_available_child_of_node(pdev->dev.of_node, child) {
+		if (strcmp(child->name, name))
+			continue;
+		pr_info("%s: %s device node found\n", __func__, name);
+		pdev->dev.of_node = child;
+		break;
+	}
+}
+#else
+static inline void bt_power_select_converged_node(struct platform_device *pdev)
+{
+}
+#endif
+
 static int bt_power_probe(struct platform_device *pdev)
 {
 	int ret = 0;
@@ -1916,6 +1967,8 @@ static int bt_power_probe(struct platform_device *pdev)
 	pwr_data->btpower_state.grant_pending = NO_OTHER_CLIENT_WAITING_FOR_GRANT;
 
 	perisec_cnss_bt_hw_disable_check(pwr_data);
+
+	bt_power_select_converged_node(pdev);
 
 	if (pdev->dev.of_node) {
 		ret = bt_power_populate_dt_pinfo(pdev);

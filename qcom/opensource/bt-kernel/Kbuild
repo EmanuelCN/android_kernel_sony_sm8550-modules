@@ -13,6 +13,8 @@ export CONFIG_BTFM_SLIM := m
 export CONFIG_I2C_RTC6226_QCA := m
 # The Kalama BT HAL reads BT_CMD_GETVAL_POWER_SRCS in the 5.15 layout
 export CONFIG_BT_LEGACY_POWER_SRCS := y
+# Kalama describes its BT chips as children of qcom,bt-qca-converged
+export CONFIG_BT_CONVERGED_DT := y
 endif
 
 ifeq ($(CONFIG_MSM_BT_POWER),m)
@@ -45,6 +47,10 @@ endif
 
 ifeq ($(CONFIG_BT_LEGACY_POWER_SRCS), y)
 KBUILD_CPPFLAGS += -DCONFIG_BT_LEGACY_POWER_SRCS
+endif
+
+ifeq ($(CONFIG_BT_CONVERGED_DT), y)
+KBUILD_CPPFLAGS += -DCONFIG_BT_CONVERGED_DT
 endif
 
 obj-$(CONFIG_MSM_BT_POWER) += pwr/

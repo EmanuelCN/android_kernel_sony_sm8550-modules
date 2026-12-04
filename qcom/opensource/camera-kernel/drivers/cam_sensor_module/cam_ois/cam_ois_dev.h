@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #ifndef _CAM_OIS_DEV_H_
 #define _CAM_OIS_DEV_H_
@@ -97,8 +97,6 @@ struct cam_ois_intf_params {
  * @is_ois_calib    :   flag for Calibration data
  * @opcode          :   ois opcode
  * @device_name     :   Device name
- * @read_buf_list   :   ois register read cmd buffer handle list
- * @read_buf_lock   :   ois register read cmd buffer mutex
  *
  */
 struct cam_ois_ctrl_t {
@@ -123,12 +121,6 @@ struct cam_ois_ctrl_t {
 	uint8_t ois_fw_flag;
 	uint8_t is_ois_calib;
 	struct cam_ois_opcode opcode;
-	struct cam_cmd_ois_fw_info fw_info;
-	struct i2c_settings_array i2c_fw_init_data[MAX_OIS_FW_COUNT];
-	struct i2c_settings_array i2c_fw_finalize_data[MAX_OIS_FW_COUNT];
-	struct i2c_settings_array i2c_fw_version_data;
-	struct list_head read_buf_list;
-	struct mutex read_buf_lock;
 };
 
 /**

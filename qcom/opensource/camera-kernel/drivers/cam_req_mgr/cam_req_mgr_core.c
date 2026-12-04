@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/module.h>
@@ -18,12 +18,9 @@
 #include "cam_req_mgr_dev.h"
 #include "cam_req_mgr_debug.h"
 #include "cam_common_util.h"
-#include "cam_mem_mgr.h"
-#include "cam_mem_mgr_api.h"
-#include "cam_cpas_api.h"
 
 static struct cam_req_mgr_core_device *g_crm_core_dev;
-static struct cam_req_mgr_core_link g_links[MAXIMUM_LINKS_CAPACITY];
+static struct cam_req_mgr_core_link g_links[MAXIMUM_LINKS_PER_SESSION];
 
 static void __cam_req_mgr_reset_apply_data(struct cam_req_mgr_core_link *link)
 {
@@ -35,27 +32,10 @@ static void __cam_req_mgr_reset_apply_data(struct cam_req_mgr_core_link *link)
 	}
 }
 
-static void __cam_req_mgr_reset_state_monitor_array(
-	struct cam_req_mgr_core_link *link)
-{
-	int i = 0;
-	struct cam_req_mgr_state_monitor *state_monitor;
-
-	for (i = 0; i < MAX_REQ_STATE_MONITOR_NUM; i++) {
-		state_monitor = &link->req.state_monitor[i];
-		state_monitor->req_state = CAM_CRM_STATE_INVALID;
-		state_monitor->req_id = -1;
-		state_monitor->frame_id = -1;
-		memset(&state_monitor->time_stamp, 0, sizeof(struct timespec64));
-		memset(&state_monitor->name, 0, sizeof(state_monitor->name));
-	}
-}
-
 void cam_req_mgr_core_link_reset(struct cam_req_mgr_core_link *link)
 {
 	int i = 0;
 
-	spin_lock_bh(&link->req.reset_link_spin_lock);
 	link->link_hdl = 0;
 	link->num_devs = 0;
 	link->max_delay = CAM_PIPELINE_DELAY_0;
@@ -91,22 +71,18 @@ void cam_req_mgr_core_link_reset(struct cam_req_mgr_core_link *link)
 	link->last_sof_trigger_jiffies = 0;
 	link->wq_congestion = false;
 	link->try_for_internal_recovery = false;
-	link->is_sending_req = false;
-	link->resume_sync_curr_mask = 0;
-	link->resume_sync_dev_mask = 0;
-	link->exp_time_for_resume = 0;
 	atomic_set(&link->eof_event_cnt, 0);
-	link->cont_empty_slots = 0;
-	__cam_req_mgr_reset_apply_data(link);
-	__cam_req_mgr_reset_state_monitor_array(link);
-
-	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION - 1; i++)
-		link->sync_link[i] = NULL;
-	spin_unlock_bh(&link->req.reset_link_spin_lock);
-
 	mutex_lock(&link->lock);
 	link->properties_mask = CAM_LINK_PROPERTY_NONE;
 	mutex_unlock(&link->lock);
+	link->cont_empty_slots = 0;
+	link->is_shdr = false;
+	link->wait_for_dual_trigger = false;
+	link->debug_data.num_skip_frames = 0;
+	__cam_req_mgr_reset_apply_data(link);
+
+	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION - 1; i++)
+		link->sync_link[i] = NULL;
 }
 
 void cam_req_mgr_handle_core_shutdown(void)
@@ -131,7 +107,7 @@ static int __cam_req_mgr_setup_payload(struct cam_req_mgr_core_workq *workq)
 	int                      rc = 0;
 	struct crm_task_payload *task_data = NULL;
 
-	task_data = CAM_MEM_ZALLOC_ARRAY(
+	task_data = kcalloc(
 		workq->task.num_task, sizeof(*task_data),
 		GFP_KERNEL);
 	if (!task_data) {
@@ -223,15 +199,15 @@ static int __cam_req_mgr_inject_delay(
 			(slot->inject_delay_at_sof > 0)) {
 			slot->inject_delay_at_sof--;
 			CAM_DBG(CAM_CRM,
-				"Delay injected by pd %d device at SOF, inject_delay_at_sof:%d",
-				tbl->pd, slot->inject_delay_at_sof);
+				"Delay injected by pd %d device at SOF",
+				tbl->pd);
 			rc = -EAGAIN;
 		} else if ((trigger == CAM_TRIGGER_POINT_EOF) &&
 			(slot->inject_delay_at_eof > 0)) {
 			slot->inject_delay_at_eof--;
 			CAM_DBG(CAM_CRM,
-				"Delay injected by pd %d device at EOF, inject_delay_at_eof:%d",
-				tbl->pd, slot->inject_delay_at_eof);
+				"Delay injected by pd %d device at EOF",
+				tbl->pd);
 			rc = -EAGAIN;
 		}
 		__cam_req_mgr_dec_idx(&curr_idx, tbl->pd_delta,
@@ -315,7 +291,7 @@ static void __cam_req_mgr_find_dev_name(
 	for (i = 0; i < link->num_devs; i++) {
 		dev = &link->l_dev[i];
 		if (dev->dev_info.p_delay == pd) {
-			if (masked_val & BIT(dev->dev_bit))
+			if (masked_val & (1 << dev->dev_bit))
 				continue;
 			if (link->wq_congestion)
 				CAM_INFO_RATE_LIMIT(CAM_CRM,
@@ -331,108 +307,6 @@ static void __cam_req_mgr_find_dev_name(
 	}
 }
 
-static const char *__cam_req_mgr_operation_type_to_str(
-	enum cam_req_mgr_req_state type)
-{
-	switch (type) {
-	case CAM_CRM_REQ_READY:
-		return "REQ_READY";
-	case CAM_CRM_NOTIFY_TRIGGER:
-		return "NOTIFY_TRIGGER";
-	case CAM_CRM_PROCESS_TRIGGER:
-		return "PROCESS_TRIGGER";
-	case CAM_CRM_SEND_REQ:
-		return "SEND_REQ";
-	case CAM_CRM_NOTIFY_ERR:
-		return "NOTIFY_ERR";
-	case CAM_CRM_PROCESS_ERR:
-		return "PROCESS_ERR";
-	default:
-		return "INVALID_TYPE";
-	}
-}
-
-static void __cam_req_mgr_update_state_monitor_array(
-	struct cam_req_mgr_core_link *link,
-	struct cam_req_mgr_state_monitor *state)
-{
-	int idx = link->req.next_state_idx;
-	char *dev_name = NULL;
-	struct cam_req_mgr_state_monitor *state_monitor =
-		&link->req.state_monitor[idx];
-
-	dev_name = __cam_req_mgr_dev_handle_to_name(state->dev_hdl, link);
-
-	spin_lock_bh(&link->req.monitor_slock);
-	CAM_DBG(CAM_REQ,
-		"Update: link_hdl %x dev %x dev_name %s req_id %lld frame_id %lld set to State: %s",
-		link->link_hdl, state->dev_hdl,
-		dev_name,
-		state->req_id, state->frame_id,
-		__cam_req_mgr_operation_type_to_str(state->req_state));
-
-	state_monitor->req_state = state->req_state;
-	state_monitor->req_id = state->req_id;
-	state_monitor->dev_hdl = state->dev_hdl;
-	state_monitor->frame_id = state->frame_id;
-	scnprintf(state_monitor->name, sizeof(state_monitor->name), "%s", dev_name);
-	ktime_get_clocktai_ts64(&state_monitor->time_stamp);
-
-	__cam_req_mgr_inc_idx(&link->req.next_state_idx, 1, MAX_REQ_STATE_MONITOR_NUM);
-
-	spin_unlock_bh(&link->req.monitor_slock);
-}
-
-/**
- * __cam_req_mgr_dump_state_monitor_array()
- *
- * @brief    : dump the state monitor array, dump from index next_wr_idx
- *             to print state information in time order.
- * @link     : link pointer
- *
- */
-static void __cam_req_mgr_dump_state_monitor_array(
-	struct cam_req_mgr_core_link *link)
-{
-	int i;
-	int idx = link->req.next_state_idx;
-	struct tm ts;
-	struct timespec64 timespec;
-
-	/*
-	 * Get current time and print it immediately, wen need this log to cacluate the
-	 * difference between log time and the time we get using ktime_get_clocktai_ts64,
-	 * we need do like this because the time we get always has a 20-30ms difference from
-	 * log time and do not have a good solution at present.
-	 */
-	ktime_get_clocktai_ts64(&timespec);
-	time64_to_tm(timespec.tv_sec, 0, &ts);
-	CAM_INFO(CAM_CRM, "Link %x start dump state monitor array, time: %d-%d %d:%d:%d.%lld",
-		link->link_hdl, ts.tm_mon + 1, ts.tm_mday, ts.tm_hour,
-		ts.tm_min, ts.tm_sec, timespec.tv_nsec / 1000000);
-
-	CAM_INFO(CAM_CRM, "%16s  %6s  %10s  %8s  %10s",
-		"state", "req id", "dev hdl", "frame id", "time stamp");
-	spin_lock_bh(&link->req.monitor_slock);
-	for (i = 0; i < MAX_REQ_STATE_MONITOR_NUM; i++) {
-		if (link->req.state_monitor[idx].req_state != CAM_CRM_STATE_INVALID) {
-			time64_to_tm(link->req.state_monitor[idx].time_stamp.tv_sec, 0, &ts);
-			CAM_INFO(CAM_CRM, "%16s  %6d  %10x  %8d  %d-%d %d:%d:%d.%lld",
-				__cam_req_mgr_operation_type_to_str(
-				link->req.state_monitor[idx].req_state),
-				link->req.state_monitor[idx].req_id,
-				link->req.state_monitor[idx].dev_hdl,
-				link->req.state_monitor[idx].frame_id,
-				ts.tm_mon + 1, ts.tm_mday, ts.tm_hour,
-				ts.tm_min, ts.tm_sec,
-				link->req.state_monitor[idx].time_stamp.tv_nsec / 1000000);
-		}
-
-		__cam_req_mgr_inc_idx(&idx, 1, MAX_REQ_STATE_MONITOR_NUM);
-	}
-	spin_unlock_bh(&link->req.monitor_slock);
-}
-
 /**
  * __cam_req_mgr_notify_frame_skip()
  *
@@ -443,45 +317,13 @@ static int __cam_req_mgr_notify_frame_skip(
 	struct cam_req_mgr_core_link *link,
 	uint32_t trigger)
 {
-	int                                  rc = 0, i, j, pd, idx;
-	bool                                 found = false;
+	int                                  rc = 0, i, pd, idx;
 	struct cam_req_mgr_apply_request     frame_skip;
 	struct cam_req_mgr_apply            *apply_data = NULL;
 	struct cam_req_mgr_connected_device *dev = NULL;
 	struct cam_req_mgr_tbl_slot         *slot = NULL;
-	bool                                 frame_duration_changing = false;
-	struct cam_req_mgr_link_evt_data     evt_data;
 
 	apply_data = link->req.prev_apply_data;
-
-	if (link->max_delay < 0 || link->max_delay >= CAM_PIPELINE_DELAY_MAX) {
-		CAM_ERR(CAM_CRM, "link->max_delay is out of bounds: %d",
-			link->max_delay);
-		return -EINVAL;
-	}
-
-	for (i = 0; i < link->num_devs; i++) {
-		dev = &link->l_dev[i];
-		if ((dev->dev_info.dev_id == CAM_REQ_MGR_DEVICE_SENSOR) &&
-			(dev->ops && dev->ops->process_evt)) {
-			evt_data.req_id = apply_data[dev->pd_tbl->pd].req_id;
-			evt_data.dev_hdl = dev->dev_hdl;
-			evt_data.link_hdl = link->link_hdl;
-			evt_data.evt_type = CAM_REQ_MGR_LINK_EVT_FRAME_DURATION_CHANGING;
-			spin_lock_bh(&link->link_state_spin_lock);
-			evt_data.u.is_recovery = (link->state == CAM_CRM_LINK_STATE_ERR);
-			spin_unlock_bh(&link->link_state_spin_lock);
-			rc = dev->ops->process_evt(&evt_data);
-			if (rc) {
-				CAM_ERR(CAM_CRM,
-					"Failed to send FRAME_SKIP_AVALIABLE on link 0x%x dev 0x%x",
-					link->link_hdl, dev->dev_hdl);
-				return -EINVAL;
-			}
-			frame_duration_changing = evt_data.u.frame_duration_changing;
-			break;
-		}
-	}
 
 	for (i = 0; i < link->num_devs; i++) {
 		dev = &link->l_dev[i];
@@ -492,29 +334,29 @@ static int __cam_req_mgr_notify_frame_skip(
 			continue;
 		}
 
-		found = false;
 		idx = apply_data[pd].idx;
 		slot = &dev->pd_tbl->slot[idx];
 
-		for (j = 0; j < slot->ops.num_dev; j++) {
-			if (dev->dev_hdl == slot->ops.dev_hdl[j]) {
-				found = true;
-				break;
-			}
+		if ((slot->ops.dev_hdl == dev->dev_hdl) &&
+			(slot->ops.is_applied)) {
+			slot->ops.is_applied = false;
+			continue;
 		}
 
 		/*
 		 * If apply_at_eof is enabled do not apply at SOF
 		 * e.x. Flash device
 		 */
-		if ((trigger == CAM_TRIGGER_POINT_SOF) && found &&
+		if ((trigger == CAM_TRIGGER_POINT_SOF) &&
+			(dev->dev_hdl == slot->ops.dev_hdl) &&
 			(slot->ops.apply_at_eof))
 			continue;
 
 		/*
 		 * If apply_at_eof is not enabled ignore EOF
 		 */
-		if ((trigger == CAM_TRIGGER_POINT_EOF) && found &&
+		if ((trigger == CAM_TRIGGER_POINT_EOF) &&
+			(dev->dev_hdl == slot->ops.dev_hdl) &&
 			(!slot->ops.apply_at_eof))
 			continue;
 
@@ -526,13 +368,11 @@ static int __cam_req_mgr_notify_frame_skip(
 		frame_skip.report_if_bubble = 0;
 		frame_skip.last_applied_max_pd_req =
 			 link->req.prev_apply_data[link->max_delay].req_id;
-		frame_skip.frame_duration_changing = frame_duration_changing;
 
 		CAM_DBG(CAM_REQ,
-			"Notify_frame_skip: link: 0x%x pd %d req_id %lld last_applied %lld frame_duration_changing:%d",
+			"Notify_frame_skip: link: 0x%x pd %d req_id %lld last_applied %lld",
 			link->link_hdl, pd, apply_data[pd].req_id,
-			link->req.prev_apply_data[link->max_delay].req_id,
-			frame_duration_changing);
+			link->req.prev_apply_data[link->max_delay].req_id);
 		if ((dev->ops) && (dev->ops->notify_frame_skip))
 			dev->ops->notify_frame_skip(&frame_skip);
 	}
@@ -556,9 +396,9 @@ static int __cam_req_mgr_send_evt(
 	enum cam_req_mgr_device_error  error,
 	struct cam_req_mgr_core_link  *link)
 {
-	int i, rc = 0;
+	int i;
 	struct cam_req_mgr_link_evt_data     evt_data = {0};
-	struct cam_req_mgr_connected_device *device;
+	struct cam_req_mgr_connected_device *device = NULL;
 
 	CAM_DBG(CAM_CRM,
 		"Notify event type: %d to all connected devices on link: 0x%x",
@@ -570,31 +410,21 @@ static int __cam_req_mgr_send_evt(
 
 	for (i = 0; i < link->num_devs; i++) {
 		device = &link->l_dev[i];
-
-		evt_data.dev_hdl = device->dev_hdl;
-		evt_data.link_hdl = link->link_hdl;
-		evt_data.req_id = req_id;
-		evt_data.evt_type = type;
-		if (type == CAM_REQ_MGR_LINK_EVT_UPDATE_PROPERTIES)
-			evt_data.u.properties_mask = link->properties_mask;
-		else
+		if (device != NULL) {
+			evt_data.dev_hdl = device->dev_hdl;
+			evt_data.evt_type = type;
+			evt_data.link_hdl = link->link_hdl;
+			evt_data.req_id = req_id;
 			evt_data.u.error = error;
-
-		if (device->ops && device->ops->process_evt) {
-			rc = device->ops->process_evt(&evt_data);
-			if (rc) {
-				CAM_ERR(CAM_CRM,
-					"Failed to send evt %d on link 0x%x dev 0x%x req %lld",
-					type, link->link_hdl, device->dev_hdl, req_id);
-				break;
-			}
+			if (device->ops && device->ops->process_evt)
+				device->ops->process_evt(&evt_data);
 		}
 	}
 
 	/* Updated if internal recovery succeeded */
 	link->try_for_internal_recovery = evt_data.try_for_recovery;
 
-	return rc;
+	return 0;
 }
 
 /**
@@ -648,8 +478,6 @@ static int __cam_req_mgr_notify_error_on_link(
 	CAM_ERR_RATE_LIMIT(CAM_CRM,
 		"Notifying userspace to trigger recovery on link 0x%x for session %d",
 		link->link_hdl, session->session_hdl);
-
-	__cam_req_mgr_dump_state_monitor_array(link);
 
 	memset(&msg, 0, sizeof(msg));
 
@@ -942,8 +770,6 @@ static void __cam_req_mgr_flush_req_slot(
 
 		/* Reset input queue slot */
 		slot->req_id = -1;
-		slot->bubble_times = 0;
-		slot->internal_recovered = false;
 		slot->skip_idx = 1;
 		slot->recover = 0;
 		slot->additional_timeout = 0;
@@ -958,12 +784,10 @@ static void __cam_req_mgr_flush_req_slot(
 			CAM_DBG(CAM_CRM, "pd: %d: idx %d state %d",
 				tbl->pd, idx, tbl->slot[idx].state);
 			tbl->slot[idx].req_ready_map = 0;
-			tbl->slot[idx].req_apply_map = 0;
 			tbl->slot[idx].state = CRM_REQ_STATE_EMPTY;
 			tbl->slot[idx].ops.apply_at_eof = false;
-			for (i = 0; i < MAX_DEV_FOR_SPECIAL_OPS; i++)
-				tbl->slot[idx].ops.dev_hdl[i] = -1;
-			tbl->slot[idx].ops.num_dev = 0;
+			tbl->slot[idx].ops.dev_hdl = -1;
+			tbl->slot[idx].ops.is_applied = false;
 			tbl = tbl->next;
 		}
 	}
@@ -995,17 +819,15 @@ static void __cam_req_mgr_reset_req_slot(struct cam_req_mgr_core_link *link,
 	struct cam_req_mgr_req_tbl   *tbl = link->req.l_tbl;
 	struct cam_req_mgr_req_queue *in_q = link->req.in_q;
 
-	if (idx < 0) {
-		CAM_ERR(CAM_CRM, "Wrong array idx is sent, idx: %d", idx);
+	if (idx < 0)
 		return;
-	}
 
 	slot = &in_q->slot[idx];
 	CAM_DBG(CAM_CRM, "RESET: idx: %d: slot->status %d", idx, slot->status);
 
 	/* Check if CSL has already pushed new request*/
-	if ((slot->status == CRM_SLOT_STATUS_REQ_ADDED) ||
-		(in_q->last_applied_idx == idx))
+	if (slot->status == CRM_SLOT_STATUS_REQ_ADDED ||
+		in_q->last_applied_idx == idx)
 		return;
 
 	if ((slot->req_id > 0) && slot->num_sync_links)
@@ -1013,8 +835,6 @@ static void __cam_req_mgr_reset_req_slot(struct cam_req_mgr_core_link *link,
 
 	/* Reset input queue slot */
 	slot->req_id = -1;
-	slot->bubble_times = 0;
-	slot->internal_recovered = false;
 	slot->skip_idx = 0;
 	slot->recover = 0;
 	slot->additional_timeout = 0;
@@ -1022,8 +842,6 @@ static void __cam_req_mgr_reset_req_slot(struct cam_req_mgr_core_link *link,
 	slot->sync_mode = CAM_REQ_MGR_SYNC_MODE_NO_SYNC;
 	slot->status = CRM_SLOT_STATUS_NO_REQ;
 	slot->num_sync_links = 0;
-	slot->skip_set = false;
-	slot->frame_sync_shift = 0;
 	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION - 1; i++)
 		slot->sync_link_hdls[i] = 0;
 
@@ -1032,14 +850,12 @@ static void __cam_req_mgr_reset_req_slot(struct cam_req_mgr_core_link *link,
 		CAM_DBG(CAM_CRM, "pd: %d: idx %d state %d",
 			tbl->pd, idx, tbl->slot[idx].state);
 		tbl->slot[idx].req_ready_map = 0;
-		tbl->slot[idx].req_apply_map = 0;
 		tbl->slot[idx].state = CRM_REQ_STATE_EMPTY;
 		tbl->slot[idx].inject_delay_at_sof = 0;
 		tbl->slot[idx].inject_delay_at_eof = 0;
 		tbl->slot[idx].ops.apply_at_eof = false;
-		for (i = 0; i < MAX_DEV_FOR_SPECIAL_OPS; i++)
-			tbl->slot[idx].ops.dev_hdl[i] = -1;
-		tbl->slot[idx].ops.num_dev = 0;
+		tbl->slot[idx].ops.dev_hdl = -1;
+		tbl->slot[idx].ops.is_applied = false;
 		tbl = tbl->next;
 	}
 }
@@ -1088,24 +904,8 @@ static void __cam_req_mgr_validate_crm_wd_timer(
 		in_q->rd_idx, idx, current_req_id, current_frame_timeout);
 
 	if ((current_req_id == -1) && (next_req_id == -1)) {
-		/* Check for resume scenario for long exposure */
-		if (link->exp_time_for_resume) {
-			CAM_DBG(CAM_CRM,
-				"Modifying wd timer expiry to %d ms on link: 0x%x",
-				(link->exp_time_for_resume + CAM_REQ_MGR_WATCHDOG_TIMEOUT),
-				link->link_hdl);
-			spin_lock_bh(&link->link_state_spin_lock);
-			if (link->watchdog) {
-				crm_timer_modify(link->watchdog,
-					link->exp_time_for_resume +
-					CAM_REQ_MGR_WATCHDOG_TIMEOUT);
-			}
-			link->exp_time_for_resume = 0;
-			spin_unlock_bh(&link->link_state_spin_lock);
-		} else {
-			CAM_DBG(CAM_CRM,
-				"Skip modifying wd timer, continue with same timeout");
-		}
+		CAM_DBG(CAM_CRM,
+			"Skip modifying wd timer, continue with same timeout");
 		return;
 	}
 
@@ -1124,15 +924,15 @@ static void __cam_req_mgr_validate_crm_wd_timer(
 			crm_timer_modify(link->watchdog,
 				max_frame_timeout +
 				CAM_REQ_MGR_WATCHDOG_TIMEOUT);
-		}  else if (max_frame_timeout) {
-			max_frame_timeout = CAM_REQ_MGR_WATCHDOG_TIMEOUT +
-				CAM_REQ_MGR_COMPUTE_TIMEOUT(max_frame_timeout);
+		} else if (max_frame_timeout) {
 			CAM_DBG(CAM_CRM,
 				"Reset wd timer to frame from %d ms to %d ms",
 				link->watchdog->expires,
-				max_frame_timeout);
+				(max_frame_timeout +
+				 CAM_REQ_MGR_WATCHDOG_TIMEOUT));
 			crm_timer_modify(link->watchdog,
-				max_frame_timeout);
+				max_frame_timeout +
+				CAM_REQ_MGR_WATCHDOG_TIMEOUT);
 		} else if (!max_frame_timeout && (link->watchdog->expires >
 			CAM_REQ_MGR_WATCHDOG_TIMEOUT)) {
 			CAM_DBG(CAM_CRM,
@@ -1180,7 +980,7 @@ static int __cam_req_mgr_check_for_lower_pd_devices(
  *             devices with lower pipeline delay value. But if there are
  *             continuous max_delay empty slots, we don't need to move to
  *             next slot since the last request is applied to all devices.
- * @link     : Link handle
+ * @in_q     : Pointer to input queue where req mgr wil peep into
  *
  * @return   : 0 for success, negative for failure
  */
@@ -1245,13 +1045,37 @@ static int __cam_req_mgr_move_to_next_req_slot(
 	return rc;
 }
 
+static void cam_req_mgr_reconfigure_link(struct cam_req_mgr_core_link *link,
+	struct cam_req_mgr_connected_device *device, bool is_active)
+{
+	int i = 0;
+	struct cam_req_mgr_connected_device *dev = NULL;
+	struct cam_req_mgr_req_tbl          *tbl = NULL;
+
+	for (i = 0; i < link->num_devs; i++) {
+		dev = &link->l_dev[i];
+
+		if (dev->dev_info.trigger_on && !dev->dev_info.is_shdr_master) {
+			dev->is_active = is_active;
+			tbl = dev->pd_tbl;
+			if (is_active) {
+				tbl->dev_mask |= (1 << dev->dev_bit);
+			} else {
+				tbl->dev_mask &= ~(1 << dev->dev_bit);
+				dev->dev_info.mode_switch_req = 0;
+			}
+		}
+
+	}
+}
+
 /**
  * __cam_req_mgr_send_req()
  *
- * @brief              : send request id to be applied to each device connected on link
- * @link               : pointer to link whose input queue and req tbl are
- *                       traversed through
- * @in_q               : pointer to input request queue
+ * @brief    : send request id to be applied to each device connected on link
+ * @link     : pointer to link whose input queue and req tbl are
+ *             traversed through
+ * @in_q     : pointer to input request queue
  *
  * @return   : 0 for success, negative for failure
  *
@@ -1260,18 +1084,14 @@ static int __cam_req_mgr_send_req(struct cam_req_mgr_core_link *link,
 	struct cam_req_mgr_req_queue *in_q, uint32_t trigger,
 	struct cam_req_mgr_connected_device **failed_dev)
 {
-	int                                  rc = 0, pd, i, j, idx;
-	bool                                 found = false;
+	int                                  rc = 0, pd, i, idx;
 	int64_t                              req_applied_to_min_pd = -1;
 	struct cam_req_mgr_connected_device *dev = NULL;
 	struct cam_req_mgr_apply_request     apply_req;
 	struct cam_req_mgr_link_evt_data     evt_data;
 	struct cam_req_mgr_tbl_slot          *slot = NULL;
-	struct cam_req_mgr_slot              *req_slot = NULL;
 	struct cam_req_mgr_apply             *apply_data = NULL;
-	struct cam_req_mgr_apply             *prev_apply_data = NULL;
-	struct cam_req_mgr_state_monitor     state;
-	bool                                 frame_duration_changing = false;
+	bool                                 prev_dual_trigger_status = false;
 
 	apply_req.link_hdl = link->link_hdl;
 	apply_req.report_if_bubble = 0;
@@ -1281,47 +1101,12 @@ static int __cam_req_mgr_send_req(struct cam_req_mgr_core_link *link,
 			apply_req.re_apply = true;
 	}
 
-	spin_lock_bh(&link->link_state_spin_lock);
 	if (link->state == CAM_CRM_LINK_STATE_ERR)
 		apply_req.recovery = true;
 	else
 		apply_req.recovery = false;
-	spin_unlock_bh(&link->link_state_spin_lock);
 
-	if (link->max_delay < 0 || link->max_delay >= CAM_PIPELINE_DELAY_MAX) {
-		CAM_ERR(CAM_CRM, "link->max_delay is out of bounds: %d",
-			link->max_delay);
-		return -EINVAL;
-	}
-
-	req_slot = &in_q->slot[in_q->rd_idx];
 	apply_data = link->req.apply_data;
-	prev_apply_data = link->req.prev_apply_data;
-
-	for (i = 0; i < link->num_devs; i++) {
-		dev = &link->l_dev[i];
-		pd = dev->pd_tbl->pd;
-		if ((dev->dev_info.dev_id == CAM_REQ_MGR_DEVICE_SENSOR) &&
-			(dev->ops && dev->ops->process_evt) &&
-			(apply_data[pd].skip_idx || (apply_data[pd].req_id < 0))) {
-			evt_data.req_id = prev_apply_data[pd].req_id;
-			evt_data.dev_hdl = dev->dev_hdl;
-			evt_data.link_hdl = link->link_hdl;
-			evt_data.evt_type = CAM_REQ_MGR_LINK_EVT_FRAME_DURATION_CHANGING;
-			spin_lock_bh(&link->link_state_spin_lock);
-			evt_data.u.is_recovery = (link->state == CAM_CRM_LINK_STATE_ERR);
-			spin_unlock_bh(&link->link_state_spin_lock);
-			rc = dev->ops->process_evt(&evt_data);
-			if (rc) {
-				CAM_ERR(CAM_CRM,
-					"Failed to send FRAME_SKIP_AVALIABLE on link 0x%x dev 0x%x",
-					link->link_hdl, dev->dev_hdl);
-				return -EINVAL;
-			}
-			frame_duration_changing = evt_data.u.frame_duration_changing;
-			break;
-		}
-	}
 
 	/*
 	 * This For loop is to address the special operation requested
@@ -1336,32 +1121,28 @@ static int __cam_req_mgr_send_req(struct cam_req_mgr_core_link *link,
 			continue;
 		}
 
-		found = false;
 		idx = apply_data[pd].idx;
 		slot = &dev->pd_tbl->slot[idx];
 
-		if (!slot->ops.num_dev || (slot->ops.num_dev > MAX_DEV_FOR_SPECIAL_OPS)) {
+		if (slot->ops.dev_hdl < 0) {
 			CAM_DBG(CAM_CRM,
-				"No special ops detected for slot %d dev %s num_dev %d",
-				idx, dev->dev_info.name, slot->ops.num_dev);
+				"No special ops detected for slot %d dev %s",
+				idx, dev->dev_info.name);
 			continue;
 		}
 
-		for (j = 0; j < slot->ops.num_dev; j++) {
-			if (dev->dev_hdl == slot->ops.dev_hdl[j]) {
-				found = true;
-				break;
-			}
+		if (!dev->is_active) {
+			CAM_DBG(CAM_CRM, "Device %x linked with link %x is not active",
+			dev->dev_hdl, link->link_hdl);
+			continue;
 		}
 
-		if (!found) {
+		if (dev->dev_hdl != slot->ops.dev_hdl) {
 			CAM_DBG(CAM_CRM,
-				"Dev_hdl : %d Not matched", dev->dev_hdl);
+				"Dev_hdl : %d Not matched:: Expected dev_hdl: %d",
+				dev->dev_hdl, slot->ops.dev_hdl);
 			continue;
 		}
-
-		if (slot->req_apply_map & BIT(dev->dev_bit))
-			continue;
 
 		if (apply_data[pd].skip_idx ||
 			(apply_data[pd].req_id < 0)) {
@@ -1400,36 +1181,30 @@ static int __cam_req_mgr_send_req(struct cam_req_mgr_core_link *link,
 		apply_req.request_id =
 			apply_data[pd].req_id;
 		apply_req.trigger_point = trigger;
-		if ((dev->ops) && (dev->ops->apply_req)) {
+		if ((dev->ops) && (dev->ops->apply_req) &&
+			(!slot->ops.is_applied)) {
 			rc = dev->ops->apply_req(&apply_req);
 			if (rc) {
 				*failed_dev = dev;
 				__cam_req_mgr_notify_frame_skip(link,
 					trigger);
 				return rc;
-			} else
-				slot->req_apply_map |= BIT(dev->dev_bit);
+			}
 		} else {
 			CAM_DBG(CAM_REQ,
-				"link_hdl: %x pd: %d req_id %lld ops %p apply_req %p",
-				link->link_hdl, pd, apply_req.request_id,
-				dev->ops, (dev->ops ? dev->ops->apply_req : NULL));
+				"link_hdl: %x pd: %d req_id %lld has applied",
+				link->link_hdl, pd, apply_req.request_id);
 			break;
 		}
 
-		state.req_state = CAM_CRM_SEND_REQ;
-		state.req_id = apply_req.request_id;
-		state.dev_hdl = apply_req.dev_hdl;
-		state.frame_id = -1;
-		__cam_req_mgr_update_state_monitor_array(link, &state);
-
 		CAM_DBG(CAM_REQ,
-			"SEND: link_hdl %x dev %s pd %d req_id %lld",
+			"SEND: link_hdl %x dev %s pd %d req_id %lld is applied %d",
 			link->link_hdl, dev->dev_info.name,
-			pd, apply_req.request_id);
+			pd, apply_req.request_id, slot->ops.is_applied);
 
 		if ((trigger == CAM_TRIGGER_POINT_EOF) &&
 			(slot->ops.apply_at_eof)) {
+			slot->ops.is_applied = true;
 			slot->ops.apply_at_eof = false;
 			if (atomic_read(&link->eof_event_cnt) > 0)
 				atomic_dec(&link->eof_event_cnt);
@@ -1451,15 +1226,23 @@ static int __cam_req_mgr_send_req(struct cam_req_mgr_core_link *link,
 			if (!(dev->dev_info.trigger & trigger))
 				continue;
 
+			idx = apply_data[pd].idx;
+			slot = &dev->pd_tbl->slot[idx];
+
+			if (dev->dev_info.trigger_on && !dev->dev_info.is_shdr_master &&
+				slot->ops.skip_isp_apply) {
+				CAM_DBG(CAM_CRM, "Skip slave switch req %d apply %lld",
+					dev->dev_info.mode_switch_req, apply_data[pd].req_id);
+				continue;
+			}
+
 			if (apply_data[pd].skip_idx ||
 				(apply_data[pd].req_id < 0)) {
 				CAM_DBG(CAM_CRM,
-					"dev %s skip %d req_id %lld prev_apply_req:%lld frame_duration_changing:%d",
+					"dev %s skip %d req_id %lld",
 					dev->dev_info.name,
 					apply_data[pd].skip_idx,
-					apply_data[pd].req_id,
-					link->req.prev_apply_data[pd].req_id,
-					frame_duration_changing);
+					apply_data[pd].req_id);
 				apply_req.dev_hdl = dev->dev_hdl;
 				apply_req.request_id =
 					link->req.prev_apply_data[pd].req_id;
@@ -1467,21 +1250,14 @@ static int __cam_req_mgr_send_req(struct cam_req_mgr_core_link *link,
 				apply_req.report_if_bubble = 0;
 				apply_req.last_applied_max_pd_req =
 					link->req.prev_apply_data[link->max_delay].req_id;
-				apply_req.no_further_requests =
-					(req_slot->req_id == -1) ? true : false;
-				apply_req.frame_duration_changing = frame_duration_changing;
 				if ((dev->ops) && (dev->ops->notify_frame_skip))
 					dev->ops->notify_frame_skip(&apply_req);
 				continue;
 			}
 
-			found = false;
-
 			apply_req.dev_hdl = dev->dev_hdl;
 			apply_req.request_id =
 				apply_data[pd].req_id;
-			idx = apply_data[pd].idx;
-			slot = &dev->pd_tbl->slot[idx];
 			apply_req.report_if_bubble =
 				in_q->slot[idx].recover;
 
@@ -1498,61 +1274,56 @@ static int __cam_req_mgr_send_req(struct cam_req_mgr_core_link *link,
 					apply_req.re_apply = true;
 			}
 
-			if (slot->req_apply_map & BIT(dev->dev_bit))
+			if ((slot->ops.dev_hdl == dev->dev_hdl) &&
+				(slot->ops.is_applied)) {
+				slot->ops.is_applied = false;
 				continue;
-
-			for (j = 0; j < slot->ops.num_dev; j++) {
-				if (dev->dev_hdl == slot->ops.dev_hdl[j]) {
-					found = true;
-					break;
-				}
 			}
 
 			/*
 			 * If apply_at_eof is enabled do not apply at SOF
 			 * e.x. Flash device
 			 */
-			if ((trigger == CAM_TRIGGER_POINT_SOF) && found &&
+			if ((trigger == CAM_TRIGGER_POINT_SOF) &&
+				(dev->dev_hdl == slot->ops.dev_hdl) &&
 				(slot->ops.apply_at_eof))
 				continue;
 
-			if ((trigger == CAM_TRIGGER_POINT_EOF) && found &&
+			/*
+			 * If apply_at_eof is not enabled ignore EOF
+			 */
+			if ((trigger == CAM_TRIGGER_POINT_EOF) &&
+				(dev->dev_hdl == slot->ops.dev_hdl) &&
 				(!slot->ops.apply_at_eof))
 				continue;
 
 			apply_req.trigger_point = trigger;
-			apply_req.last_applied_done_timestamp = 0;
-			apply_req.frame_duration_changing = frame_duration_changing;
-			if ((dev->dev_info.dev_id == CAM_REQ_MGR_DEVICE_IFE) &&
-				(in_q->slot[idx].mismatched_frame_mode == CRM_NOTIFY_MISMATCHED_FRMAE))
-				apply_req.last_applied_done_timestamp = link->last_applied_done_timestamp;
-
+			apply_req.dual_trigger_status = CAM_REQ_DUAL_TRIGGER_NONE;
 			CAM_DBG(CAM_REQ,
-				"SEND: link_hdl %x dev %s pd %d req_id %lld frame_duration_changing %d",
+				"SEND: link_hdl %x dev %s pd %d req_id %lld",
 				link->link_hdl, dev->dev_info.name,
-				pd, apply_req.request_id,
-				frame_duration_changing);
+				pd, apply_req.request_id);
 			if (dev->ops && dev->ops->apply_req) {
 				rc = dev->ops->apply_req(&apply_req);
 				if (rc < 0) {
 					*failed_dev = dev;
 					break;
-				} else
-					slot->req_apply_map |= BIT(dev->dev_bit);
+				}
 			}
 
-			if (dev->dev_info.dev_id == CAM_REQ_MGR_DEVICE_SENSOR) {
-				link->last_applied_done_timestamp = apply_req.last_applied_done_timestamp;
-				CAM_DBG(CAM_REQ,
-					"Apply req:%lld done with last_applied_done_timestamp:0x%llx",
-					apply_req.request_id, link->last_applied_done_timestamp);
-			}
+			if (link->is_shdr && dev->dev_info.is_shdr_master) {
+				prev_dual_trigger_status = link->wait_for_dual_trigger;
+				if (apply_req.dual_trigger_status ==
+					CAM_REQ_DUAL_TRIGGER_TWO_EXPOSURE)
+					link->wait_for_dual_trigger = true;
+				else if (apply_req.dual_trigger_status ==
+					CAM_REQ_DUAL_TRIGGER_ONE_EXPOSURE)
+					link->wait_for_dual_trigger = false;
 
-			state.req_state = CAM_CRM_SEND_REQ;
-			state.req_id = apply_req.request_id;
-			state.dev_hdl = apply_req.dev_hdl;
-			state.frame_id = -1;
-			__cam_req_mgr_update_state_monitor_array(link, &state);
+				if (prev_dual_trigger_status != link->wait_for_dual_trigger)
+					cam_req_mgr_reconfigure_link(
+						link, dev, link->wait_for_dual_trigger);
+			}
 
 			if (pd == link->min_delay)
 				req_applied_to_min_pd = apply_req.request_id;
@@ -1560,7 +1331,6 @@ static int __cam_req_mgr_send_req(struct cam_req_mgr_core_link *link,
 			trace_cam_req_mgr_apply_request(link, &apply_req, dev);
 		}
 	}
-
 	if (rc < 0) {
 		CAM_WARN_RATE_LIMIT(CAM_CRM, "APPLY FAILED pd %d req_id %lld",
 			dev->dev_info.p_delay, apply_req.request_id);
@@ -1611,7 +1381,6 @@ static int __cam_req_mgr_check_link_is_ready(struct cam_req_mgr_core_link *link,
 	struct cam_req_mgr_traverse    traverse_data;
 	struct cam_req_mgr_req_queue  *in_q;
 	struct cam_req_mgr_apply      *apply_data;
-	struct cam_req_mgr_slot       *link_slot = NULL;
 
 	in_q = link->req.in_q;
 
@@ -1646,12 +1415,14 @@ static int __cam_req_mgr_check_link_is_ready(struct cam_req_mgr_core_link *link,
 		link->initial_skip = false;
 	}
 
-	link_slot = &link->req.in_q->slot[idx];
 	/*
 	 *  Traverse through all pd tables, if result is success,
 	 *  apply the settings
 	 */
 	rc = __cam_req_mgr_traverse(&traverse_data);
+	CAM_DBG(CAM_CRM,
+		"SOF: idx %d result %x pd_mask %x rc %d",
+		idx, traverse_data.result, link->pd_mask, rc);
 
 	if (!rc && traverse_data.result == link->pd_mask) {
 		CAM_DBG(CAM_CRM,
@@ -1660,19 +1431,14 @@ static int __cam_req_mgr_check_link_is_ready(struct cam_req_mgr_core_link *link,
 			apply_data[2].req_id,
 			apply_data[1].req_id,
 			apply_data[0].req_id);
-		if (unlikely((g_crm_core_dev->simulate_skip_frame) && (link_slot->skip_set))) {
-			rc = -EAGAIN;
-			CAM_WARN(CAM_CRM, "Simulate Skip on link: 0x%x req_id= %lld :%lld :%lld",
-				link->link_hdl, apply_data[2].req_id,
-				apply_data[1].req_id, apply_data[0].req_id);
-			link_slot->skip_set = false;
-		}
+		link->debug_data.num_skip_frames = 0;
 	} else {
 		rc = -EAGAIN;
 		__cam_req_mgr_find_dev_name(link,
 			traverse_data.result_data.req_id,
 			traverse_data.result_data.pd,
 			traverse_data.result_data.masked_value);
+		link->debug_data.num_skip_frames++;
 	}
 
 	return rc;
@@ -1893,7 +1659,6 @@ static int __cam_req_mgr_check_sync_req_is_ready(
 	uint64_t sync_frame_duration = 0;
 	uint64_t sof_timestamp_delta = 0;
 	uint64_t master_slave_diff = 0;
-	uint64_t ref_timestamp, sync_ref_timestamp;
 	bool ready = true, sync_ready = true;
 	int slot_idx_diff = 0;
 
@@ -1920,7 +1685,7 @@ static int __cam_req_mgr_check_sync_req_is_ready(
 		link->link_hdl, sync_link->link_hdl, req_id);
 
 	if ((sync_link->initial_skip) &&
-		(req_id > sync_req_id)) {
+		(req_id >= sync_req_id)) {
 		link->initial_skip = false;
 		CAM_DBG(CAM_CRM,
 			"sync link %x not streamed on",
@@ -1934,24 +1699,21 @@ static int __cam_req_mgr_check_sync_req_is_ready(
 	else
 		sync_frame_duration = DEFAULT_FRAME_DURATION;
 
-	ref_timestamp = link->sof_timestamp + slot->frame_sync_shift;
-	sync_ref_timestamp = sync_link->sof_timestamp + sync_rd_slot->frame_sync_shift;
-
 	sof_timestamp_delta =
-		(ref_timestamp >= sync_ref_timestamp)
-		? (ref_timestamp - sync_ref_timestamp)
-		: (sync_ref_timestamp - ref_timestamp);
+		link->sof_timestamp >= sync_link->sof_timestamp
+		? link->sof_timestamp - sync_link->sof_timestamp
+		: sync_link->sof_timestamp - link->sof_timestamp;
 
 	CAM_DBG(CAM_CRM,
-		"sync link %x last frame_duration is %d ns sof_timestamp_delta:%llu ns",
-		sync_link->link_hdl, sync_frame_duration, sof_timestamp_delta);
+		"sync link %x last frame_duration is %d ns",
+		sync_link->link_hdl, sync_frame_duration);
 
 	if (link->initial_skip) {
 		link->initial_skip = false;
 
-		if ((ref_timestamp > sync_ref_timestamp) &&
-			(sync_ref_timestamp > 0) &&
-			(ref_timestamp - sync_ref_timestamp) <
+		if ((link->sof_timestamp > sync_link->sof_timestamp) &&
+			(sync_link->sof_timestamp > 0) &&
+			(link->sof_timestamp - sync_link->sof_timestamp) <
 			(sync_frame_duration / 2)) {
 			/*
 			 * If this frame sync with the previous frame of sync
@@ -1962,7 +1724,7 @@ static int __cam_req_mgr_check_sync_req_is_ready(
 				"This frame sync with previous sync_link %x frame",
 				sync_link->link_hdl);
 			return -EAGAIN;
-		} else if (ref_timestamp <= sync_ref_timestamp) {
+		} else if (link->sof_timestamp <= sync_link->sof_timestamp) {
 			/*
 			 * Sometimes, link receives the SOF event is eariler
 			 * than sync link in IFE CSID side, but link's SOF
@@ -1989,6 +1751,7 @@ static int __cam_req_mgr_check_sync_req_is_ready(
 	if (sync_slot_idx == -1) {
 		CAM_DBG(CAM_CRM, "Req: %lld not found on link: %x [other link]",
 			req_id, sync_link->link_hdl);
+		sync_ready = false;
 		return -EAGAIN;
 	}
 
@@ -2017,11 +1780,8 @@ static int __cam_req_mgr_check_sync_req_is_ready(
 	if (sync_link->req.in_q) {
 		rc = __cam_req_mgr_check_link_is_ready(sync_link,
 			sync_slot_idx, true);
-		if (rc &&
-			(sync_link->req.in_q->slot[sync_slot_idx].status !=
-				CRM_SLOT_STATUS_REQ_APPLIED) &&
-			(sync_link->req.in_q->slot[sync_slot_idx].status !=
-				CRM_SLOT_STATUS_REQ_READY)) {
+		if (rc && (sync_link->req.in_q->slot[sync_slot_idx].status !=
+				CRM_SLOT_STATUS_REQ_APPLIED)) {
 			CAM_DBG(CAM_CRM,
 				"Req: %lld not ready on link: %x, rc=%d",
 				req_id, sync_link->link_hdl, rc);
@@ -2065,7 +1825,7 @@ static int __cam_req_mgr_check_sync_req_is_ready(
 	master_slave_diff = sync_frame_duration;
 	do_div(master_slave_diff, 5);
 	if ((trigger == CAM_TRIGGER_POINT_SOF) &&
-		(sync_ref_timestamp > 0) &&
+		(sync_link->sof_timestamp > 0) &&
 		(sof_timestamp_delta < master_slave_diff) &&
 		(sync_rd_slot->sync_mode == CAM_REQ_MGR_SYNC_MODE_SYNC) &&
 		(req_id >= link->initial_sync_req) &&
@@ -2092,8 +1852,8 @@ static int __cam_req_mgr_check_sync_req_is_ready(
 				"sync link %x too quickly, skip next frame of sync link",
 				sync_link->link_hdl);
 			link->sync_link_sof_skip = true;
-		} else if ((sync_link->req.in_q->slot[sync_slot_idx].status !=
-			CRM_SLOT_STATUS_REQ_APPLIED) && !sync_link->is_sending_req) {
+		} else if (sync_link->req.in_q->slot[sync_slot_idx].status !=
+			CRM_SLOT_STATUS_REQ_APPLIED) {
 			CAM_DBG(CAM_CRM,
 				"link %x other not applied", link->link_hdl);
 			return -EAGAIN;
@@ -2142,15 +1902,12 @@ static int __cam_req_mgr_check_multi_sync_link_ready(
 				}
 			}
 
-			spin_lock_bh(&sync_link[i]->link_state_spin_lock);
-			if (sync_link[i]->state == CAM_CRM_LINK_STATE_IDLE) {
-				spin_unlock_bh(&sync_link[i]->link_state_spin_lock);
+			if (sync_link[i]->state ==
+				CAM_CRM_LINK_STATE_IDLE) {
 				CAM_ERR(CAM_CRM, "sync link hdl %x is idle",
 					sync_link[i]->link_hdl);
 				return -EINVAL;
 			}
-			spin_unlock_bh(&sync_link[i]->link_state_spin_lock);
-
 			if (link->max_delay == sync_link[i]->max_delay) {
 				rc = __cam_req_mgr_check_sync_req_is_ready(
 						link, sync_link[i],
@@ -2211,11 +1968,62 @@ static int __cam_req_mgr_check_multi_sync_link_ready(
 }
 
 /**
+ * __cam_req_mgr_check_for_eof()
+ *
+ * @brief    : Checks for eof trigger type
+ * @link     : pointer to link whose input queue and req tbl are
+ *             traversed through
+ *
+ * @return   : eof trigger type
+ *
+ */
+enum crm_req_eof_trigger_type __cam_req_mgr_check_for_eof(
+	struct cam_req_mgr_core_link *link)
+{
+	int32_t                        curr_idx;
+	struct cam_req_mgr_req_queue  *in_q;
+	enum crm_req_eof_trigger_type  eof_trigger_type;
+	struct cam_req_mgr_tbl_slot   *slot = NULL;
+	struct cam_req_mgr_req_tbl    *tbl;
+
+	in_q = link->req.in_q;
+	tbl = link->req.l_tbl;
+	curr_idx = in_q->rd_idx;
+	eof_trigger_type = CAM_REQ_EOF_TRIGGER_NONE;
+
+	while (tbl != NULL) {
+		slot = &tbl->slot[curr_idx];
+
+		if (slot->ops.is_applied) {
+			eof_trigger_type = CAM_REQ_EOF_TRIGGER_APPLIED;
+			break;
+		} else if (slot->ops.apply_at_eof) {
+			eof_trigger_type = CAM_REQ_EOF_TRIGGER_NOT_APPLY;
+			break;
+		}
+
+		if (tbl->next)
+			__cam_req_mgr_dec_idx(&curr_idx, tbl->pd_delta,
+				tbl->num_slots);
+
+		tbl = tbl->next;
+	}
+
+	CAM_DBG(CAM_REQ,
+		"Req[%lld] idx %d req_status %d link_hdl %x eof_trigger_type %x",
+		in_q->slot[in_q->rd_idx].req_id, in_q->rd_idx,
+		in_q->slot[in_q->rd_idx].status, link->link_hdl,
+		eof_trigger_type);
+
+	return eof_trigger_type;
+}
+
+/**
  * __cam_req_mgr_process_req()
  *
- * @brief              : processes read index in request queue and traverse through table
- * @link               : pointer to link whose input queue and req tbl are
- *                       traversed through
+ * @brief    : processes read index in request queue and traverse through table
+ * @link     : pointer to link whose input queue and req tbl are
+ *             traversed through
  *
  * @return   : 0 for success, negative for failure
  *
@@ -2223,19 +2031,17 @@ static int __cam_req_mgr_check_multi_sync_link_ready(
 static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 	struct cam_req_mgr_trigger_notify *trigger_data)
 {
-	int                                  rc = 0, idx, pd, i;
+	int                                  rc = 0, idx, i;
 	int                                  reset_step = 0;
-	bool                                 is_applied = true;
 	int32_t                              num_sync_links;
 	uint32_t                             trigger = trigger_data->trigger;
 	uint64_t                             wq_sched_timeout = 0;
 	struct cam_req_mgr_slot             *slot = NULL;
-	struct cam_req_mgr_tbl_slot         *tbl_slot = NULL;
 	struct cam_req_mgr_req_queue        *in_q;
 	struct cam_req_mgr_core_session     *session;
 	struct cam_req_mgr_connected_device *dev = NULL;
 	struct cam_req_mgr_core_link        *tmp_link = NULL;
-	struct cam_req_mgr_apply            *apply_data = NULL;
+	enum crm_req_eof_trigger_type        eof_trigger_type;
 	struct cam_req_mgr_core_link
 		*sync_link[MAXIMUM_LINKS_PER_SESSION - 1];
 
@@ -2280,14 +2086,13 @@ static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 		(trigger != CAM_TRIGGER_POINT_EOF))
 		goto end;
 
+	eof_trigger_type = __cam_req_mgr_check_for_eof(link);
+
 	if ((trigger == CAM_TRIGGER_POINT_EOF) &&
-		(!atomic_read(&link->eof_event_cnt))) {
+		(eof_trigger_type == CAM_REQ_EOF_TRIGGER_NONE)) {
 		CAM_DBG(CAM_CRM, "Not any request to schedule at EOF");
 		goto end;
 	}
-
-	if (slot->status == CRM_SLOT_STATUS_REQ_APPLIED)
-		goto end;
 
 	if (trigger == CAM_TRIGGER_POINT_SOF) {
 
@@ -2383,6 +2188,14 @@ static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 			}
 		}
 
+		if (!rc) {
+			if ((trigger == CAM_TRIGGER_POINT_SOF) &&
+				(eof_trigger_type == CAM_REQ_EOF_TRIGGER_NOT_APPLY)) {
+				CAM_DBG(CAM_CRM, "EOF apply first");
+				rc = -EAGAIN;
+			}
+		}
+
 		if (rc < 0) {
 			/*
 			 * If traverse result is not success, then some devices
@@ -2409,32 +2222,17 @@ static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 			goto end;
 		} else {
 			slot->status = CRM_SLOT_STATUS_REQ_READY;
-			link->is_sending_req = true;
 			CAM_DBG(CAM_REQ,
 				"linx_hdl %x Req[%lld] idx %d ready to apply",
 				link->link_hdl, in_q->slot[in_q->rd_idx].req_id,
 				in_q->rd_idx);
 		}
-	} else {
-		rc = __cam_req_mgr_inject_delay(link->req.l_tbl,
-			slot->idx, trigger);
-		if (rc < 0) {
-			CAM_DBG(CAM_CRM,
-				"linx_hdl %x Req: %lld needs to inject delay at %s",
-				link->link_hdl, slot->req_id,
-				(trigger == CAM_TRIGGER_POINT_SOF) ? "SOF" : "EOF");
-			__cam_req_mgr_notify_frame_skip(link, trigger);
-			__cam_req_mgr_validate_crm_wd_timer(link);
-			goto end;
-		}
 	}
-	mutex_unlock(&session->lock);
 
 	rc = __cam_req_mgr_send_req(link, link->req.in_q, trigger, &dev);
 	if (rc < 0) {
 		/* Apply req failed retry at next sof */
 		slot->status = CRM_SLOT_STATUS_REQ_PENDING;
-		link->is_sending_req = false;
 
 		if (!link->wq_congestion && dev) {
 			if (rc != -EAGAIN)
@@ -2483,6 +2281,8 @@ static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 		/* Check for any long exposure settings */
 		__cam_req_mgr_validate_crm_wd_timer(link);
 
+		CAM_DBG(CAM_CRM, "Applied req[%lld] on link[%x] success",
+			slot->req_id, link->link_hdl);
 		spin_lock_bh(&link->link_state_spin_lock);
 		if (link->state == CAM_CRM_LINK_STATE_ERR) {
 			CAM_WARN(CAM_CRM, "Err recovery done idx %d",
@@ -2494,33 +2294,18 @@ static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 		if (link->sync_link_sof_skip)
 			link->sync_link_sof_skip = false;
 
-		apply_data = link->req.apply_data;
-
-		for (i = 0; i < link->num_devs; i++) {
-			dev = &link->l_dev[i];
-			pd = dev->dev_info.p_delay;
-
-			if (pd >= CAM_PIPELINE_DELAY_MAX) {
-				rc = -EINVAL;
-				CAM_ERR(CAM_CRM, "link_hdl %x dev %s pd %d greater than max",
-					link->link_hdl, dev->dev_info.name, pd);
-				goto end;
-			}
-
-			idx = apply_data[pd].idx;
-			tbl_slot = &dev->pd_tbl->slot[idx];
-
-			if ((apply_data[pd].req_id != -1) &&
-				(tbl_slot->req_apply_map != dev->pd_tbl->dev_mask)) {
-				is_applied = false;
-				break;
-			}
-		}
-
-		if (is_applied) {
+		/*
+		 * Below two cases can move slot to APPLIED status,
+		 * 1# there is no eof trigger request
+		 * 2# eof trigger is applied and the devcies which need to
+		 * be applied at SOF are also applied.
+		 */
+		if (((eof_trigger_type == CAM_REQ_EOF_TRIGGER_NONE) ||
+			(eof_trigger_type == CAM_REQ_EOF_TRIGGER_APPLIED)) &&
+			(trigger == CAM_TRIGGER_POINT_SOF)) {
 			slot->status = CRM_SLOT_STATUS_REQ_APPLIED;
 
-			CAM_DBG(CAM_CRM, "req %d is applied on link %x success",
+			CAM_DBG(CAM_CRM, "req %d is applied on link %x",
 				slot->req_id,
 				link->link_hdl);
 			idx = in_q->rd_idx;
@@ -2543,11 +2328,7 @@ static int __cam_req_mgr_process_req(struct cam_req_mgr_core_link *link,
 				in_q->num_slots);
 			__cam_req_mgr_reset_req_slot(link, idx);
 		}
-		link->is_sending_req = false;
 	}
-
-	return rc;
-
 end:
 	mutex_unlock(&session->lock);
 	return rc;
@@ -2610,12 +2391,14 @@ static struct cam_req_mgr_req_tbl *__cam_req_mgr_create_pd_tbl(int32_t delay)
 	int i = 0;
 
 	struct cam_req_mgr_req_tbl *tbl =
-		CAM_MEM_ZALLOC(sizeof(struct cam_req_mgr_req_tbl), GFP_KERNEL);
+		kzalloc(sizeof(struct cam_req_mgr_req_tbl), GFP_KERNEL);
 	if (tbl != NULL) {
 		tbl->num_slots = MAX_REQ_SLOTS;
 		CAM_DBG(CAM_CRM, "pd= %d slots= %d", delay, tbl->num_slots);
 		for (i = 0; i < MAX_REQ_SLOTS; i++) {
 			tbl->slot[i].ops.apply_at_eof = false;
+			tbl->slot[i].ops.dev_hdl = -1;
+			tbl->slot[i].ops.is_applied = false;
 		}
 	}
 
@@ -2636,7 +2419,7 @@ static void __cam_req_mgr_destroy_all_tbl(struct cam_req_mgr_req_tbl **l_tbl)
 	CAM_DBG(CAM_CRM, "*l_tbl %pK", tbl);
 	while (tbl != NULL) {
 		temp = tbl->next;
-		CAM_MEM_FREE(tbl);
+		kfree(tbl);
 		tbl = temp;
 	}
 	*l_tbl = NULL;
@@ -2830,7 +2613,7 @@ static int __cam_req_mgr_create_subdevs(
 	struct cam_req_mgr_connected_device **l_dev, int32_t num_dev)
 {
 	int rc = 0;
-	*l_dev = CAM_MEM_ZALLOC(sizeof(struct cam_req_mgr_connected_device) *
+	*l_dev = kzalloc(sizeof(struct cam_req_mgr_connected_device) *
 		num_dev, GFP_KERNEL);
 	if (!*l_dev)
 		rc = -ENOMEM;
@@ -2850,7 +2633,7 @@ static void __cam_req_mgr_destroy_subdev(
 {
 	CAM_DBG(CAM_CRM, "*l_device %pK", *l_device);
 	if (*(l_device) != NULL) {
-		CAM_MEM_FREE(*(l_device));
+		kfree(*(l_device));
 		*l_device = NULL;
 	}
 }
@@ -2939,7 +2722,7 @@ static struct cam_req_mgr_core_link *__cam_req_mgr_reserve_link(
 			session->num_links, MAXIMUM_LINKS_PER_SESSION);
 		return NULL;
 	}
-	for (i = 0; i < MAXIMUM_LINKS_CAPACITY; i++) {
+	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION; i++) {
 		if (!atomic_cmpxchg(&g_links[i].is_used, 0, 1)) {
 			link = &g_links[i];
 			CAM_DBG(CAM_CRM, "alloc link index %d", i);
@@ -2947,10 +2730,10 @@ static struct cam_req_mgr_core_link *__cam_req_mgr_reserve_link(
 			break;
 		}
 	}
-	if (i == MAXIMUM_LINKS_CAPACITY)
+	if (i == MAXIMUM_LINKS_PER_SESSION)
 		return NULL;
 
-	in_q = CAM_MEM_ZALLOC(sizeof(struct cam_req_mgr_req_queue),
+	in_q = kzalloc(sizeof(struct cam_req_mgr_req_queue),
 		GFP_KERNEL);
 	if (!in_q) {
 		CAM_ERR(CAM_CRM, "failed to create input queue, no mem");
@@ -2971,7 +2754,6 @@ static struct cam_req_mgr_core_link *__cam_req_mgr_reserve_link(
 	spin_unlock_bh(&link->link_state_spin_lock);
 
 	link->parent = (void *)session;
-	link->is_sending_req = false;
 
 	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION - 1; i++)
 		link->sync_link[i] = NULL;
@@ -3003,7 +2785,7 @@ static struct cam_req_mgr_core_link *__cam_req_mgr_reserve_link(
 	return link;
 error:
 	mutex_unlock(&session->lock);
-	CAM_MEM_FREE(in_q);
+	kfree(in_q);
 	return NULL;
 }
 
@@ -3018,16 +2800,8 @@ error:
 static void __cam_req_mgr_free_link(struct cam_req_mgr_core_link *link)
 {
 	ptrdiff_t i;
-
-	/*
-	 * Acquire link->lock to synchronize with cam_req_mgr_cb_add_req()
-	 * and prevent TOCTOU race when freeing in_q
-	 */
-	mutex_lock(&link->lock);
-	CAM_MEM_FREE(link->req.in_q);
+	kfree(link->req.in_q);
 	link->req.in_q = NULL;
-	mutex_unlock(&link->lock);
-
 	link->parent = NULL;
 	i = link - g_links;
 	CAM_DBG(CAM_CRM, "free link index %d", i);
@@ -3084,27 +2858,12 @@ static void __cam_req_mgr_unreserve_link(
 
 /* Workqueue context processing section */
 
-static inline bool cam_req_mgr_check_for_functional_flush_caps(
-	uint32_t bit_location,
-	struct cam_req_mgr_flush_info *flush_info)
-{
-	if (!flush_info->reserved)
-		return false;
-
-	if (flush_info->reserved & bit_location)
-		return true;
-
-	return false;
-}
-
 static int __cam_req_mgr_flush_dev_with_max_pd(struct cam_req_mgr_core_link *link,
 	struct cam_req_mgr_flush_info *flush_info, int max_pd)
 {
 	struct cam_req_mgr_connected_device *device;
-	struct cam_req_mgr_flush_request flush_req = {0};
+	struct cam_req_mgr_flush_request flush_req;
 	int i, rc = 0;
-	bool enable_standby = cam_req_mgr_check_for_functional_flush_caps(
-			CAM_REQ_MGR_ENABLE_SENSOR_STANDBY, flush_info);
 
 	for (i = 0; i < link->num_devs; i++) {
 		device = &link->l_dev[i];
@@ -3115,8 +2874,6 @@ static int __cam_req_mgr_flush_dev_with_max_pd(struct cam_req_mgr_core_link *lin
 		flush_req.dev_hdl = device->dev_hdl;
 		flush_req.req_id = flush_info->req_id;
 		flush_req.type = flush_info->flush_type;
-		flush_req.enable_sensor_standby =
-			(!g_crm_core_dev->disable_sensor_standby && enable_standby);
 
 		if (device->ops && device->ops->flush_req)
 			rc = device->ops->flush_req(&flush_req);
@@ -3250,8 +3007,6 @@ int cam_req_mgr_process_flush_req(void *priv, void *data)
 		__cam_req_mgr_reset_apply_data(link);
 		__cam_req_mgr_flush_dev_with_max_pd(link, flush_info, link->max_delay);
 		link->open_req_cnt = 0;
-		link->resume_sync_curr_mask = 0x0;
-		link->exp_time_for_resume = 0;
 		break;
 	case CAM_REQ_MGR_FLUSH_TYPE_CANCEL_REQ:
 		link->last_flush_id = flush_info->req_id;
@@ -3287,10 +3042,11 @@ int cam_req_mgr_process_flush_req(void *priv, void *data)
 int cam_req_mgr_process_sched_req(void *priv, void *data)
 {
 	int                                  rc = 0, i, sync_idx = 0;
-	struct cam_req_mgr_core_sched_req   *sched_req = NULL;
+	struct cam_req_mgr_sched_request_v2 *sched_req = NULL;
 	struct cam_req_mgr_core_link        *link = NULL;
 	struct cam_req_mgr_req_queue        *in_q = NULL;
 	struct cam_req_mgr_slot             *slot = NULL;
+	struct crm_task_payload             *task_data = NULL;
 
 	if (!data || !priv) {
 		CAM_ERR(CAM_CRM, "input args NULL %pK %pK", data, priv);
@@ -3298,7 +3054,8 @@ int cam_req_mgr_process_sched_req(void *priv, void *data)
 		goto end;
 	}
 	link = (struct cam_req_mgr_core_link *)priv;
-	sched_req  = (struct cam_req_mgr_core_sched_req *)data;
+	task_data = (struct crm_task_payload *)data;
+	sched_req  = (struct cam_req_mgr_sched_request_v2 *)&task_data->u;
 	in_q = link->req.in_q;
 
 	CAM_DBG(CAM_CRM,
@@ -3321,9 +3078,20 @@ int cam_req_mgr_process_sched_req(void *priv, void *data)
 	slot->skip_idx = 0;
 	slot->recover = sched_req->bubble_enable;
 
-	if ((sched_req->num_valid_params > 0) &&
-		(sched_req->param_mask & CAM_CRM_MISMATCHED_FRAME_MODE_MASK))
-		slot->mismatched_frame_mode = sched_req->params[0];
+	if (sched_req->additional_timeout < 0) {
+		CAM_WARN(CAM_CRM,
+			"Requested timeout is invalid [%dms]",
+			sched_req->additional_timeout);
+		slot->additional_timeout = 0;
+	} else if (sched_req->additional_timeout >
+		CAM_REQ_MGR_WATCHDOG_TIMEOUT_MAX) {
+		CAM_WARN(CAM_CRM,
+			"Requested timeout [%dms] max supported timeout [%dms] resetting to max",
+			sched_req->additional_timeout,
+			CAM_REQ_MGR_WATCHDOG_TIMEOUT_MAX);
+		slot->additional_timeout = CAM_REQ_MGR_WATCHDOG_TIMEOUT_MAX;
+	} else
+		slot->additional_timeout = sched_req->additional_timeout;
 
 	for (i = 0; i < sched_req->num_links; i++) {
 		if (link->link_hdl != sched_req->link_hdls[i]) {
@@ -3337,8 +3105,9 @@ int cam_req_mgr_process_sched_req(void *priv, void *data)
 	slot->num_sync_links = sync_idx;
 
 	link->open_req_cnt++;
-	CAM_DBG(CAM_REQ, "Open_req_cnt:%u after scheduling req:%d mismatched_frame_mode:%d",
-		link->open_req_cnt, sched_req->req_id, slot->mismatched_frame_mode);
+	CAM_DBG(CAM_REQ, "Open_req_cnt: %u after scheduling req: %d",
+		link->open_req_cnt,
+		sched_req->req_id);
 	__cam_req_mgr_inc_idx(&in_q->wr_idx, 1, in_q->num_slots);
 
 	if (slot->sync_mode == CAM_REQ_MGR_SYNC_MODE_SYNC) {
@@ -3423,6 +3192,7 @@ int cam_req_mgr_sync_info_for_sync_mode(
 		}
 
 		sync_slot = &tbl->slot[idx];
+		sync_slot->ops.dev_hdl = sync_dev_hdl;
 
 		switch (type) {
 		case CAM_SYNC_TYPE_DELAY_AT_SOF:
@@ -3433,12 +3203,6 @@ int cam_req_mgr_sync_info_for_sync_mode(
 			break;
 		case CAM_SYNC_TYPE_APPLY_AT_EOF:
 			sync_slot->ops.apply_at_eof = slot->ops.apply_at_eof;
-			if (sync_slot->ops.num_dev == MAX_DEV_FOR_SPECIAL_OPS)
-				CAM_WARN(CAM_CRM,
-					"Sync link 0x%x slot:%d already has %d devices, can't add more",
-					link->sync_link[i]->link_hdl, idx, sync_slot->ops.num_dev);
-			else
-				sync_slot->ops.dev_hdl[sync_slot->ops.num_dev++] = sync_dev_hdl;
 			break;
 		default:
 			CAM_ERR(CAM_CRM, "Invalid Sync type:%u", type);
@@ -3464,15 +3228,15 @@ end:
 int cam_req_mgr_process_add_req(void *priv, void *data)
 {
 	int                                  rc = 0, i = 0;
-	int                                  idx, next_idx = 0;
+	int                                  idx;
 	struct cam_req_mgr_add_request      *add_req = NULL;
 	struct cam_req_mgr_core_link        *link = NULL;
 	struct cam_req_mgr_connected_device *device = NULL;
+	struct cam_req_mgr_connected_device *dev_l = NULL;
 	struct cam_req_mgr_req_tbl          *tbl = NULL;
 	struct cam_req_mgr_tbl_slot         *slot = NULL;
 	struct crm_task_payload             *task_data = NULL;
-	struct cam_req_mgr_slot             *link_slot = NULL, *next_slot = NULL;
-	struct cam_req_mgr_state_monitor     state;
+	struct cam_req_mgr_slot             *link_slot = NULL;
 
 	if (!data || !priv) {
 		CAM_ERR(CAM_CRM, "input args NULL %pK %pK", data, priv);
@@ -3520,44 +3284,34 @@ int cam_req_mgr_process_add_req(void *priv, void *data)
 
 	link_slot = &link->req.in_q->slot[idx];
 	slot = &tbl->slot[idx];
-	if (add_req->trigger_skip) {
-		next_idx = __cam_req_mgr_find_slot_for_req(link->req.in_q, (add_req->req_id + 1));
-		if (next_idx >= 0) {
-			next_slot = &link->req.in_q->slot[next_idx];
-			CAM_WARN(CAM_CRM, "Skip requested on req: %u skipping for req: %u idx: %u",
-				add_req->req_id, (add_req->req_id + 1), next_idx);
-			next_slot->skip_set = true;
-		}
-	}
+	slot->ops.is_applied = false;
+	slot->ops.skip_isp_apply = false;
 
 	if ((add_req->skip_at_sof & 0xFF) > slot->inject_delay_at_sof) {
 		slot->inject_delay_at_sof = (add_req->skip_at_sof & 0xFF);
 		CAM_DBG(CAM_CRM,
-			"Req_id %llu injecting delay %llu frame at SOF by %s on link 0x%x",
+			"Req_id %llu injecting delay %llu frame at SOF by %s",
 			add_req->req_id,
 			slot->inject_delay_at_sof,
-			device->dev_info.name,
-			link->link_hdl);
+			device->dev_info.name);
 
 		if (link_slot->sync_mode == CAM_REQ_MGR_SYNC_MODE_SYNC) {
 			rc = cam_req_mgr_sync_info_for_sync_mode(
 				link, add_req, slot, CAM_SYNC_TYPE_DELAY_AT_SOF);
 			if (rc < 0) {
 				CAM_ERR(CAM_CRM,
-					"Req_id %llu injecting delay %llu failed frame at SOF by %s for sync link 0x%x",
+					"Req_id %llu injecting delay %llu failed frame at SOF by %s for sync link",
 					add_req->req_id,
 					slot->inject_delay_at_sof,
-					device->dev_info.name,
-					link->link_hdl);
+					device->dev_info.name);
 				mutex_unlock(&link->req.lock);
 				goto end;
 			} else {
 				CAM_DBG(CAM_CRM,
-					"Req_id %llu injecting delay %llu frame at SOF by %s for sync link 0x%x",
+					"Req_id %llu injecting delay %llu frame at SOF by %s for sync link",
 					add_req->req_id,
 					slot->inject_delay_at_sof,
-					device->dev_info.name,
-					link->link_hdl);
+					device->dev_info.name);
 			}
 		}
 	}
@@ -3565,69 +3319,54 @@ int cam_req_mgr_process_add_req(void *priv, void *data)
 	if ((add_req->skip_at_eof & 0xFF) > slot->inject_delay_at_eof) {
 		slot->inject_delay_at_eof = (add_req->skip_at_eof & 0xFF);
 		CAM_DBG(CAM_CRM,
-			"Req_id %llu injecting delay %llu frame at EOF by %s on link 0x%x",
+			"Req_id %llu injecting delay %llu frame at EOF by %s",
 			add_req->req_id,
 			slot->inject_delay_at_eof,
-			device->dev_info.name,
-			link->link_hdl);
+			device->dev_info.name);
 
 		if (link_slot->sync_mode == CAM_REQ_MGR_SYNC_MODE_SYNC) {
 			rc = cam_req_mgr_sync_info_for_sync_mode(
 				link, add_req, slot, CAM_SYNC_TYPE_DELAY_AT_EOF);
 			if (rc < 0) {
 				CAM_ERR(CAM_CRM,
-					"Req_id %llu injecting delay %llu failed frame at EOF by %s for sync link 0x%x",
+					"Req_id %llu injecting delay %llu failed frame at EOF by %s for sync link",
 					add_req->req_id,
 					slot->inject_delay_at_eof,
-					device->dev_info.name,
-					link->link_hdl);
+					device->dev_info.name);
 				mutex_unlock(&link->req.lock);
 				goto end;
 			} else {
 				CAM_DBG(CAM_CRM,
-					"Req_id %llu injecting delay %llu frame at EOF by %s for sync link 0x%x",
+					"Req_id %llu injecting delay %llu frame at EOF by %s for sync link",
 					add_req->req_id,
 					slot->inject_delay_at_eof,
-					device->dev_info.name,
-					link->link_hdl);
+					device->dev_info.name);
 			}
 		}
 	}
 
 	if (add_req->trigger_eof) {
 		slot->ops.apply_at_eof = true;
-		if (slot->ops.num_dev == MAX_DEV_FOR_SPECIAL_OPS) {
-			CAM_ERR(CAM_REQ,
-				"Req_id %llu slot:%d already has %d devices, can't add more",
-				add_req->req_id, idx, slot->ops.num_dev);
-			mutex_unlock(&link->req.lock);
-			return -EINVAL;
-		}
-
-		slot->ops.dev_hdl[slot->ops.num_dev++] = add_req->dev_hdl;
+		slot->ops.dev_hdl = add_req->dev_hdl;
 		CAM_DBG(CAM_REQ,
-			"Req_id %llu slot:%d added for EOF tigger for Device: %s on link 0x%x",
-			add_req->req_id, idx, device->dev_info.name, link->link_hdl);
+			"Req_id %llu slot:%d added for EOF tigger for Device: %s",
+			add_req->req_id, idx, device->dev_info.name);
 
 		if (link_slot->sync_mode == CAM_REQ_MGR_SYNC_MODE_SYNC) {
 			rc = cam_req_mgr_sync_info_for_sync_mode(
 				link, add_req, slot, CAM_SYNC_TYPE_APPLY_AT_EOF);
 			if (rc < 0) {
 				CAM_ERR(CAM_REQ,
-					"Req_id %llu slot:%d added failed for EOF tigger for Device: %s for sync link 0x%x",
-					add_req->req_id,
-					idx,
-					device->dev_info.name,
-					link->link_hdl);
+					"Req_id %llu slot:%d added failed for EOF tigger for Device: %s for sync link",
+					add_req->req_id, idx, device->dev_info.name);
+
 				mutex_unlock(&link->req.lock);
 				goto end;
 			} else {
 				CAM_DBG(CAM_REQ,
-					"Req_id %llu slot:%d added for EOF tigger for Device: %s for sync link 0x%x",
-					add_req->req_id,
-					idx,
-					device->dev_info.name,
-					link->link_hdl);
+					"Req_id %llu slot:%d added for EOF tigger for Device: %s for sync link",
+					add_req->req_id, idx, device->dev_info.name);
+
 			}
 		}
 	}
@@ -3641,28 +3380,60 @@ int cam_req_mgr_process_add_req(void *priv, void *data)
 	}
 
 	slot->state = CRM_REQ_STATE_PENDING;
-	slot->req_ready_map |= BIT(device->dev_bit);
+	slot->req_ready_map |= (1 << device->dev_bit);
 
-	CAM_DBG(CAM_CRM, "idx %d dev_hdl %x req_id %lld pd %d ready_map %x on link 0x%x",
+	CAM_DBG(CAM_CRM, "idx %d dev_hdl %x req_id %lld pd %d ready_map %x tbl mask %x",
 		idx, add_req->dev_hdl, add_req->req_id, tbl->pd,
-		slot->req_ready_map, link->link_hdl);
+		slot->req_ready_map, tbl->dev_mask);
 
 	trace_cam_req_mgr_add_req(link, idx, add_req, tbl, device);
 
 	if (slot->req_ready_map == tbl->dev_mask) {
-		CAM_DBG(CAM_REQ,
-			"link 0x%x idx %d req_id %lld pd %d SLOT READY",
-			link->link_hdl, idx, add_req->req_id, tbl->pd);
 		slot->state = CRM_REQ_STATE_READY;
-
-		state.req_state = CAM_CRM_REQ_READY;
-		state.req_id = add_req->req_id;
-		state.dev_hdl = -1;
-		state.frame_id = -1;
-		__cam_req_mgr_update_state_monitor_array(link, &state);
+		slot->ready_state_timestamp = jiffies_to_msecs(jiffies);
+		CAM_DBG(CAM_REQ,
+			"link 0x%x idx %d req_id %lld pd %d SLOT READY timestamp %lld",
+			link->link_hdl, idx, add_req->req_id, tbl->pd, slot->ready_state_timestamp);
 	}
-	mutex_unlock(&link->req.lock);
 
+	if (!link->is_shdr && !device->dev_info.trigger_on) {
+		mutex_unlock(&link->req.lock);
+		return rc;
+	}
+
+	if (device->dev_info.trigger_on &&
+		add_req->num_exp == CAM_REQ_DUAL_TRIGGER_ONE_EXPOSURE) {
+		for (i = 0; i < link->num_devs; i++) {
+			dev_l = &link->l_dev[i];
+			if (dev_l->dev_info.trigger_on && dev_l->dev_hdl != add_req->dev_hdl) {
+				slot->ops.skip_isp_apply = true;
+				slot->req_ready_map |= (1 << dev_l->dev_bit);
+				if (slot->req_ready_map == tbl->dev_mask) {
+					slot->state = CRM_REQ_STATE_READY;
+					slot->ready_state_timestamp = jiffies_to_msecs(jiffies);
+					CAM_DBG(CAM_REQ,
+						"SHDR link %x idx %d req_id %lld pd %d SLOT READY",
+						link->link_hdl, idx, add_req->req_id, tbl->pd);
+				}
+				break;
+			}
+		}
+	}
+
+	if (device->dev_info.trigger_on &&
+		add_req->num_exp == CAM_REQ_DUAL_TRIGGER_TWO_EXPOSURE &&
+		!device->dev_info.is_shdr_master) {
+		tbl->dev_mask |= (1 << device->dev_bit);
+		if (slot->req_ready_map == tbl->dev_mask) {
+			slot->state = CRM_REQ_STATE_READY;
+			slot->ready_state_timestamp = jiffies_to_msecs(jiffies);
+			CAM_DBG(CAM_REQ,
+				"SHDR link 0x%x idx %d req_id %lld pd %d SLOT READY",
+				link->link_hdl, idx, add_req->req_id, tbl->pd);
+		}
+	}
+
+	mutex_unlock(&link->req.lock);
 end:
 	return rc;
 }
@@ -3696,36 +3467,6 @@ void __cam_req_mgr_apply_on_bubble(
 			"Failed to apply request on bubbled frame");
 }
 
-
-/**
- * cam_req_mgr_issue_resume()
- *
- * @brief: This runs in workque thread context to issue
- *         resume cmd to relevant devices
- * @priv : link information
- * @data : contains information on the resume message
- *
- * @return: 0 on success
- */
-int cam_req_mgr_issue_resume(void *priv, void *data)
-{
-	int rc = 0;
-	struct cam_req_mgr_core_link *link = NULL;
-
-	if (!data || !priv) {
-		CAM_ERR(CAM_CRM, "input args NULL %pK %pK", data, priv);
-		rc = -EINVAL;
-		goto end;
-	}
-
-	link = (struct cam_req_mgr_core_link *)priv;
-	rc = __cam_req_mgr_send_evt(0, CAM_REQ_MGR_LINK_EVT_RESUME_HW,
-		CRM_KMD_ERR_MAX, link);
-
-end:
-	return rc;
-}
-
 /**
  * cam_req_mgr_process_error()
  *
@@ -3744,8 +3485,6 @@ int cam_req_mgr_process_error(void *priv, void *data)
 	struct cam_req_mgr_req_queue        *in_q = NULL;
 	struct cam_req_mgr_slot             *slot = NULL;
 	struct crm_task_payload             *task_data = NULL;
-	struct cam_req_mgr_state_monitor     state;
-	struct cam_req_mgr_req_tbl          *tbl;
 
 	if (!data || !priv) {
 		CAM_ERR(CAM_CRM, "input args NULL %pK %pK", data, priv);
@@ -3762,13 +3501,6 @@ int cam_req_mgr_process_error(void *priv, void *data)
 		err_info->error);
 
 	in_q = link->req.in_q;
-	tbl = link->req.l_tbl;
-
-	state.req_state = CAM_CRM_PROCESS_ERR;
-	state.req_id = err_info->req_id;
-	state.dev_hdl = -1;
-	state.frame_id = -1;
-	__cam_req_mgr_update_state_monitor_array(link, &state);
 
 	mutex_lock(&link->req.lock);
 	switch (err_info->error) {
@@ -3800,53 +3532,12 @@ int cam_req_mgr_process_error(void *priv, void *data)
 			/* Bring processing pointer to bubbled req id */
 			__cam_req_mgr_tbl_set_all_skip_cnt(&link->req.l_tbl);
 			in_q->rd_idx = idx;
-			/* Increment bubble counter only for bubble errors */
-			if (err_info->error == CRM_KMD_ERR_BUBBLE)
-				in_q->slot[idx].bubble_times++;
 			in_q->slot[idx].status = CRM_SLOT_STATUS_REQ_ADDED;
-
-			/* Reset request apply map for all pd tables */
-			while (tbl) {
-				tbl->slot[idx].req_apply_map = 0;
-				tbl = tbl->next;
-			}
-
 			if (link->sync_link[0]) {
 				in_q->slot[idx].sync_mode = 0;
 				__cam_req_mgr_inc_idx(&idx, 1,
 					link->req.l_tbl->num_slots);
 				in_q->slot[idx].sync_mode = 0;
-			}
-
-			/*
-			 * We need do internal recovery for back to back bubble, but if
-			 * the request had been internal recovered, we won't recover
-			 * it again.
-			 */
-			if ((in_q->slot[idx].bubble_times >= REQ_MAXIMUM_BUBBLE_TIMES) &&
-				!in_q->slot[idx].internal_recovered) {
-				link->try_for_internal_recovery = true;
-				/*
-				 * Notify all devices in the link about the error, need to pause
-				 * watch dog before internal recovery because the recover may
-				 * take a long time. if don't pause watch dog here, SOF freeze
-				 * may be triggered. After recovery, need to restart watch dog.
-				 */
-				spin_lock_bh(&link->link_state_spin_lock);
-				crm_timer_reset(link->watchdog);
-				link->watchdog->pause_timer = true;
-				spin_unlock_bh(&link->link_state_spin_lock);
-
-				__cam_req_mgr_send_evt(err_info->req_id,
-					CAM_REQ_MGR_LINK_EVT_STALLED, CRM_KMD_ERR_FATAL, link);
-
-				spin_lock_bh(&link->link_state_spin_lock);
-				crm_timer_reset(link->watchdog);
-				link->watchdog->pause_timer = false;
-				spin_unlock_bh(&link->link_state_spin_lock);
-
-				in_q->slot[idx].internal_recovered = true;
-				link->try_for_internal_recovery = false;
 			}
 
 			/*
@@ -3871,16 +3562,8 @@ int cam_req_mgr_process_error(void *priv, void *data)
 				CAM_DBG(CAM_CRM,
 					"Recovery on idx: %d reset slot [idx: %d status: %d]",
 					in_q->rd_idx, idx, in_q->slot[idx].status);
-				if (in_q->slot[idx].status == CRM_SLOT_STATUS_REQ_APPLIED) {
+				if (in_q->slot[idx].status == CRM_SLOT_STATUS_REQ_APPLIED)
 					in_q->slot[idx].status = CRM_SLOT_STATUS_REQ_ADDED;
-
-					tbl = link->req.l_tbl;
-					/* Reset request apply map for all pd tables */
-					while (tbl) {
-						tbl->slot[idx].req_apply_map = 0;
-						tbl = tbl->next;
-					}
-				}
 			}
 
 			spin_lock_bh(&link->link_state_spin_lock);
@@ -3932,6 +3615,34 @@ end:
 }
 
 /**
+ * cam_req_mgr_notify_eof_event()
+ *
+ * @brief  : This runs in workqueue thread context. Call core funcs to
+ *           notify eof event to sub devices.
+ * @link   : link info
+ *
+ */
+static void cam_req_mgr_notify_eof_event(struct cam_req_mgr_core_link *link)
+{
+	int                                  i;
+	struct cam_req_mgr_connected_device *dev = NULL;
+	struct cam_req_mgr_link_evt_data     evt_data;
+
+	for (i = 0; i < link->num_devs; i++) {
+		dev = &link->l_dev[i];
+		evt_data.dev_hdl = dev->dev_hdl;
+		evt_data.evt_type = CAM_REQ_MGR_LINK_EVT_EOF;
+		evt_data.link_hdl = link->link_hdl;
+
+		if (dev->ops && dev->ops->process_evt)
+			dev->ops->process_evt(&evt_data);
+	}
+
+	CAM_DBG(CAM_CRM, "Notify EOF event done on link:0x%x",
+		link->link_hdl);
+}
+
+/**
  * cam_req_mgr_process_trigger()
  *
  * @brief: This runs in workque thread context. Call core funcs to check
@@ -3951,7 +3662,6 @@ static int cam_req_mgr_process_trigger(void *priv, void *data)
 	struct crm_task_payload             *task_data = NULL;
 	int                                  reset_step = 0;
 	int                                  i = 0;
-	struct cam_req_mgr_state_monitor     state;
 
 	if (!data || !priv) {
 		CAM_ERR(CAM_CRM, "input args NULL %pK %pK", data, priv);
@@ -3969,12 +3679,6 @@ static int cam_req_mgr_process_trigger(void *priv, void *data)
 		trigger_data->trigger);
 
 	in_q = link->req.in_q;
-
-	state.req_state = CAM_CRM_PROCESS_TRIGGER;
-	state.req_id = in_q->slot[in_q->rd_idx].req_id;
-	state.dev_hdl = -1;
-	state.frame_id = trigger_data->frame_id;
-	__cam_req_mgr_update_state_monitor_array(link, &state);
 
 	mutex_lock(&link->req.lock);
 
@@ -4005,13 +3709,8 @@ static int cam_req_mgr_process_trigger(void *priv, void *data)
 			__cam_req_mgr_reset_req_slot(link, idx);
 		}
 	} else if (trigger_data->trigger == CAM_TRIGGER_POINT_EOF) {
-		if (link->properties_mask & CAM_LINK_PROPERTY_SENSOR_STANDBY_AFTER_EOF) {
-			rc = __cam_req_mgr_send_evt(0, CAM_REQ_MGR_LINK_EVT_EOF,
-				CRM_KMD_ERR_MAX, link);
-			if (!rc)
-				CAM_DBG(CAM_CRM, "Notify EOF event done on link:0x%x",
-					link->link_hdl);
-		}
+		if (link->properties_mask & CAM_LINK_PROPERTY_SENSOR_STANDBY_AFTER_EOF)
+			cam_req_mgr_notify_eof_event(link);
 	}
 
 	/*
@@ -4042,8 +3741,7 @@ static int cam_req_mgr_process_trigger(void *priv, void *data)
 	 * Move to next req at SOF only in case
 	 * the rd_idx is updated at EOF.
 	 */
-	if ((trigger_data->trigger == CAM_TRIGGER_POINT_SOF) &&
-		(in_q->slot[in_q->rd_idx].status == CRM_SLOT_STATUS_REQ_APPLIED)) {
+	if (in_q->slot[in_q->rd_idx].status == CRM_SLOT_STATUS_REQ_APPLIED) {
 		/*
 		 * Do NOT reset req q slot data here, it can not be done
 		 * here because we need to preserve the data to handle bubble.
@@ -4102,22 +3800,12 @@ static int cam_req_mgr_cb_add_req(struct cam_req_mgr_add_request *add_req)
 	}
 
 	CAM_DBG(CAM_REQ,
-		"dev name %s dev_hdl %d dev req %lld, trigger_eof %d link_state %d on link 0x%x",
+		"dev name %s dev_hdl %d dev req %lld, trigger_eof %d link_state %d",
 		__cam_req_mgr_dev_handle_to_name(add_req->dev_hdl, link),
 		add_req->dev_hdl, add_req->req_id, add_req->trigger_eof,
-		link->state, link->link_hdl);
+		link->state);
 
 	mutex_lock(&link->lock);
-
-	/*
-	 * UAF mitigation: Check if in_q was freed
-	 */
-	if (!link->req.in_q) {
-		CAM_ERR(CAM_CRM, "in_q freed for link %x", add_req->link_hdl);
-		mutex_unlock(&link->lock);
-		return -EINVAL;
-	}
-
 	/* Validate if req id is present in input queue */
 	idx = __cam_req_mgr_find_slot_for_req(link->req.in_q, add_req->req_id);
 	if (idx < 0) {
@@ -4152,11 +3840,12 @@ static int cam_req_mgr_cb_add_req(struct cam_req_mgr_add_request *add_req)
 	dev_req->trigger_eof = add_req->trigger_eof;
 	dev_req->skip_at_sof = add_req->skip_at_sof;
 	dev_req->skip_at_eof = add_req->skip_at_eof;
-	dev_req->trigger_skip = add_req->trigger_skip;
+	dev_req->num_exp = add_req->num_exp;
+
 	if (dev_req->trigger_eof) {
 		atomic_inc(&link->eof_event_cnt);
-		CAM_DBG(CAM_REQ, "Req_id: %llu, eof_event_cnt: %d, link 0x%x",
-			dev_req->req_id, link->eof_event_cnt, link->link_hdl);
+		CAM_DBG(CAM_REQ, "Req_id: %llu, eof_event_cnt: %d",
+			dev_req->req_id, link->eof_event_cnt);
 		for (i = 0; i < link->num_sync_links; i++) {
 			mutex_lock(&link->sync_link[i]->req.lock);
 			atomic_set(&link->sync_link[i]->eof_event_cnt, link->eof_event_cnt.counter);
@@ -4170,8 +3859,8 @@ static int cam_req_mgr_cb_add_req(struct cam_req_mgr_add_request *add_req)
 
 	task->process_cb = &cam_req_mgr_process_add_req;
 	rc = cam_req_mgr_workq_enqueue_task(task, link, CRM_TASK_PRIORITY_0);
-	CAM_DBG(CAM_CRM, "X: dev %x dev req %lld on link 0x%x",
-		add_req->dev_hdl, add_req->req_id, link->link_hdl);
+	CAM_DBG(CAM_CRM, "X: dev %x dev req %lld",
+		add_req->dev_hdl, add_req->req_id);
 
 end:
 	mutex_unlock(&link->lock);
@@ -4195,7 +3884,6 @@ static int cam_req_mgr_cb_notify_err(
 	struct cam_req_mgr_core_link    *link = NULL;
 	struct cam_req_mgr_error_notify *notify_err;
 	struct crm_task_payload         *task_data;
-	struct cam_req_mgr_state_monitor state;
 
 	if (!err_info) {
 		CAM_ERR(CAM_CRM, "err_info is NULL");
@@ -4209,12 +3897,6 @@ static int cam_req_mgr_cb_notify_err(
 		rc = -EINVAL;
 		goto end;
 	}
-
-	state.req_state = CAM_CRM_NOTIFY_ERR;
-	state.req_id = err_info->req_id;
-	state.dev_hdl = -1;
-	state.frame_id = err_info->frame_id;
-	__cam_req_mgr_update_state_monitor_array(link, &state);
 
 	spin_lock_bh(&link->link_state_spin_lock);
 	if (link->state != CAM_CRM_LINK_STATE_READY) {
@@ -4396,8 +4078,6 @@ end:
 	return rc;
 }
 
-
-
 /**
  * cam_req_mgr_cb_notify_trigger()
  *
@@ -4416,8 +4096,6 @@ static int cam_req_mgr_cb_notify_trigger(
 	struct cam_req_mgr_core_link    *link = NULL;
 	struct cam_req_mgr_trigger_notify   *notify_trigger;
 	struct crm_task_payload         *task_data;
-	struct cam_req_mgr_state_monitor state;
-	struct cam_req_mgr_req_queue    *in_q = NULL;
 
 	if (!trigger_data) {
 		CAM_ERR(CAM_CRM, "trigger_data is NULL");
@@ -4427,7 +4105,7 @@ static int cam_req_mgr_cb_notify_trigger(
 
 	link = cam_get_link_priv(trigger_data->link_hdl);
 	if (!link) {
-		CAM_DBG(CAM_CRM, "link ptr NULL %x", trigger_data->link_hdl);
+		CAM_WARN_RATE_LIMIT(CAM_CRM, "link ptr NULL %x", trigger_data->link_hdl);
 		rc = -EINVAL;
 		goto end;
 	}
@@ -4439,22 +4117,6 @@ static int cam_req_mgr_cb_notify_trigger(
 
 	trigger_id = trigger_data->trigger_id;
 	trigger = trigger_data->trigger;
-
-	spin_lock_bh(&link->req.reset_link_spin_lock);
-	in_q = link->req.in_q;
-	if (!in_q) {
-		CAM_DBG(CAM_CRM, "in_q ptr NULL, link_hdl %x", trigger_data->link_hdl);
-		spin_unlock_bh(&link->req.reset_link_spin_lock);
-		rc = -EINVAL;
-		goto end;
-	}
-
-	state.req_state = CAM_CRM_NOTIFY_TRIGGER;
-	state.req_id = in_q->slot[in_q->rd_idx].req_id;
-	state.dev_hdl = -1;
-	state.frame_id = trigger_data->frame_id;
-	__cam_req_mgr_update_state_monitor_array(link, &state);
-	spin_unlock_bh(&link->req.reset_link_spin_lock);
 
 	/*
 	 * Reduce the workq overhead when there is
@@ -4470,7 +4132,7 @@ static int cam_req_mgr_cb_notify_trigger(
 
 	spin_lock_bh(&link->link_state_spin_lock);
 	if (link->state < CAM_CRM_LINK_STATE_READY) {
-		CAM_WARN_RATE_LIMIT(CAM_CRM, "invalid link state:%d", link->state);
+		CAM_WARN(CAM_CRM, "invalid link state:%d", link->state);
 		spin_unlock_bh(&link->link_state_spin_lock);
 		rc = -EPERM;
 		goto end;
@@ -4480,7 +4142,7 @@ static int cam_req_mgr_cb_notify_trigger(
 		(trigger == CAM_TRIGGER_POINT_SOF))
 		link->watchdog->pause_timer = false;
 
-	if (link->dual_trigger) {
+	if (link->dual_trigger && link->wait_for_dual_trigger) {
 		if ((trigger_id >= 0) && (trigger_id <
 			CAM_REQ_MGR_MAX_TRIGGERS)) {
 			link->trigger_cnt[trigger_id][trigger]++;
@@ -4500,17 +4162,6 @@ static int cam_req_mgr_cb_notify_trigger(
 	if (trigger_data->trigger == CAM_TRIGGER_POINT_SOF)
 		crm_timer_reset(link->watchdog);
 
-	if ((in_q->slot[in_q->rd_idx].mismatched_frame_mode == CRM_DROP_MISMATCHED_FRMAE) &&
-		link->last_applied_done_timestamp &&
-		((trigger_data->boot_timestamp - CAM_CRM_SENSOR_APPLIY_DELAY_THRESHOLD) <
-		link->last_applied_done_timestamp)) {
-		CAM_WARN(CAM_REQ,
-			"Apply delayed req:%lld, link:0x%x, timestamp boot:0x%llx applied:0x%llx",
-			in_q->slot[in_q->rd_idx].req_id, trigger_data->link_hdl,
-			trigger_data->boot_timestamp, link->last_applied_done_timestamp);
-		spin_unlock_bh(&link->link_state_spin_lock);
-		goto end;
-	}
 	spin_unlock_bh(&link->link_state_spin_lock);
 
 	task = cam_req_mgr_workq_get_task(link->workq);
@@ -4541,160 +4192,12 @@ end:
 	return rc;
 }
 
-static int cam_req_mgr_cb_notify_msg(
-	struct cam_req_mgr_notify_msg *msg)
-{
-	int                                  i, slot_idx, rc = 0;
-	struct cam_req_mgr_slot             *slot;
-	struct cam_req_mgr_core_link        *link = NULL;
-	struct cam_req_mgr_req_queue        *in_q = NULL;
-	struct cam_req_mgr_connected_device *dev = NULL;
-	struct cam_req_mgr_link_evt_data     evt_data;
-	uint64_t                             frame_duration_ms;
-
-	if (!msg) {
-		CAM_ERR(CAM_CRM, "msg is NULL");
-		return -EINVAL;
-	}
-
-	link = cam_get_link_priv(msg->link_hdl);
-	if (!link) {
-		CAM_DBG(CAM_CRM, "link ptr NULL %x", msg->link_hdl);
-		return -EINVAL;
-	}
-
-	CAM_DBG(CAM_REQ, "link_hdl 0x%x request id:%llu msg type:%d",
-		link->link_hdl, msg->req_id, msg->msg_type);
-
-	switch (msg->msg_type) {
-	case CAM_REQ_MGR_MSG_SENSOR_FRAME_INFO:
-
-		frame_duration_ms = msg->u.frame_info.frame_duration / CAM_COMMON_NS_PER_MS;
-
-		spin_lock_bh(&link->req.reset_link_spin_lock);
-		/* Long exposure case for resume from standby */
-		if (msg->u.frame_info.use_for_wd) {
-			link->exp_time_for_resume = frame_duration_ms;
-			spin_unlock_bh(&link->req.reset_link_spin_lock);
-			return 0;
-		}
-
-		in_q = link->req.in_q;
-		if (!in_q) {
-			CAM_ERR(CAM_CRM, "in_q ptr NULL, link_hdl %x", msg->link_hdl);
-			spin_unlock_bh(&link->req.reset_link_spin_lock);
-			return -EINVAL;
-		}
-
-		slot_idx = __cam_req_mgr_find_slot_for_req(
-			in_q, msg->req_id);
-		if (slot_idx == -1) {
-			CAM_ERR(CAM_CRM, "Req: %lld not found on link: 0x%x",
-				msg->req_id, link->link_hdl);
-			spin_unlock_bh(&link->req.reset_link_spin_lock);
-			return -EINVAL;
-		}
-
-		slot = &in_q->slot[slot_idx];
-		spin_unlock_bh(&link->req.reset_link_spin_lock);
-		slot->frame_sync_shift = msg->u.frame_info.frame_sync_shift;
-		if (frame_duration_ms > CAM_REQ_MGR_WATCHDOG_TIMEOUT_MAX) {
-			CAM_WARN(CAM_CRM,
-				"Requested timeout [%dms] max supported timeout [%dms] resetting to max",
-				frame_duration_ms, CAM_REQ_MGR_WATCHDOG_TIMEOUT_MAX);
-			slot->additional_timeout = CAM_REQ_MGR_WATCHDOG_TIMEOUT_MAX;
-		} else {
-			slot->additional_timeout = frame_duration_ms;
-		}
-
-		CAM_DBG(CAM_CRM,
-			"Requested timeout [%dms] req: %lld", frame_duration_ms, msg->req_id);
-
-		for (i = 0; i < link->num_devs; i++) {
-			dev = &link->l_dev[i];
-			if (msg->dev_hdl == dev->dev_hdl)
-				continue;
-
-			evt_data.req_id = msg->req_id;
-			evt_data.dev_hdl = dev->dev_hdl;
-			evt_data.link_hdl = link->link_hdl;
-			evt_data.evt_type = CAM_REQ_MGR_LINK_EVT_SENSOR_FRAME_INFO;
-			evt_data.u.frame_info = msg->u.frame_info;
-
-			if (dev->ops && dev->ops->process_evt) {
-				rc = dev->ops->process_evt(&evt_data);
-				if (rc)
-					CAM_ERR(CAM_CRM,
-						"Failed to set properties on link 0x%x dev 0x%x",
-						link->link_hdl, dev->dev_hdl);
-			}
-		}
-		break;
-	case CAM_REQ_MGR_MSG_NOTIFY_FOR_SYNCED_RESUME:  {
-		struct crm_task_payload *task_data = NULL;
-		struct crm_workq_task *task = NULL;
-		struct cam_req_mgr_notify_msg *notify_msg;
-
-		for (i = 0; i < link->num_devs; i++) {
-			dev = &link->l_dev[i];
-			if (msg->dev_hdl != dev->dev_hdl)
-				continue;
-
-			link->resume_sync_curr_mask |= BIT(dev->dev_info.dev_id);
-		}
-
-		if (link->resume_sync_curr_mask == link->resume_sync_dev_mask) {
-			task = cam_req_mgr_workq_get_task(link->workq);
-			if (!task) {
-				CAM_ERR(CAM_CRM, "no empty task");
-				rc = -EBUSY;
-				break;
-			}
-
-			link->resume_sync_curr_mask = 0;
-			task_data = (struct crm_task_payload *)task->payload;
-			task_data->type = CRM_WORKQ_TASK_TRIGGER_SYNCED_RESUME;
-			notify_msg = (struct cam_req_mgr_notify_msg *)&task_data->u;
-			notify_msg->req_id = msg->req_id;
-			notify_msg->link_hdl = msg->link_hdl;
-			notify_msg->dev_hdl = msg->dev_hdl;
-			notify_msg->msg_type = msg->msg_type;
-			task->process_cb = &cam_req_mgr_issue_resume;
-			rc = cam_req_mgr_workq_enqueue_task(task, link, CRM_TASK_PRIORITY_0);
-		}
-	}
-		break;
-	case CAM_REQ_MGR_MSG_UPDATE_DEVICE_INFO: {
-		for (i = 0; i < link->num_devs; i++) {
-			dev = &link->l_dev[i];
-			if (dev->dev_hdl != msg->dev_hdl)
-				continue;
-
-			snprintf(dev->dev_info.name, sizeof(dev->dev_info.name), "%s(%s)",
-				"cam-isp", msg->u.ife_hw_name);
-			break;
-		}
-	}
-		break;
-	default:
-		rc = -EINVAL;
-		CAM_ERR(CAM_CRM,
-			"link:0x%x gets an invalid msg:%d from dev:0x%x at req:%llu",
-			link->link_hdl, msg->msg_type,
-			msg->dev_hdl, msg->req_id);
-		break;
-	}
-
-	return rc;
-}
-
 static struct cam_req_mgr_crm_cb cam_req_mgr_ops = {
 	.notify_trigger = cam_req_mgr_cb_notify_trigger,
 	.notify_err     = cam_req_mgr_cb_notify_err,
 	.add_req        = cam_req_mgr_cb_add_req,
 	.notify_timer   = cam_req_mgr_cb_notify_timer,
 	.notify_stop    = cam_req_mgr_cb_notify_stop,
-	.notify_msg     = cam_req_mgr_cb_notify_msg,
 };
 
 /**
@@ -4718,6 +4221,7 @@ static int __cam_req_mgr_setup_link_info(struct cam_req_mgr_core_link *link,
 	enum cam_pipeline_delay                 max_delay;
 	enum cam_modeswitch_delay               max_modeswitch;
 	uint32_t num_trigger_devices = 0;
+
 	if (link_info->version == VERSION_1) {
 		if (link_info->u.link_info_v1.num_devices >
 			CAM_REQ_MGR_MAX_HANDLES)
@@ -4819,8 +4323,7 @@ static int __cam_req_mgr_setup_link_info(struct cam_req_mgr_core_link *link,
 		if (dev->dev_info.trigger_on)
 			num_trigger_devices++;
 
-		if (dev->dev_info.resume_sync_on)
-			link->resume_sync_dev_mask |= BIT(dev->dev_info.dev_id);
+		dev->is_active = true;
 	}
 
 	if (num_trigger_devices > CAM_REQ_MGR_MAX_TRIGGERS) {
@@ -4848,7 +4351,7 @@ static int __cam_req_mgr_setup_link_info(struct cam_req_mgr_core_link *link,
 		 * For unique pipeline delay table create request
 		 * tracking table
 		 */
-		if (link->pd_mask & BIT(dev->dev_info.p_delay)) {
+		if (link->pd_mask & (1 << dev->dev_info.p_delay)) {
 			pd_tbl = __cam_req_mgr_find_pd_tbl(link->req.l_tbl,
 				dev->dev_info.p_delay);
 			if (!pd_tbl) {
@@ -4866,7 +4369,7 @@ static int __cam_req_mgr_setup_link_info(struct cam_req_mgr_core_link *link,
 				goto error;
 			}
 			pd_tbl->pd = dev->dev_info.p_delay;
-			link->pd_mask |= BIT(pd_tbl->pd);
+			link->pd_mask |= (1 << pd_tbl->pd);
 			/*
 			 * Add table to list and also sort list
 			 * from max pd to lowest
@@ -4875,7 +4378,7 @@ static int __cam_req_mgr_setup_link_info(struct cam_req_mgr_core_link *link,
 		}
 		dev->dev_bit = pd_tbl->dev_count++;
 		dev->pd_tbl = pd_tbl;
-		pd_tbl->dev_mask |= BIT(dev->dev_bit);
+		pd_tbl->dev_mask |= (1 << dev->dev_bit);
 		CAM_DBG(CAM_CRM, "dev_bit %u name %s pd %u mask %d",
 			dev->dev_bit, dev->dev_info.name, pd_tbl->pd,
 			pd_tbl->dev_mask);
@@ -4929,7 +4432,7 @@ int cam_req_mgr_create_session(
 		return -EINVAL;
 	}
 	mutex_lock(&g_crm_core_dev->crm_lock);
-	cam_session = CAM_MEM_ZALLOC(sizeof(*cam_session),
+	cam_session = kzalloc(sizeof(*cam_session),
 		GFP_KERNEL);
 	if (!cam_session) {
 		rc = -ENOMEM;
@@ -4941,7 +4444,7 @@ int cam_req_mgr_create_session(
 		CAM_ERR(CAM_CRM, "unable to create session_hdl = %x",
 			session_hdl);
 		rc = session_hdl;
-		CAM_MEM_FREE(cam_session);
+		kfree(cam_session);
 		goto end;
 	}
 	ses_info->session_hdl = session_hdl;
@@ -4983,13 +4486,10 @@ static int __cam_req_mgr_unlink(
 	spin_unlock_bh(&link->link_state_spin_lock);
 
 	if (!link->is_shutdown) {
-		/* Hold the request lock prior to disconnecting link */
-		mutex_lock(&link->req.lock);
 		rc = __cam_req_mgr_disconnect_link(link);
 		if (rc)
 			CAM_ERR(CAM_CORE,
 				"Unlink for all devices was not successful");
-		mutex_unlock(&link->req.lock);
 	}
 
 	mutex_lock(&link->lock);
@@ -5069,7 +4569,7 @@ int cam_req_mgr_destroy_session(
 	mutex_unlock(&cam_session->lock);
 	mutex_destroy(&cam_session->lock);
 
-	CAM_MEM_FREE(cam_session);
+	kfree(cam_session);
 
 	rc = cam_destroy_session_hdl(ses_info->session_hdl);
 	if (rc < 0)
@@ -5364,7 +4864,8 @@ int cam_req_mgr_schedule_request(
 	int                                  rc = 0;
 	struct cam_req_mgr_core_link        *link = NULL;
 	struct cam_req_mgr_core_session     *session = NULL;
-	struct cam_req_mgr_core_sched_req    sched;
+	struct cam_req_mgr_sched_request_v2 *sched;
+	struct crm_task_payload              task_data;
 
 	if (!sched_req) {
 		CAM_ERR(CAM_CRM, "csl_req is NULL");
@@ -5402,20 +4903,20 @@ int cam_req_mgr_schedule_request(
 	CAM_DBG(CAM_CRM, "link 0x%x req %lld, sync_mode %d",
 		sched_req->link_hdl, sched_req->req_id, sched_req->sync_mode);
 
-	memset(&sched, 0, sizeof(sched));
-
-	sched.req_id = sched_req->req_id;
-	sched.sync_mode = sched_req->sync_mode;
-	sched.link_hdl = sched_req->link_hdl;
-	sched.additional_timeout = sched_req->additional_timeout;
+	task_data.type = CRM_WORKQ_TASK_SCHED_REQ;
+	sched = (struct cam_req_mgr_sched_request_v2 *)&task_data.u;
+	sched->req_id = sched_req->req_id;
+	sched->sync_mode = sched_req->sync_mode;
+	sched->link_hdl = sched_req->link_hdl;
+	sched->additional_timeout = sched_req->additional_timeout;
 	if (session->force_err_recovery == AUTO_RECOVERY) {
-		sched.bubble_enable = sched_req->bubble_enable;
+		sched->bubble_enable = sched_req->bubble_enable;
 	} else {
-		sched.bubble_enable =
+		sched->bubble_enable =
 		(session->force_err_recovery == FORCE_ENABLE_RECOVERY) ? 1 : 0;
 	}
 
-	rc = cam_req_mgr_process_sched_req(link, &sched);
+	rc = cam_req_mgr_process_sched_req(link, &task_data);
 
 	CAM_DBG(CAM_REQ, "Open req %lld on link 0x%x with sync_mode %d",
 		sched_req->req_id, sched_req->link_hdl, sched_req->sync_mode);
@@ -5431,110 +4932,8 @@ int cam_req_mgr_schedule_request_v2(
 	int                                  rc = 0;
 	struct cam_req_mgr_core_link        *link = NULL;
 	struct cam_req_mgr_core_session     *session = NULL;
-	struct cam_req_mgr_core_sched_req    sched;
-	struct cam_req_mgr_core_link        *sync_links[MAXIMUM_LINKS_PER_SESSION];
-
-	mutex_lock(&g_crm_core_dev->crm_lock);
-	link = cam_get_link_priv(sched_req->link_hdl);
-	if (!link || (link->link_hdl != sched_req->link_hdl)) {
-		CAM_ERR(CAM_CRM, "link: %s, sched_req->link_hdl:%x, link->link_hdl:%x",
-			CAM_IS_NULL_TO_STR(link), sched_req->link_hdl,
-			(!link) ? CAM_REQ_MGR_DEFAULT_HDL_VAL : link->link_hdl);
-		rc = -EINVAL;
-		goto end;
-	}
-
-	session = (struct cam_req_mgr_core_session *)link->parent;
-	if (!session) {
-		CAM_WARN(CAM_CRM, "session ptr NULL %x", sched_req->link_hdl);
-		rc = -EINVAL;
-		goto end;
-	}
-
-	if (sched_req->req_id <= link->last_flush_id) {
-		CAM_INFO(CAM_CRM,
-			"request %lld is flushed, last_flush_id to flush %d",
-			sched_req->req_id, link->last_flush_id);
-		rc = -EBADR;
-		goto end;
-	}
-
-	if (sched_req->req_id > link->last_flush_id)
-		link->last_flush_id = 0;
-
-	CAM_DBG(CAM_CRM, "link 0x%x req %lld, sync_mode %d num_links %d",
-		sched_req->link_hdl, sched_req->req_id, sched_req->sync_mode,
-		sched_req->num_links);
-
-	memset(&sched, 0, sizeof(sched));
-
-	sched.req_id = sched_req->req_id;
-	sched.sync_mode = sched_req->sync_mode;
-	sched.link_hdl = sched_req->link_hdl;
-	sched.additional_timeout = sched_req->additional_timeout;
-	sched.num_valid_params = sched_req->num_valid_params;
-	sched.param_mask = sched_req->param_mask;
-	sched.params = sched_req->params;
-
-	if (session->force_err_recovery == AUTO_RECOVERY) {
-		sched.bubble_enable = sched_req->bubble_enable;
-	} else {
-		sched.bubble_enable =
-		(session->force_err_recovery == FORCE_ENABLE_RECOVERY) ? 1 : 0;
-	}
-
-	if (sched_req->sync_mode == CAM_REQ_MGR_SYNC_MODE_SYNC) {
-		if ((sched_req->num_links <= 0) ||
-			(sched_req->num_links >
-			min(MAXIMUM_LINKS_PER_SESSION, MAX_LINKS_PER_SESSION))) {
-			CAM_ERR(CAM_CRM, "link:0x%x req:%lld invalid num_links:%d",
-				link->link_hdl, sched_req->req_id, sched_req->num_links);
-			rc = -EINVAL;
-			goto end;
-		}
-
-		for (i = 0; i < sched_req->num_links; i++) {
-			if (!sched_req->link_hdls[i]) {
-				CAM_ERR(CAM_CRM, "link handle %d in sched_req is null", i);
-				rc = -EINVAL;
-				goto end;
-			}
-
-			sync_links[i] = cam_get_link_priv(sched_req->link_hdls[i]);
-			if (!sync_links[i] ||
-				(sync_links[i]->link_hdl != sched_req->link_hdls[i])) {
-				CAM_ERR(CAM_CRM,
-					"Invalid sync link, sync link[%d]: %s sched_req->link_hdl: %x sync_links->link_hdl: 0x%x",
-					i, CAM_IS_NULL_TO_STR(sync_links[i]),
-					sched_req->link_hdls[i],
-					((!sync_links[i]) ? CAM_REQ_MGR_DEFAULT_HDL_VAL :
-					sync_links[i]->link_hdl));
-				rc = -EINVAL;
-				goto end;
-			}
-		}
-		sched.num_links = sched_req->num_links;
-		sched.link_hdls = sched_req->link_hdls;
-	} else
-		sched.num_links = 0;
-
-	rc = cam_req_mgr_process_sched_req(link, &sched);
-
-	CAM_DBG(CAM_REQ, "Open req %lld on link 0x%x with sync_mode %d",
-		sched_req->req_id, sched_req->link_hdl, sched_req->sync_mode);
-end:
-	mutex_unlock(&g_crm_core_dev->crm_lock);
-	return rc;
-}
-
-int cam_req_mgr_schedule_request_v3(
-	struct cam_req_mgr_sched_request_v3 *sched_req)
-{
-	int                                  i = 0;
-	int                                  rc = 0;
-	struct cam_req_mgr_core_link        *link = NULL;
-	struct cam_req_mgr_core_session     *session = NULL;
-	struct cam_req_mgr_core_sched_req    sched;
+	struct crm_task_payload              task_data;
+	struct cam_req_mgr_sched_request_v2 *sched;
 	struct cam_req_mgr_core_link        *sync_links[MAXIMUM_LINKS_PER_SESSION];
 
 	mutex_lock(&g_crm_core_dev->crm_lock);
@@ -5570,20 +4969,17 @@ int cam_req_mgr_schedule_request_v3(
 		sched_req->link_hdl, sched_req->req_id, sched_req->sync_mode,
 		sched_req->num_links);
 
-	memset(&sched, 0, sizeof(sched));
-
-	sched.req_id = sched_req->req_id;
-	sched.sync_mode = sched_req->sync_mode;
-	sched.link_hdl = sched_req->link_hdl;
-	sched.additional_timeout = sched_req->additional_timeout;
-	sched.num_valid_params = sched_req->num_valid_params;
-	sched.param_mask = sched_req->param_mask;
-	sched.params = sched_req->params;
+	task_data.type = CRM_WORKQ_TASK_SCHED_REQ;
+	sched = (struct cam_req_mgr_sched_request_v2 *)&task_data.u;
+	sched->req_id = sched_req->req_id;
+	sched->sync_mode = sched_req->sync_mode;
+	sched->link_hdl = sched_req->link_hdl;
+	sched->additional_timeout = sched_req->additional_timeout;
 
 	if (session->force_err_recovery == AUTO_RECOVERY) {
-		sched.bubble_enable = sched_req->bubble_enable;
+		sched->bubble_enable = sched_req->bubble_enable;
 	} else {
-		sched.bubble_enable =
+		sched->bubble_enable =
 		(session->force_err_recovery == FORCE_ENABLE_RECOVERY) ? 1 : 0;
 	}
 
@@ -5615,13 +5011,14 @@ int cam_req_mgr_schedule_request_v3(
 				rc = -EINVAL;
 				goto end;
 			}
-		}
-		sched.num_links = sched_req->num_links;
-		sched.link_hdls = sched_req->link_hdls;
-	} else
-		sched.num_links = 0;
 
-	rc = cam_req_mgr_process_sched_req(link, &sched);
+			sched->link_hdls[i] = sched_req->link_hdls[i];
+		}
+		sched->num_links = sched_req->num_links;
+	} else
+		sched->num_links = 0;
+
+	rc = cam_req_mgr_process_sched_req(link, &task_data);
 
 	CAM_DBG(CAM_REQ, "Open req %lld on link 0x%x with sync_mode %d",
 		sched_req->req_id, sched_req->link_hdl, sched_req->sync_mode);
@@ -5743,12 +5140,11 @@ int cam_req_mgr_flush_requests(
 	struct cam_req_mgr_flush_info *flush_info)
 {
 	int                               rc = 0;
-	struct crm_workq_task            *task;
-	struct cam_req_mgr_core_link     *link;
+	struct crm_workq_task            *task = NULL;
+	struct cam_req_mgr_core_link     *link = NULL;
 	struct cam_req_mgr_flush_info    *flush;
 	struct crm_task_payload          *task_data;
-	struct cam_req_mgr_core_session  *session;
-	unsigned long                     rem_jiffies;
+	struct cam_req_mgr_core_session  *session = NULL;
 
 	if (!flush_info) {
 		CAM_ERR(CAM_CRM, "flush req is NULL");
@@ -5773,7 +5169,7 @@ int cam_req_mgr_flush_requests(
 	}
 	if (session->num_links <= 0) {
 		CAM_WARN(CAM_CRM, "No active links in session %x",
-			flush_info->session_hdl);
+		flush_info->session_hdl);
 		goto end;
 	}
 
@@ -5798,27 +5194,59 @@ int cam_req_mgr_flush_requests(
 	flush->req_id = flush_info->req_id;
 	flush->link_hdl = flush_info->link_hdl;
 	flush->flush_type = flush_info->flush_type;
-	flush->reserved = flush_info->reserved;
 	task->process_cb = &cam_req_mgr_process_flush_req;
 	init_completion(&link->workq_comp);
 	rc = cam_req_mgr_workq_enqueue_task(task, link, CRM_TASK_PRIORITY_0);
-	if (rc) {
-		CAM_ERR(CAM_CRM, "Failed to queue flush task rc: %d", rc);
-		goto end;
-	}
 
 	/* Blocking call */
-	rem_jiffies = cam_common_wait_for_completion_timeout(
+	rc = cam_common_wait_for_completion_timeout(
 		&link->workq_comp,
 		msecs_to_jiffies(CAM_REQ_MGR_SCHED_REQ_TIMEOUT));
-	if (!rem_jiffies) {
+	if (!rc)
 		CAM_WARN(CAM_CRM, "Flush call timeout for session_hdl %u link_hdl %u type: %d",
 			flush_info->link_hdl, flush_info->session_hdl,
 			flush_info->flush_type);
-		rc = -ETIMEDOUT;
-	}
 end:
 	mutex_unlock(&g_crm_core_dev->crm_lock);
+	return rc;
+}
+
+int cam_req_mgr_rearrange_devs(
+	struct cam_req_mgr_core_link       *link)
+{
+	int i, rc = 0;
+	uint32_t  master_dev_idx = 0, slave_dev_idx = 0;
+	struct cam_req_mgr_connected_device    *dev, tmp_dev;
+
+	for (i = 0; i < link->num_devs; i++) {
+		dev = &link->l_dev[i];
+
+		if (!dev->dev_info.trigger_on)
+			continue;
+		rc = dev->ops->get_dev_info(&dev->dev_info);
+		if (rc) {
+			CAM_ERR(CAM_CRM, "Get dev info failed link %x dev %x",
+				link->link_hdl, dev->dev_hdl);
+			continue;
+		}
+
+		if (dev->dev_info.is_shdr_master)
+			master_dev_idx = i;
+		else
+			slave_dev_idx = i;
+	}
+
+	if (master_dev_idx < slave_dev_idx) {
+		tmp_dev = link->l_dev[master_dev_idx];
+		link->l_dev[master_dev_idx] = link->l_dev[slave_dev_idx];
+		link->l_dev[slave_dev_idx] = tmp_dev;
+	}
+
+	link->is_shdr = true;
+	link->wait_for_dual_trigger = true;
+	CAM_DBG(CAM_CRM, "link hdl %x wait for dual triger %d",
+		link->link_hdl, link->wait_for_dual_trigger);
+
 	return rc;
 }
 
@@ -5874,6 +5302,9 @@ int cam_req_mgr_link_control(struct cam_req_mgr_link_control *control)
 					link->link_hdl);
 				rc = -EFAULT;
 			}
+
+			if (link->dual_trigger)
+				rc = cam_req_mgr_rearrange_devs(link);
 			/* Wait for the streaming of sync link */
 			link->initial_skip = true;
 			/* Pause the timer before sensor stream on */
@@ -5909,8 +5340,10 @@ end:
 
 int cam_req_mgr_link_properties(struct cam_req_mgr_link_properties *properties)
 {
-	int                                    rc = 0;
+	int                                    i, rc = 0;
 	struct cam_req_mgr_core_link          *link = NULL;
+	struct cam_req_mgr_connected_device   *dev;
+	struct cam_req_mgr_link_evt_data       evt_data;
 
 	mutex_lock(&g_crm_core_dev->crm_lock);
 	link = cam_get_link_priv(properties->link_hdl);
@@ -5936,140 +5369,44 @@ int cam_req_mgr_link_properties(struct cam_req_mgr_link_properties *properties)
 	mutex_lock(&link->lock);
 	link->properties_mask = properties->properties_mask;
 
-	rc = __cam_req_mgr_send_evt(0, CAM_REQ_MGR_LINK_EVT_UPDATE_PROPERTIES,
-				CRM_KMD_ERR_MAX, link);
-	if (rc)
-		CAM_ERR(CAM_CRM,
-			"Failed to set properties on link 0x%x", link->link_hdl);
-	else
-		CAM_DBG(CAM_CRM, "link 0x%x set properties mask:0x%x successfully",
-			link->link_hdl, link->properties_mask);
+	for (i = 0; i < link->num_devs; i++) {
+		dev = &link->l_dev[i];
+		evt_data.dev_hdl = dev->dev_hdl;
+		evt_data.link_hdl = link->link_hdl;
+		evt_data.evt_type = CAM_REQ_MGR_LINK_EVT_UPDATE_PROPERTIES;
+		evt_data.u.properties_mask = link->properties_mask;
 
-	mutex_unlock(&link->lock);
-end:
-	mutex_unlock(&g_crm_core_dev->crm_lock);
-	return rc;
-}
-
-static void *cam_req_mgr_user_dump_state_monitor_array_info(
-	void *dump_struct, uint8_t *addr_ptr)
-{
-	struct cam_req_mgr_state_monitor  *evt = NULL;
-	uint64_t                          *addr;
-	struct cam_common_hw_dump_header  *hdr;
-	uint8_t                           *dst;
-
-	evt = (struct cam_req_mgr_state_monitor *)dump_struct;
-
-	addr = (uint64_t *)addr_ptr;
-
-	*addr++ = evt->req_id;
-
-	dst = (uint8_t *)addr;
-	hdr = (struct cam_common_hw_dump_header *)dst;
-	scnprintf(hdr->tag, CAM_CRM_DUMP_TAG_MAX_LEN,
-		"%s", evt->name);
-	hdr->word_size = sizeof(uint64_t);
-	addr = (uint64_t *)(dst + sizeof(struct cam_common_hw_dump_header));
-
-	dst = (uint8_t *)addr;
-	hdr = (struct cam_common_hw_dump_header *)dst;
-	scnprintf(hdr->tag, CAM_CRM_DUMP_TAG_MAX_LEN,
-		"%s", __cam_req_mgr_operation_type_to_str(evt->req_state));
-	hdr->word_size = sizeof(uint64_t);
-	addr = (uint64_t *)(dst + sizeof(struct cam_common_hw_dump_header));
-
-	*addr++ = evt->dev_hdl;
-	*addr++ = evt->frame_id;
-	*addr++ = evt->time_stamp.tv_sec;
-	*addr++ = evt->time_stamp.tv_nsec / NSEC_PER_USEC;
-	return addr;
-}
-
-/**
- * cam_req_mgr_dump_state_monitor_info()
- *
- * @brief     : dump the state monitor array, dump from index next_wr_idx
- *             to save state information in time order.
- * @link      : link pointer
- * @dump_info : dump payload
- */
-static int cam_req_mgr_dump_state_monitor_info(
-	struct cam_req_mgr_core_link *link,
-	struct cam_req_mgr_dump_info *dump_info)
-{
-	int                             rc = 0;
-	int                             i;
-	int                             idx = link->req.next_state_idx;
-	struct cam_common_hw_dump_args  dump_args;
-	size_t                          buf_len;
-	size_t                          remain_len;
-	uint32_t                        min_len;
-	uintptr_t                       cpu_addr;
-
-	rc = cam_mem_get_cpu_buf(dump_info->buf_handle,
-		&cpu_addr, &buf_len);
-	if (rc) {
-		CAM_ERR(CAM_CRM, "Invalid handle %u rc %d",
-			dump_info->buf_handle, rc);
-		cam_mem_put_cpu_buf(dump_info->buf_handle);
-		return rc;
-	}
-	if (buf_len <= dump_info->offset) {
-		CAM_WARN(CAM_CRM, "Dump buffer overshoot len %zu offset %zu",
-			buf_len, dump_info->offset);
-		cam_mem_put_cpu_buf(dump_info->buf_handle);
-		return -ENOSPC;
-	}
-
-	remain_len = buf_len - dump_info->offset;
-	min_len = sizeof(struct cam_common_hw_dump_header) +
-		(MAX_REQ_STATE_MONITOR_NUM * (CAM_CRM_DUMP_EVENT_NUM_WORDS * sizeof(uint64_t) +
-		sizeof(struct cam_common_hw_dump_header) * CAM_CRM_DUMP_EVENT_NUM_HEADERS));
-
-	if (remain_len < min_len) {
-		CAM_WARN(CAM_CRM, "Dump buffer exhaust remain %zu min %u",
-			remain_len, min_len);
-		cam_mem_put_cpu_buf(dump_info->buf_handle);
-		return -ENOSPC;
-	}
-
-	dump_args.req_id = dump_info->req_id;
-	dump_args.cpu_addr = cpu_addr;
-	dump_args.buf_len = buf_len;
-	dump_args.offset = dump_info->offset;
-	dump_args.ctxt_to_hw_map = NULL;
-
-	for (i = 0; i < MAX_REQ_STATE_MONITOR_NUM; i++) {
-		if (link->req.state_monitor[idx].req_state != CAM_CRM_STATE_INVALID) {
-			rc = cam_common_user_dump_helper(&dump_args,
-				cam_req_mgr_user_dump_state_monitor_array_info,
-				&link->req.state_monitor[idx],
-				sizeof(uint64_t), "CRM_STATE_MONITOR.%x:", link->link_hdl);
+		if (dev->ops && dev->ops->process_evt) {
+			rc = dev->ops->process_evt(&evt_data);
 			if (rc) {
 				CAM_ERR(CAM_CRM,
-					"Dump state info failed, rc: %d",
-					rc);
-				cam_mem_put_cpu_buf(dump_info->buf_handle);
-				return rc;
+					"Failed to set properties on link 0x%x dev 0x%x",
+					link->link_hdl, dev->dev_hdl);
+				mutex_unlock(&link->lock);
+				goto end;
 			}
 		}
-		__cam_req_mgr_inc_idx(&idx, 1, MAX_REQ_STATE_MONITOR_NUM);
 	}
 
-	dump_info->offset = dump_args.offset;
-	cam_mem_put_cpu_buf(dump_info->buf_handle);
+	mutex_unlock(&link->lock);
+
+	CAM_DBG(CAM_CRM, "link 0x%x set properties successfully, properties mask:0x%x",
+		link->link_hdl, link->properties_mask);
+
+end:
+	mutex_unlock(&g_crm_core_dev->crm_lock);
 	return rc;
 }
 
 int cam_req_mgr_dump_request(struct cam_dump_req_cmd *dump_req)
 {
 	int                                  rc = 0;
-	int                                  i;
+	int                                  i, idx;
 	struct cam_req_mgr_dump_info         info;
 	struct cam_req_mgr_core_link        *link = NULL;
 	struct cam_req_mgr_core_session     *session = NULL;
 	struct cam_req_mgr_connected_device *device = NULL;
+	struct cam_req_mgr_tbl_slot *slot = NULL;
 
 	if (!dump_req) {
 		CAM_ERR(CAM_CRM, "dump req is NULL");
@@ -6100,35 +5437,7 @@ int cam_req_mgr_dump_request(struct cam_dump_req_cmd *dump_req)
 		rc = -EINVAL;
 		goto end;
 	}
-
-	/*
-	 * Dump Mem MGR
-	 */
-	rc = cam_mem_mgr_dump_user(dump_req);
-	if (rc)
-		CAM_ERR(CAM_REQ,
-			"Fail to dump mem mgr rc %d", rc);
-
-	/*
-	 * Dump CRM
-	 */
 	info.offset = dump_req->offset;
-	info.link_hdl = dump_req->link_hdl;
-	info.dev_hdl = 0;
-	info.req_id = dump_req->issue_req_id;
-	info.buf_handle = dump_req->buf_handle;
-	info.error_type = dump_req->error_type;
-	rc =  cam_req_mgr_dump_state_monitor_info(link, &info);
-	if (rc)
-		CAM_ERR(CAM_REQ,
-			"Fail to dump state monitor req %llu rc %d",
-			info.req_id, rc);
-
-	info.buf_handle = dump_req->buf_handle;
-	rc = cam_cpas_dump_state_monitor_info(&info);
-	if (rc)
-		CAM_ERR(CAM_CRM, "Fail to dump cpas vote info, rc %d", rc);
-
 	for (i = 0; i < link->num_devs; i++) {
 		device = &link->l_dev[i];
 		info.link_hdl = dump_req->link_hdl;
@@ -6145,15 +5454,38 @@ int cam_req_mgr_dump_request(struct cam_dump_req_cmd *dump_req)
 		}
 	}
 	dump_req->offset = info.offset;
-	CAM_INFO(CAM_REQ, "req %llu, offset %zu",
-		dump_req->issue_req_id, dump_req->offset);
+	CAM_INFO(CAM_REQ, "req %llu, offset %zu num of skip frame %lld",
+		dump_req->issue_req_id, dump_req->offset, link->debug_data.num_skip_frames);
+	idx = __cam_req_mgr_find_slot_for_req(link->req.in_q, dump_req->issue_req_id);
+	if (idx < 0) {
+		CAM_ERR(CAM_CRM,
+			"Req_id %lld not found in in_q on link 0x%x",
+			dump_req->issue_req_id, link->link_hdl);
+		goto end;
+	}
+
+	for (i = 0; i < link->num_devs; i++) {
+		device = &link->l_dev[i];
+		if (device->dev_info.p_delay == 2) {
+			__cam_req_mgr_inc_idx(&idx, 1, device->pd_tbl->num_slots);
+			slot = &device->pd_tbl->slot[idx];
+			CAM_INFO(CAM_CRM, "pd %d req %lld state %d  timestamp %lld",
+				device->dev_info.p_delay, dump_req->issue_req_id + 1, slot->state,
+				slot->ready_state_timestamp);
+		} else {
+			slot = &device->pd_tbl->slot[idx];
+			CAM_INFO(CAM_CRM, "pd %d req %lld state %d  timestamp %lld",
+				device->dev_info.p_delay, dump_req->issue_req_id, slot->state,
+				slot->ready_state_timestamp);
+		}
+	}
 end:
 	mutex_unlock(&g_crm_core_dev->crm_lock);
-	return rc;
+	return 0;
 }
 
-static unsigned long cam_req_mgr_core_mini_dump_cb(void *dst, unsigned long len,
-	void *priv_data)
+static unsigned long cam_req_mgr_core_mini_dump_cb(void *dst,
+	unsigned long len)
 {
 	struct cam_req_mgr_core_link *link;
 	struct cam_req_mgr_core_mini_dump *md;
@@ -6176,7 +5508,7 @@ static unsigned long cam_req_mgr_core_mini_dump_cb(void *dst, unsigned long len,
 	dumped_len += sizeof(*md);
 	remain_len -= dumped_len;
 
-	for (i = 0; i < MAXIMUM_LINKS_CAPACITY; i++) {
+	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION; i++) {
 		if (remain_len < sizeof(*md_link)) {
 			CAM_ERR(CAM_CRM,
 			"Insufficent received length: %lu, dumped_len %lu",
@@ -6250,33 +5582,6 @@ end:
 	return dumped_len;
 }
 
-void cam_req_mgr_dump_linked_devices_on_err(int32_t link_hdl)
-{
-	int                                  i, log_buf_size, buf_used = 0;
-	struct cam_req_mgr_connected_device *dev;
-	struct cam_req_mgr_core_link        *link;
-	struct cam_req_mgr_core_session     *session;
-	char                                 log_buf[CAM_CRM_DUMP_LINKED_DEVICES_MAX_LEN];
-
-	link = cam_get_link_priv(link_hdl);
-	if (!link || link->link_hdl != link_hdl) {
-		CAM_DBG(CAM_CRM, "Invalid link hdl 0x%x", link_hdl);
-		return;
-	}
-
-	session = (struct cam_req_mgr_core_session *)link->parent;
-	for (i = 0; i < link->num_devs; i++) {
-		dev = &link->l_dev[i];
-
-		log_buf_size = CAM_CRM_DUMP_LINKED_DEVICES_MAX_LEN - buf_used;
-		buf_used += snprintf(log_buf + buf_used, log_buf_size, " %s",
-			dev->dev_info.name);
-	}
-
-	CAM_INFO(CAM_CRM, "Connected devices on the link 0x%x in session 0x%x:%s",
-		link->link_hdl, session->session_hdl, log_buf);
-}
-
 int cam_req_mgr_core_device_init(void)
 {
 	int i;
@@ -6286,7 +5591,7 @@ int cam_req_mgr_core_device_init(void)
 		CAM_WARN(CAM_CRM, "core device is already initialized");
 		return 0;
 	}
-	g_crm_core_dev = CAM_MEM_ZALLOC(sizeof(*g_crm_core_dev),
+	g_crm_core_dev = kzalloc(sizeof(*g_crm_core_dev),
 		GFP_KERNEL);
 	if (!g_crm_core_dev)
 		return -ENOMEM;
@@ -6296,16 +5601,14 @@ int cam_req_mgr_core_device_init(void)
 	mutex_init(&g_crm_core_dev->crm_lock);
 	cam_req_mgr_debug_register(g_crm_core_dev);
 
-	for (i = 0; i < MAXIMUM_LINKS_CAPACITY; i++) {
+	for (i = 0; i < MAXIMUM_LINKS_PER_SESSION; i++) {
 		mutex_init(&g_links[i].lock);
 		spin_lock_init(&g_links[i].link_state_spin_lock);
-		spin_lock_init(&g_links[i].req.monitor_slock);
-		spin_lock_init(&g_links[i].req.reset_link_spin_lock);
 		atomic_set(&g_links[i].is_used, 0);
 		cam_req_mgr_core_link_reset(&g_links[i]);
 	}
 	cam_common_register_mini_dump_cb(cam_req_mgr_core_mini_dump_cb,
-		"CAM_CRM", NULL);
+		"CAM_CRM");
 
 	return 0;
 }
@@ -6320,7 +5623,7 @@ int cam_req_mgr_core_device_deinit(void)
 	CAM_DBG(CAM_CRM, "g_crm_core_dev %pK", g_crm_core_dev);
 	cam_req_mgr_debug_unregister();
 	mutex_destroy(&g_crm_core_dev->crm_lock);
-	CAM_MEM_FREE(g_crm_core_dev);
+	kfree(g_crm_core_dev);
 	g_crm_core_dev = NULL;
 
 	return 0;

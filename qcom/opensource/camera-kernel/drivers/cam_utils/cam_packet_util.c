@@ -22,6 +22,37 @@ struct cam_patch_unique_src_buf_tbl {
 	uint32_t      flags;
 };
 
+int cam_packet_util_get_packet_addr(struct cam_packet **packet,
+	uint64_t packet_handle, uint32_t offset)
+{
+	uintptr_t          packet_addr;
+	size_t             len;
+	int                rc = 0;
+
+	if (!packet) {
+		CAM_ERR(CAM_UTIL, "Invalid parameter packet is NULL");
+		return -EINVAL;
+	}
+
+	rc = cam_mem_get_cpu_buf(packet_handle, &packet_addr,
+		&len);
+	if (rc) {
+		CAM_ERR(CAM_UTIL, "Failed to get packet address from handle: 0x%llx rc: %d",
+			packet_handle, rc);
+		*packet = NULL;
+		return rc;
+	}
+
+	*packet = (struct cam_packet *)((uint8_t *)packet_addr + offset);
+
+	return rc;
+}
+
+void cam_packet_util_put_packet_addr(uint64_t packet_handle)
+{
+	cam_mem_put_cpu_buf(packet_handle);
+}
+
 int cam_packet_util_get_cmd_mem_addr(int handle, uint32_t **buf_addr,
 	size_t *len)
 {
@@ -31,7 +62,6 @@ int cam_packet_util_get_cmd_mem_addr(int handle, uint32_t **buf_addr,
 	rc = cam_mem_get_cpu_buf(handle, &kmd_buf_addr, len);
 	if (rc) {
 		CAM_ERR(CAM_UTIL, "Unable to get the virtual address %d", rc);
-		rc = -EINVAL;
 	} else {
 		if (kmd_buf_addr && *len) {
 			*buf_addr = (uint32_t *)kmd_buf_addr;
@@ -161,7 +191,8 @@ int cam_packet_util_get_kmd_buffer(struct cam_packet *packet,
 		return -EINVAL;
 	}
 
-	if (packet->kmd_cmd_buf_index >= packet->num_cmd_buf) {
+	if ((packet->kmd_cmd_buf_index < 0) ||
+		(packet->kmd_cmd_buf_index >= packet->num_cmd_buf)) {
 		CAM_ERR(CAM_UTIL, "Invalid kmd buf index: %d",
 			packet->kmd_cmd_buf_index);
 		return -EINVAL;
@@ -169,7 +200,7 @@ int cam_packet_util_get_kmd_buffer(struct cam_packet *packet,
 
 	/* Take first command descriptor and add offset to it for kmd*/
 	cmd_desc = (struct cam_cmd_buf_desc *) ((uint8_t *)
-		&packet->payload_flex + packet->cmd_buf_offset);
+		&packet->payload + packet->cmd_buf_offset);
 	cmd_desc += packet->kmd_cmd_buf_index;
 
 	rc = cam_packet_util_validate_cmd_desc(cmd_desc);
@@ -190,12 +221,6 @@ int cam_packet_util_get_kmd_buffer(struct cam_packet *packet,
 		goto rel_kmd_buf;
 	}
 
-	/*
-	 * The KMD area starts kmd_cmd_buf_offset bytes into the command
-	 * buffer and runs to the end of it. Kalama's CamX leaves a gap between
-	 * the UMD commands (length) and that offset, so the area has to be
-	 * sized from kmd_cmd_buf_offset, not from length.
-	 */
 	remain_len -= (size_t)cmd_desc->offset;
 	if ((size_t)packet->kmd_cmd_buf_offset >= remain_len ||
 		(size_t)packet->kmd_cmd_buf_offset >= cmd_desc->size ||
@@ -212,7 +237,7 @@ int cam_packet_util_get_kmd_buffer(struct cam_packet *packet,
 	cpu_addr += (cmd_desc->offset / 4) + (packet->kmd_cmd_buf_offset / 4);
 	CAM_DBG(CAM_UTIL, "total size %d, cmd size: %d, KMD buffer size: %d",
 		cmd_desc->size, cmd_desc->length,
-		cmd_desc->size - packet->kmd_cmd_buf_offset);
+		cmd_desc->size - cmd_desc->length);
 	CAM_DBG(CAM_UTIL, "hdl 0x%x, cmd offset %d, kmd offset %d, addr 0x%pK",
 		cmd_desc->mem_handle, cmd_desc->offset,
 		packet->kmd_cmd_buf_offset, cpu_addr);
@@ -241,7 +266,6 @@ void cam_packet_util_dump_patch_info(struct cam_packet *packet,
 	int32_t    hdl;
 	uintptr_t  cpu_addr = 0;
 	uint32_t  *dst_cpu_addr;
-	uint32_t   dst_offset = 0;
 	uint32_t   flags, buf_fd;
 	uint32_t   value = 0;
 
@@ -251,7 +275,7 @@ void cam_packet_util_dump_patch_info(struct cam_packet *packet,
 	}
 
 	patch_desc = (struct cam_patch_desc *)
-			((uint32_t *) &packet->payload_flex +
+			((uint32_t *) &packet->payload +
 			packet->patch_offset/4);
 
 	if (pf_args) {
@@ -266,7 +290,7 @@ void cam_packet_util_dump_patch_info(struct cam_packet *packet,
 		hdl = cam_mem_is_secure_buf(patch_desc[i].src_buf_hdl) ?
 			sec_iommu_hdl : iommu_hdl;
 		rc = cam_mem_get_io_buf(patch_desc[i].src_buf_hdl,
-			hdl, &iova_addr, &src_buf_size, &flags, NULL);
+			hdl, &iova_addr, &src_buf_size, &flags);
 		if (rc < 0) {
 			CAM_ERR(CAM_UTIL,
 				"unable to get src buf address for hdl 0x%x",
@@ -299,26 +323,16 @@ void cam_packet_util_dump_patch_info(struct cam_packet *packet,
 			return;
 		}
 
-		dst_offset = patch_desc[i].dst_offset;
-
-		if ((dst_buf_len < sizeof(uint32_t)) ||
-			((dst_buf_len - sizeof(uint32_t)) < (size_t)dst_offset)) {
-			CAM_ERR(CAM_UTIL,
-				"Invalid dst buf patch at: %d src buf hdl 0x%llx src_buf address 0x%llx dst_buf_len 0x%zx, dst_offset 0x%x",
-				i, patch_desc[i].src_buf_hdl, iova_addr, dst_buf_len, dst_offset);
-			cam_mem_put_cpu_buf(patch_desc[i].dst_buf_hdl);
-			return;
-		}
-
 		dst_cpu_addr = (uint32_t *)cpu_addr;
-		dst_cpu_addr = (uint32_t *)((uint8_t *)dst_cpu_addr + dst_offset);
+		dst_cpu_addr = (uint32_t *)((uint8_t *)dst_cpu_addr +
+			patch_desc[i].dst_offset);
 		value = *dst_cpu_addr;
 		CAM_INFO(CAM_UTIL,
 			"i = %d src_buf 0x%llx src_hdl 0x%x src_buf_with_offset 0x%llx src_size 0x%llx src_flags: %x dst %p dst_offset %u dst_hdl 0x%x value 0x%x",
 			i, iova_addr, patch_desc[i].src_buf_hdl,
 			(iova_addr + patch_desc[i].src_offset),
 			src_buf_size, flags, dst_cpu_addr,
-			dst_offset,
+			patch_desc[i].dst_offset,
 			patch_desc[i].dst_buf_hdl, value);
 
 		if (!(*dst_cpu_addr))
@@ -331,7 +345,7 @@ void cam_packet_util_dump_patch_info(struct cam_packet *packet,
 static int cam_packet_util_get_patch_iova(
 	struct cam_patch_unique_src_buf_tbl *tbl,
 	int32_t hdl, uint32_t buf_hdl, dma_addr_t *iova,
-	size_t *buf_size, uint32_t *flags, struct list_head *mapped_io_list)
+	size_t *buf_size, uint32_t *flags)
 {
 	int idx = 0;
 	int rc = 0;
@@ -362,8 +376,7 @@ static int cam_packet_util_get_patch_iova(
 	if (!is_found) {
 		CAM_DBG(CAM_UTIL, "src_hdl 0x%x not found in table entries",
 			buf_hdl);
-		rc = cam_mem_get_io_buf(buf_hdl, hdl, &iova_addr, &src_buf_size, flags,
-			mapped_io_list);
+		rc = cam_mem_get_io_buf(buf_hdl, hdl, &iova_addr, &src_buf_size, flags);
 		if (rc < 0) {
 			CAM_ERR(CAM_UTIL,
 				"unable to get iova for src_hdl: 0x%x",
@@ -388,8 +401,7 @@ static int cam_packet_util_get_patch_iova(
 }
 
 int cam_packet_util_process_patches(struct cam_packet *packet,
-	struct list_head *mapped_io_list, int32_t iommu_hdl, int32_t sec_mmu_hdl,
-	bool exp_mem)
+	int32_t iommu_hdl, int32_t sec_mmu_hdl, bool exp_mem)
 {
 	struct cam_patch_desc *patch_desc = NULL;
 	dma_addr_t iova_addr;
@@ -401,7 +413,7 @@ int cam_packet_util_process_patches(struct cam_packet *packet,
 	int        i  = 0;
 	int        rc = 0;
 	uint32_t   flags = 0;
-	int32_t hdl;
+	int32_t    hdl;
 	struct cam_patch_unique_src_buf_tbl
 		tbl[CAM_UNIQUE_SRC_HDL_MAX];
 
@@ -410,7 +422,7 @@ int cam_packet_util_process_patches(struct cam_packet *packet,
 
 	/* process patch descriptor */
 	patch_desc = (struct cam_patch_desc *)
-			((uint32_t *) &packet->payload_flex +
+			((uint32_t *) &packet->payload +
 			packet->patch_offset/4);
 	CAM_DBG(CAM_UTIL, "packet = %pK patch_desc = %pK size = %lu",
 			(void *)packet, (void *)patch_desc,
@@ -420,9 +432,8 @@ int cam_packet_util_process_patches(struct cam_packet *packet,
 		hdl = cam_mem_is_secure_buf(patch_desc[i].src_buf_hdl) ?
 			sec_mmu_hdl : iommu_hdl;
 
-		rc = cam_packet_util_get_patch_iova(&tbl[0], hdl, patch_desc[i].src_buf_hdl,
-			&iova_addr, &src_buf_size, &flags, mapped_io_list);
-
+		rc = cam_packet_util_get_patch_iova(&tbl[0], hdl,
+			patch_desc[i].src_buf_hdl, &iova_addr, &src_buf_size, &flags);
 		if (rc) {
 			CAM_ERR(CAM_UTIL,
 				"get_iova failed for patch[%d], src_buf_hdl: 0x%x: rc: %d",
@@ -509,7 +520,7 @@ void cam_packet_util_dump_io_bufs(struct cam_packet *packet,
 		return;
 	}
 
-	io_cfg = (struct cam_buf_io_cfg *)((uint32_t *)&packet->payload_flex +
+	io_cfg = (struct cam_buf_io_cfg *)((uint32_t *)&packet->payload +
 		packet->io_configs_offset / 4);
 
 	buf_fd = pf_args->pf_smmu_info->buf_info;
@@ -535,7 +546,7 @@ void cam_packet_util_dump_io_bufs(struct cam_packet *packet,
 				io_cfg[i].mem_handle[j]) ? sec_mmu_hdl :
 				iommu_hdl;
 			rc = cam_mem_get_io_buf(io_cfg[i].mem_handle[j],
-				mmu_hdl, &iova_addr, &src_buf_size, NULL, NULL);
+				mmu_hdl, &iova_addr, &src_buf_size, NULL);
 			if (rc < 0) {
 				CAM_ERR(CAM_UTIL,
 					"get src buf address fail mem_handle 0x%x",
@@ -583,65 +594,16 @@ void cam_packet_util_dump_io_bufs(struct cam_packet *packet,
 
 }
 
-int cam_packet_util_process_generic_blob(uint32_t length, uint32_t *blob_ptr,
-	cam_packet_generic_blob_handler blob_handler_cb, void *user_data)
-{
-	int         rc = 0;
-	uint32_t  blob_type, blob_size, blob_block_size, len_read;
-
-	len_read = 0;
-	while (len_read + sizeof(uint32_t) < length) {
-		blob_type =
-			((*blob_ptr) & CAM_GENERIC_BLOB_CMDBUFFER_TYPE_MASK) >>
-			CAM_GENERIC_BLOB_CMDBUFFER_TYPE_SHIFT;
-		blob_size =
-			((*blob_ptr) & CAM_GENERIC_BLOB_CMDBUFFER_SIZE_MASK) >>
-			CAM_GENERIC_BLOB_CMDBUFFER_SIZE_SHIFT;
-
-		if (!blob_size)
-			goto end;
-
-		blob_block_size = sizeof(uint32_t) +
-			(((blob_size + sizeof(uint32_t) - 1) /
-			sizeof(uint32_t)) * sizeof(uint32_t));
-
-		CAM_DBG(CAM_UTIL,
-			"Blob type=%d size=%d block_size=%d len_read=%d total=%d",
-			blob_type, blob_size, blob_block_size, len_read,
-			length);
-
-		if (len_read + blob_block_size > length) {
-			CAM_ERR(CAM_UTIL, "Invalid Blob %d %d %d %d",
-				blob_type, blob_size, len_read,
-				length);
-			rc = -EINVAL;
-			goto end;
-		}
-
-		len_read += blob_block_size;
-
-		rc = blob_handler_cb(user_data, blob_type, blob_size,
-			(uint8_t *)(blob_ptr + 1));
-		if (rc) {
-			CAM_ERR(CAM_UTIL, "Error in handling blob type %d %d",
-				blob_type, blob_size);
-			goto end;
-		}
-
-		blob_ptr += (blob_block_size / sizeof(uint32_t));
-	}
-end:
-	return rc;
-}
-
 int cam_packet_util_process_generic_cmd_buffer(
 	struct cam_cmd_buf_desc *cmd_buf,
 	cam_packet_generic_blob_handler blob_handler_cb, void *user_data)
 {
 	int       rc = 0;
-	uintptr_t cpu_addr = 0;
-	size_t    buf_size, remain_len = 0, blob_size;
-	uint32_t *blob_ptr, *blob_ptr_u;
+	uintptr_t  cpu_addr = 0;
+	size_t    buf_size;
+	size_t    remain_len = 0;
+	uint32_t *blob_ptr;
+	uint32_t  blob_type, blob_size, blob_block_size, len_read;
 
 	if (!cmd_buf || !blob_handler_cb) {
 		CAM_ERR(CAM_UTIL, "Invalid args %pK %pK",
@@ -668,38 +630,64 @@ int cam_packet_util_process_generic_cmd_buffer(
 		CAM_ERR(CAM_UTIL, "Invalid offset for cmd buf: %zu",
 			(size_t)cmd_buf->offset);
 		rc = -EINVAL;
-		goto put_cpu_buf;
+		goto end;
 	}
 	remain_len -= (size_t)cmd_buf->offset;
-	blob_ptr_u = (uint32_t *)(((uint8_t *)cpu_addr) +
-		cmd_buf->offset);
-	blob_size = cmd_buf->length;
 
-	if (blob_size <= remain_len) {
-		rc = cam_common_mem_kdup((void **)&blob_ptr,
-			blob_ptr_u, blob_size);
-		if (rc) {
-			CAM_ERR(CAM_UTIL, "Alloc and copy blob buffer failed");
-			goto put_cpu_buf;
-		}
-	} else {
-		CAM_ERR(CAM_UTIL, "Invalid blob size %u", blob_size);
+	if (remain_len < (size_t)cmd_buf->length) {
+		CAM_ERR(CAM_UTIL, "Invalid length for cmd buf: %zu",
+			(size_t)cmd_buf->length);
 		rc = -EINVAL;
-		goto put_cpu_buf;
+		goto end;
 	}
+
+	blob_ptr = (uint32_t *)(((uint8_t *)cpu_addr) +
+		cmd_buf->offset);
 
 	CAM_DBG(CAM_UTIL,
 		"GenericCmdBuffer cpuaddr=%pK, blobptr=%pK, len=%d",
-		(void *)cpu_addr, (void *)blob_ptr, blob_size);
+		(void *)cpu_addr, (void *)blob_ptr, cmd_buf->length);
 
-	rc = cam_packet_util_process_generic_blob(blob_size, blob_ptr,
-			blob_handler_cb, user_data);
-	if (rc)
-		CAM_ERR(CAM_UTIL, "Error in parse of blob type blob data %d",
-			rc);
+	len_read = 0;
+	while (len_read < cmd_buf->length) {
+		blob_type =
+			((*blob_ptr) & CAM_GENERIC_BLOB_CMDBUFFER_TYPE_MASK) >>
+			CAM_GENERIC_BLOB_CMDBUFFER_TYPE_SHIFT;
+		blob_size =
+			((*blob_ptr) & CAM_GENERIC_BLOB_CMDBUFFER_SIZE_MASK) >>
+			CAM_GENERIC_BLOB_CMDBUFFER_SIZE_SHIFT;
 
-	cam_common_mem_free(blob_ptr);
-put_cpu_buf:
+		blob_block_size = sizeof(uint32_t) +
+			(((blob_size + sizeof(uint32_t) - 1) /
+			sizeof(uint32_t)) * sizeof(uint32_t));
+
+		CAM_DBG(CAM_UTIL,
+			"Blob type=%d size=%d block_size=%d len_read=%d total=%d",
+			blob_type, blob_size, blob_block_size, len_read,
+			cmd_buf->length);
+
+		if (len_read + blob_block_size > cmd_buf->length) {
+			CAM_ERR(CAM_UTIL, "Invalid Blob %d %d %d %d",
+				blob_type, blob_size, len_read,
+				cmd_buf->length);
+			rc = -EINVAL;
+			goto end;
+		}
+
+		len_read += blob_block_size;
+
+		rc = blob_handler_cb(user_data, blob_type, blob_size,
+			(uint8_t *)(blob_ptr + 1));
+		if (rc) {
+			CAM_ERR(CAM_UTIL, "Error in handling blob type %d %d",
+				blob_type, blob_size);
+			goto end;
+		}
+
+		blob_ptr += (blob_block_size / sizeof(uint32_t));
+	}
+
+end:
 	cam_mem_put_cpu_buf(cmd_buf->mem_handle);
 	return rc;
 }
@@ -718,8 +706,7 @@ int cam_presil_retrieve_buffers_from_packet(struct cam_packet *packet, int iommu
 	}
 
 	CAM_DBG(CAM_PRESIL, "Retrieving output buffer corresponding to res: 0x%x", out_res_id);
-	io_cfg = (struct cam_buf_io_cfg *)((uint8_t *)&packet->payload_flex +
-		packet->io_configs_offset);
+	io_cfg = (struct cam_buf_io_cfg *)((uint8_t *)&packet->payload + packet->io_configs_offset);
 	for (i = 0; i < packet->num_io_configs; i++) {
 		if ((io_cfg[i].direction != CAM_BUF_OUTPUT) ||
 			(io_cfg[i].resource_type != out_res_id))
@@ -731,7 +718,7 @@ int cam_presil_retrieve_buffers_from_packet(struct cam_packet *packet, int iommu
 				break;
 
 			rc = cam_mem_get_io_buf(io_cfg[i].mem_handle[j], iommu_hdl, &io_addr[j],
-				&size, NULL, NULL);
+				&size, NULL);
 			if (rc) {
 				CAM_ERR(CAM_PRESIL, "no io addr for plane%d", j);
 				rc = -ENOMEM;
@@ -805,8 +792,7 @@ int cam_presil_send_buffers_from_packet(struct cam_packet *packet, int img_iommu
 	}
 
 	/* Adding IO config buffer handles to list*/
-	io_cfg = (struct cam_buf_io_cfg *)((uint8_t *)&packet->payload_flex +
-		packet->io_configs_offset);
+	io_cfg = (struct cam_buf_io_cfg *)((uint8_t *)&packet->payload + packet->io_configs_offset);
 	for (i = 0; i < packet->num_io_configs; i++) {
 		if (io_cfg[i].direction == CAM_BUF_OUTPUT)
 			continue;
@@ -839,7 +825,7 @@ send_cmd_buffers:
 	}
 
 	/* Adding CMD buffer handles to list*/
-	cmd_desc = (struct cam_cmd_buf_desc *) ((uint8_t *)&packet->payload_flex +
+	cmd_desc = (struct cam_cmd_buf_desc *) ((uint8_t *)&packet->payload +
 		packet->cmd_buf_offset);
 	for (i = 0; i < packet->num_cmd_buf; i++) {
 		rc = cam_packet_util_validate_cmd_desc(&cmd_desc[i]);
@@ -852,8 +838,7 @@ send_cmd_buffers:
 	}
 
 	/* Adding Patch src buffer handles to list */
-	patch_desc = (struct cam_patch_desc *) ((uint8_t *)&packet->payload_flex +
-		packet->patch_offset);
+	patch_desc = (struct cam_patch_desc *) ((uint8_t *)&packet->payload + packet->patch_offset);
 	for (i = 0; i < packet->num_patches; i++) {
 		CAM_DBG(CAM_PRESIL, "Adding Patch src buffer:%d", patch_desc[i].src_buf_hdl);
 		cam_presil_add_unique_buf_hdl_to_list(patch_desc[i].src_buf_hdl,

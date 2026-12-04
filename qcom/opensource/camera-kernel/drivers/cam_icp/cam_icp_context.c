@@ -23,6 +23,8 @@
 #include "cam_req_mgr_dev.h"
 #include "cam_icp_hw_mgr_intf.h"
 
+static const char icp_dev_name[] = "cam-icp";
+
 static int cam_icp_context_dump_active_request(void *data, void *args)
 {
 	struct cam_context         *ctx = (struct cam_context *)data;
@@ -37,29 +39,18 @@ static int cam_icp_context_dump_active_request(void *data, void *args)
 		return -EINVAL;
 	}
 
-	if (pf_args->check_pid) {
-		rc = cam_context_dump_pf_info_to_hw(ctx, pf_args, NULL);
-		if (rc)
-			CAM_ERR(CAM_ICP, "[%s] Failed to check PID info",
-				ctx->dev_name);
-		if (pf_args->pf_pid_found_status == CAM_PF_PID_FOUND_FAILURE)
-			CAM_INFO(CAM_ICP,
-				"[%s] Client with the issue PID is not detected, stop dumping or notifying to the userspace, wait for the next handler to check",
-				ctx->dev_name);
-		return 0;
-	}
+	CAM_INFO(CAM_ICP, "iommu fault for icp ctx %d state %d",
+		ctx->ctx_id, ctx->state);
 
-	CAM_INFO(CAM_ICP, "[%s] iommu fault for icp ctx %d state %d",
-		ctx->dev_name, ctx->ctx_id, ctx->state);
-
-	list_for_each_entry_safe(req, req_temp, &ctx->active_req_list, list) {
-		CAM_INFO(CAM_ICP, "[%s] ctx[%u]: Active req_id: %llu",
-			ctx->dev_name, ctx->ctx_id, req->request_id);
+	list_for_each_entry_safe(req, req_temp,
+			&ctx->active_req_list, list) {
+		CAM_INFO(CAM_ICP, "Active req_id: %llu ctx_id: %u",
+			req->request_id, ctx->ctx_id);
 
 		rc = cam_context_dump_pf_info_to_hw(ctx, pf_args, &req->pf_data);
 		if (rc)
-			CAM_ERR(CAM_ICP, "[%s] ctx[%u]: Failed to dump pf info.ctx->state: %d",
-				ctx->dev_name, ctx->ctx_id, ctx->state);
+			CAM_ERR(CAM_ICP, "Failed to dump pf info ctx_id: %u state: %d",
+				ctx->ctx_id, ctx->state);
 	}
 
 	/*
@@ -72,8 +63,7 @@ static int cam_icp_context_dump_active_request(void *data, void *args)
 		rc = cam_context_send_pf_evt(ctx, pf_args);
 		if (rc)
 			CAM_ERR(CAM_ICP,
-				"[%s] ctx[%u]: Failed to notify PF event to userspace rc: %d",
-				ctx->dev_name, ctx->ctx_id, rc);
+				"Failed to notify PF event to userspace rc: %d", rc);
 	}
 
 	return rc;
@@ -92,21 +82,21 @@ static int cam_icp_context_mini_dump(void *priv, void *args)
 	ctx = (struct cam_context *)priv;
 	rc = cam_context_mini_dump(ctx, args);
 	if (rc)
-		CAM_ERR(CAM_ICP, "[%s] ctx[%u]: Mini Dump failed rc %d",
-			ctx->dev_name, ctx->ctx_id, rc);
+		CAM_ERR(CAM_ICP, "ctx [id: %u name: %s] Mini Dump failed rc %d", ctx->dev_name,
+			ctx->ctx_id, rc);
 
 	return rc;
 }
 
 static int __cam_icp_acquire_dev_in_available(struct cam_context *ctx,
-	struct cam_acquire_dev_cmd_unified *args)
+	struct cam_acquire_dev_cmd *cmd)
 {
 	int rc;
 
-	rc = cam_context_acquire_dev_to_hw(ctx, args);
+	rc = cam_context_acquire_dev_to_hw(ctx, cmd);
 	if (!rc) {
 		ctx->state = CAM_CTX_ACQUIRED;
-		trace_cam_context_state(ctx->dev_name, ctx);
+		trace_cam_context_state("ICP", ctx);
 	}
 
 	return rc;
@@ -117,15 +107,14 @@ static int __cam_icp_release_dev_in_acquired(struct cam_context *ctx,
 {
 	int rc;
 
-	cam_common_release_evt_params(ctx->dev_hdl);
-
 	rc = cam_context_release_dev_to_hw(ctx, cmd);
 	if (rc)
-		CAM_ERR(CAM_ICP, "[%s] ctx[%u]: Unable to release device",
-			ctx->dev_name, ctx->ctx_id);
+		CAM_ERR(CAM_ICP, "Unable to release device");
+
+	cam_common_release_err_params(ctx->dev_hdl);
 
 	ctx->state = CAM_CTX_AVAILABLE;
-	trace_cam_context_state(ctx->dev_name, ctx);
+	trace_cam_context_state("ICP", ctx);
 	return rc;
 }
 
@@ -137,7 +126,7 @@ static int __cam_icp_start_dev_in_acquired(struct cam_context *ctx,
 	rc = cam_context_start_dev_to_hw(ctx, cmd);
 	if (!rc) {
 		ctx->state = CAM_CTX_READY;
-		trace_cam_context_state(ctx->dev_name, ctx);
+		trace_cam_context_state("ICP", ctx);
 	}
 
 	return rc;
@@ -151,8 +140,7 @@ static int __cam_icp_dump_dev_in_ready(
 
 	rc = cam_context_dump_dev_to_hw(ctx, cmd);
 	if (rc)
-		CAM_ERR(CAM_ICP, "[%s] ctx[%u]: Failed to dump device",
-			ctx->dev_name, ctx->ctx_id);
+		CAM_ERR(CAM_ICP, "Failed to dump device");
 
 	return rc;
 }
@@ -161,15 +149,10 @@ static int __cam_icp_flush_dev_in_ready(struct cam_context *ctx,
 	struct cam_flush_dev_cmd *cmd)
 {
 	int rc;
-	struct cam_context_utils_flush_args flush_args;
 
-	flush_args.cmd = cmd;
-	flush_args.flush_active_req = false;
-
-	rc = cam_context_flush_dev_to_hw(ctx, &flush_args);
+	rc = cam_context_flush_dev_to_hw(ctx, cmd);
 	if (rc)
-		CAM_ERR(CAM_ICP, "[%s] ctx[%u]: Failed to flush device",
-			ctx->dev_name, ctx->ctx_id);
+		CAM_ERR(CAM_ICP, "Failed to flush device");
 
 	return rc;
 }
@@ -197,10 +180,10 @@ static int __cam_icp_config_dev_in_ready(struct cam_context *ctx,
 	if ((len < sizeof(struct cam_packet)) ||
 		(cmd->offset >= (len - sizeof(struct cam_packet)))) {
 		CAM_ERR(CAM_CTXT,
-			"[%s] ctx[%u]: Invalid offset, len: %zu cmd offset: %llu sizeof packet: %zu",
-			ctx->dev_name, ctx->ctx_id,
+			"Invalid offset, len: %zu cmd offset: %llu sizeof packet: %zu",
 			len, cmd->offset, sizeof(struct cam_packet));
-		goto put_cpu_buf;
+		cam_mem_put_cpu_buf((int32_t) cmd->packet_handle);
+		return -EINVAL;
 	}
 
 	remain_len -= (size_t)cmd->offset;
@@ -215,16 +198,13 @@ static int __cam_icp_config_dev_in_ready(struct cam_context *ctx,
 	if (((packet->header.op_code & 0xff) ==
 		CAM_ICP_OPCODE_IPE_SETTINGS) ||
 		((packet->header.op_code & 0xff) ==
-		CAM_ICP_OPCODE_BPS_SETTINGS) ||
-		((packet->header.op_code & 0xff) ==
-		CAM_ICP_OPCODE_OFE_SETTINGS))
+		CAM_ICP_OPCODE_BPS_SETTINGS))
 		rc = cam_context_config_dev_to_hw(ctx, cmd);
 	else
 		rc = cam_context_prepare_dev_to_hw(ctx, cmd);
 
 	if (rc)
-		CAM_ERR(CAM_ICP, "[%s] ctx[%u]:Failed to prepare device",
-			ctx->dev_name, ctx->ctx_id);
+		CAM_ERR(CAM_ICP, "Failed to prepare device");
 
 	cam_common_mem_free(packet);
 put_cpu_buf:
@@ -239,11 +219,10 @@ static int __cam_icp_stop_dev_in_ready(struct cam_context *ctx,
 
 	rc = cam_context_stop_dev_to_hw(ctx);
 	if (rc)
-		CAM_ERR(CAM_ICP, "[%s] ctx[%u]: Failed to stop device",
-			ctx->dev_name, ctx->ctx_id);
+		CAM_ERR(CAM_ICP, "Failed to stop device");
 
 	ctx->state = CAM_CTX_ACQUIRED;
-	trace_cam_context_state(ctx->dev_name, ctx);
+	trace_cam_context_state("ICP", ctx);
 	return rc;
 }
 
@@ -254,8 +233,7 @@ static int __cam_icp_release_dev_in_ready(struct cam_context *ctx,
 
 	rc = __cam_icp_stop_dev_in_ready(ctx, NULL);
 	if (rc)
-		CAM_ERR(CAM_ICP, "[%s] ctx[%u]: Failed to stop device",
-			ctx->dev_name, ctx->ctx_id);
+		CAM_ERR(CAM_ICP, "Failed to stop device");
 
 	rc = __cam_icp_release_dev_in_acquired(ctx, cmd);
 	if (rc)
@@ -264,7 +242,7 @@ static int __cam_icp_release_dev_in_ready(struct cam_context *ctx,
 	return rc;
 }
 
-static uint32_t cam_icp_context_get_error_code(uint32_t err_type)
+static uint32_t get_error_code(uint32_t err_type)
 {
 	switch (err_type) {
 	case CAM_ICP_HW_ERROR_NO_MEM:
@@ -294,11 +272,12 @@ static int __cam_icp_notify_v4l2_err_evt(struct cam_context *ctx,
 		V4L_EVENT_CAM_REQ_MGR_EVENT);
 	if (rc)
 		CAM_ERR(CAM_ICP,
-			"[%s] ctx[%u]: Error in notifying the error time for req id:%lld",
-			ctx->dev_name, ctx->ctx_id, request_id);
+			"Error in notifying the error time for req id:%lld ctx %u",
+			request_id,
+			ctx->ctx_id);
 
 	CAM_INFO(CAM_ICP,
-		"[%s] ctx[%u]: notifying error to userspace err type: %d, err code: %u, req id: %llu",
+		"CTX: [%s][%d] notifying error to userspace err type: %d, err code: %u, req id: %llu",
 		ctx->dev_name, ctx->ctx_id, err_type, err_code, request_id);
 
 	return rc;
@@ -311,7 +290,7 @@ static int cam_icp_ctx_handle_fatal_error(void *ctx, void *err_evt_data)
 	int rc;
 
 	err_evt = (struct cam_icp_hw_error_evt_data *)err_evt_data;
-	err_code = cam_icp_context_get_error_code(err_evt->err_type);
+	err_code = get_error_code(err_evt->err_type);
 
 	rc = __cam_icp_notify_v4l2_err_evt(ctx, CAM_REQ_MGR_ERROR_TYPE_RECOVERY,
 		err_code, err_evt->req_id);
@@ -327,19 +306,13 @@ static int cam_icp_ctx_handle_buf_done_in_ready(void *ctx, void *done_evt_data)
 	return cam_context_buf_done_from_hw(ctx, buf_done->buf_done_data, buf_done->evt_id);
 }
 
-static int cam_icp_ctx_handle_error_inducement(void *ctx, void *inject_evt_arg)
-{
-	return cam_context_apply_evt_injection(ctx, inject_evt_arg);
-}
-
 static int __cam_icp_ctx_handle_hw_event(void *ctx,
 	uint32_t evt_id, void *evt_data)
 {
 	int rc;
 
 	if (!ctx || !evt_data) {
-		CAM_ERR(CAM_ICP, "Invalid ctx  %s and event data %s",
-			CAM_IS_NULL_TO_STR(ctx), CAM_IS_NULL_TO_STR(evt_data));
+		CAM_ERR(CAM_ICP, "Invalid ctx and event data");
 		return -EINVAL;
 	}
 
@@ -350,126 +323,52 @@ static int __cam_icp_ctx_handle_hw_event(void *ctx,
 	case CAM_ICP_EVT_ID_ERROR:
 		rc = cam_icp_ctx_handle_fatal_error(ctx, evt_data);
 		break;
-	case CAM_ICP_EVT_ID_INJECT_EVENT:
-		rc = cam_icp_ctx_handle_error_inducement(ctx, evt_data);
-		break;
 	default:
-		CAM_ERR(CAM_ICP, "Invalid event id: %u", evt_id);
+		CAM_ERR(CAM_ICP, "Invalid event id: %d", evt_id);
 		rc = -EINVAL;
 	}
 
 	return rc;
 }
 
-static int cam_icp_context_validate_event_notify_injection(struct cam_context *ctx,
-	struct cam_hw_inject_evt_param *evt_params)
+static int cam_icp_context_inject_error(void *context, void *err_param)
 {
 	int rc = 0;
-	uint32_t evt_type;
+	uint32_t err_code;
+	uint32_t err_type;
 	uint64_t req_id;
+	struct cam_context *ctx = (struct cam_context *)context;
 
-	req_id   = evt_params->req_id;
-	evt_type = evt_params->u.evt_notify.evt_notify_type;
-
-	switch (evt_type) {
-	case V4L_EVENT_CAM_REQ_MGR_ERROR: {
-		struct cam_hw_inject_err_evt_param *err_evt_params =
-			&evt_params->u.evt_notify.u.err_evt_params;
-
-		switch (err_evt_params->err_type) {
-		case CAM_REQ_MGR_ERROR_TYPE_RECOVERY:
-		case CAM_REQ_MGR_ERROR_TYPE_FULL_RECOVERY:
-			break;
-		default:
-			CAM_ERR(CAM_ICP,
-				"[%s] ctx[%u]: Invalid error type: %u for error event injection err code: %u req id: %llu dev hdl: %d",
-				ctx->dev_name, ctx->ctx_id, err_evt_params->err_type,
-				err_evt_params->err_code, req_id, ctx->dev_hdl);
-			return -EINVAL;
-		}
-
-		CAM_INFO(CAM_ICP,
-			"[%s] ctx[%u]: Inject ERR evt: err code: %u err type: %u req id: %llu dev hdl: %d",
-			ctx->dev_name, ctx->ctx_id, err_evt_params->err_code,
-			err_evt_params->err_type, req_id, ctx->dev_hdl);
-		break;
-	}
-	case V4L_EVENT_CAM_REQ_MGR_PF_ERROR: {
-		struct cam_hw_inject_pf_evt_param *pf_evt_params =
-			&evt_params->u.evt_notify.u.pf_evt_params;
-		bool non_fatal_en;
-
-		rc = cam_smmu_is_cb_non_fatal_fault_en(ctx->img_iommu_hdl, &non_fatal_en);
-		if (rc) {
-			CAM_ERR(CAM_ICP,
-				"[%s] ctx[%u]: Fail to query whether device's cb has non-fatal enabled rc: %d",
-				ctx->dev_name, ctx->ctx_id, rc);
-			return rc;
-		}
-
-		if (!non_fatal_en) {
-			CAM_ERR(CAM_ICP,
-				"[%s] ctx[%u]: Fail to inject page fault event notification. Page fault is fatal for ICP",
-				ctx->dev_name, ctx->ctx_id);
-			return -EINVAL;
-		}
-
-		CAM_INFO(CAM_ICP,
-			"[%s] ctx[%u]: Inject PF evt: req_id: %llu dev hdl: %d ctx found: %hhu",
-			ctx->dev_name, ctx->ctx_id,
-			req_id, ctx->dev_hdl, pf_evt_params->ctx_found);
-		break;
-	}
-	default:
-		CAM_ERR(CAM_ICP, "[%s] ctx[%u]: Event notification type not supported: %u",
-			ctx->dev_name, ctx->ctx_id, evt_type);
-		rc = -EINVAL;
-	}
-
-	return rc;
-}
-
-static int cam_icp_context_inject_evt(void *context, void *evt_args)
-{
-	struct cam_context *ctx = context;
-	struct cam_hw_inject_evt_param *evt_params = NULL;
-	struct cam_hw_inject_buffer_error_param *buf_err_params = NULL;
-	int rc = 0;
-
-	if (!ctx || !evt_args) {
-		CAM_ERR(CAM_ICP,
-			"invalid params ctx %s event args %s",
-			CAM_IS_NULL_TO_STR(ctx), CAM_IS_NULL_TO_STR(evt_args));
+	if (!err_param) {
+		CAM_ERR(CAM_ICP, "err_params is not valid");
 		return -EINVAL;
 	}
 
-	evt_params = (struct cam_hw_inject_evt_param *)evt_args;
+	err_code = ((struct cam_err_inject_param *)err_param)->err_code;
+	err_type = ((struct cam_err_inject_param *)err_param)->err_type;
+	req_id = ((struct cam_err_inject_param *)err_param)->req_id;
 
-	if (evt_params->inject_id == CAM_COMMON_EVT_INJECT_BUFFER_ERROR_TYPE) {
-		buf_err_params = &evt_params->u.buf_err_evt;
-		if (buf_err_params->sync_error > CAM_SYNC_ICP_EVENT_START ||
-			buf_err_params->sync_error < CAM_SYNC_ICP_EVENT_END) {
-			CAM_INFO(CAM_ICP, "[%s] ctx[%u]: Inject buffer sync error %u req id %llu",
-				ctx->dev_name, ctx->ctx_id, buf_err_params->sync_error,
-				evt_params->req_id);
-		} else {
-			CAM_ERR(CAM_ICP, "[%s] ctx[%u]: Invalid buffer sync error %u req id %llu",
-				ctx->dev_name, ctx->ctx_id, buf_err_params->sync_error,
-				evt_params->req_id);
+	switch (err_type) {
+	case CAM_SYNC_STATE_SIGNALED_ERROR:
+		switch (err_code) {
+		case CAM_SYNC_ICP_EVENT_FRAME_PROCESS_FAILURE:
+		case CAM_SYNC_ICP_EVENT_CONFIG_ERR:
+			break;
+		default:
+			CAM_ERR(CAM_ICP, "ICP Error code %d not supported!", err_code);
 			return -EINVAL;
 		}
-	} else {
-		rc = cam_icp_context_validate_event_notify_injection(ctx, evt_params);
-		if (rc) {
-			CAM_ERR(CAM_ICP,
-				"[%s] ctx[%u]: Event notification injection failed validation rc: %d",
-				ctx->dev_name, ctx->ctx_id, rc);
-			return -EINVAL;
-		}
+		break;
+	default:
+		CAM_ERR(CAM_ICP, "ICP Error type: %d not supported!", err_code);
+		return -EINVAL;
 	}
 
-	if (ctx->hw_mgr_intf->hw_inject_evt)
-		ctx->hw_mgr_intf->hw_inject_evt(ctx->ctxt_to_hw_map, evt_args);
+	CAM_INFO(CAM_ICP,
+		"Err inject params: err_code: %u err_type: %u, to dev_hdl: %lld",
+		err_code, err_type, ctx->dev_hdl);
+
+	rc = cam_context_err_to_hw(ctx, err_param);
 
 	return rc;
 }
@@ -504,7 +403,7 @@ static struct cam_ctx_ops
 		.irq_ops = __cam_icp_ctx_handle_hw_event,
 		.pagefault_ops = cam_icp_context_dump_active_request,
 		.mini_dump_ops = cam_icp_context_mini_dump,
-		.evt_inject_ops = cam_icp_context_inject_evt,
+		.err_inject_ops = cam_icp_context_inject_error,
 	},
 	/* Ready */
 	{
@@ -519,7 +418,7 @@ static struct cam_ctx_ops
 		.irq_ops = __cam_icp_ctx_handle_hw_event,
 		.pagefault_ops = cam_icp_context_dump_active_request,
 		.mini_dump_ops = cam_icp_context_mini_dump,
-		.evt_inject_ops = cam_icp_context_inject_evt,
+		.err_inject_ops = cam_icp_context_inject_error,
 	},
 	/* Flushed */
 	{
@@ -532,20 +431,17 @@ static struct cam_ctx_ops
 		.irq_ops = NULL,
 		.pagefault_ops = cam_icp_context_dump_active_request,
 		.mini_dump_ops = cam_icp_context_mini_dump,
-		.evt_inject_ops = cam_icp_context_inject_evt,
+		.err_inject_ops = cam_icp_context_inject_error,
 	},
 };
 
-int cam_icp_context_init(struct cam_icp_context *ctx, struct cam_hw_mgr_intf *hw_intf,
-	uint32_t ctx_id, int img_iommu_hdl, const char *icp_dev_name)
+int cam_icp_context_init(struct cam_icp_context *ctx,
+	struct cam_hw_mgr_intf *hw_intf, uint32_t ctx_id, int img_iommu_hdl)
 {
 	int rc;
 
-	if ((!ctx) || (!ctx->base) || (!hw_intf) || (!icp_dev_name)) {
-		CAM_ERR(CAM_ICP,
-			"Invalid params: ctx: %s hw intf: %s dev name: %s",
-			CAM_IS_NULL_TO_STR(ctx), CAM_IS_NULL_TO_STR(hw_intf),
-			CAM_IS_NULL_TO_STR(icp_dev_name));
+	if ((!ctx) || (!ctx->base) || (!hw_intf)) {
+		CAM_ERR(CAM_ICP, "Invalid params: %pK %pK", ctx, hw_intf);
 		rc = -EINVAL;
 		goto err;
 	}
@@ -553,7 +449,7 @@ int cam_icp_context_init(struct cam_icp_context *ctx, struct cam_hw_mgr_intf *hw
 	rc = cam_context_init(ctx->base, icp_dev_name, CAM_ICP, ctx_id,
 		NULL, hw_intf, ctx->req_base, CAM_CTX_ICP_REQ_MAX, img_iommu_hdl);
 	if (rc) {
-		CAM_ERR(CAM_ICP, "[%s] Camera Context Base init failed", icp_dev_name);
+		CAM_ERR(CAM_ICP, "Camera Context Base init failed");
 		goto err;
 	}
 

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/slab.h>
 #include "cam_cpas_api.h"
 #include "cam_tfe_soc.h"
 #include "cam_debug_util.h"
-#include "cam_mem_mgr_api.h"
 
 static bool cam_tfe_cpas_cb(uint32_t client_handle, void *userdata,
 	struct cam_cpas_irq_data *irq_data)
@@ -25,14 +25,13 @@ static bool cam_tfe_cpas_cb(uint32_t client_handle, void *userdata,
 }
 
 int cam_tfe_init_soc_resources(struct cam_hw_soc_info *soc_info,
-	irq_handler_t tfe_irq_handler, void *data)
+	irq_handler_t tfe_irq_handler, void *irq_data)
 {
 	struct cam_tfe_soc_private       *soc_private;
 	struct cam_cpas_register_params   cpas_register_param;
 	int    rc = 0,  i = 0, num_pid = 0;
-	void *irq_data[CAM_SOC_MAX_IRQ_LINES_PER_DEV] = {0};
 
-	soc_private = CAM_MEM_ZALLOC(sizeof(struct cam_tfe_soc_private),
+	soc_private = kzalloc(sizeof(struct cam_tfe_soc_private),
 		GFP_KERNEL);
 	if (!soc_private) {
 		CAM_DBG(CAM_ISP, "Error! soc_private Alloc Failed");
@@ -44,6 +43,20 @@ int cam_tfe_init_soc_resources(struct cam_hw_soc_info *soc_info,
 	if (rc) {
 		CAM_ERR(CAM_ISP, "Error! get DT properties failed rc=%d", rc);
 		goto free_soc_private;
+	}
+
+	soc_private->is_tfe_lite = false;
+	if (strnstr(soc_info->compatible, "lite",
+		strlen(soc_info->compatible)) != NULL)
+		soc_private->is_tfe_lite = true;
+
+	rc = of_property_read_u32(soc_info->pdev->dev.of_node, "rt-wrapper-base",
+		&soc_private->rt_wrapper_base);
+	if (rc) {
+		soc_private->rt_wrapper_base = 0;
+		CAM_DBG(CAM_ISP, "rc: %d Error reading rt_wrapper_base for core_idx: %u",
+			rc, soc_info->index);
+		rc = 0;
 	}
 
 	/* set some default values */
@@ -72,10 +85,9 @@ clk_option:
 	if (rc)
 		CAM_WARN(CAM_ISP, "Option clk get failed with rc %d", rc);
 
-	for (i = 0; i < soc_info->irq_count; i++)
-		irq_data[i] = data;
+	rc = cam_soc_util_request_platform_resource(soc_info, tfe_irq_handler,
+		irq_data);
 
-	rc = cam_soc_util_request_platform_resource(soc_info, tfe_irq_handler, &(irq_data[0]));
 	if (rc < 0) {
 		CAM_ERR(CAM_ISP,
 			"Error! Request platform resources failed rc=%d", rc);
@@ -83,7 +95,7 @@ clk_option:
 	}
 
 	memset(&cpas_register_param, 0, sizeof(cpas_register_param));
-	strscpy(cpas_register_param.identifier, "tfe",
+	strlcpy(cpas_register_param.identifier, "tfe",
 		CAM_HW_IDENTIFIER_LENGTH);
 	cpas_register_param.cell_index = soc_info->index;
 	cpas_register_param.dev = soc_info->dev;
@@ -102,7 +114,7 @@ clk_option:
 release_soc:
 	cam_soc_util_release_platform_resource(soc_info);
 free_soc_private:
-	CAM_MEM_FREE(soc_private);
+	kfree(soc_private);
 
 	return rc;
 }
@@ -140,7 +152,7 @@ int cam_tfe_deinit_soc_resources(struct cam_hw_soc_info *soc_info)
 				"Error Put dsp clk failed rc=%d", rc);
 	}
 
-	CAM_MEM_FREE(soc_private);
+	kfree(soc_private);
 
 	return rc;
 }
@@ -163,9 +175,12 @@ int cam_tfe_enable_soc_resources(
 	soc_private = soc_info->soc_private;
 
 	ahb_vote.type       = CAM_VOTE_ABSOLUTE;
-	ahb_vote.vote.level = CAM_LOWSVS_D1_VOTE;
+	ahb_vote.vote.level = CAM_SVS_VOTE;
 	axi_vote.num_paths = 1;
-	axi_vote.axi_path[0].path_data_type = CAM_CPAS_API_PATH_DATA_STD_START;
+	if (soc_private->is_tfe_lite)
+		axi_vote.axi_path[0].path_data_type = CAM_AXI_PATH_DATA_IFE_RDI1;
+	else
+		axi_vote.axi_path[0].path_data_type = CAM_AXI_PATH_DATA_IFE_VID;
 	axi_vote.axi_path[0].transac_type = CAM_AXI_TRANSACTION_WRITE;
 	axi_vote.axi_path[0].camnoc_bw = CAM_CPAS_DEFAULT_RT_AXI_BW;
 	axi_vote.axi_path[0].mnoc_ab_bw = CAM_CPAS_DEFAULT_RT_AXI_BW;
@@ -185,7 +200,7 @@ int cam_tfe_enable_soc_resources(
 			CAM_ERR(CAM_ISP, "Error! getting clk level");
 	}
 
-	rc = cam_soc_util_enable_platform_resource(soc_info, CAM_CLK_SW_CLIENT_IDX, true,
+	rc = cam_soc_util_enable_platform_resource(soc_info, true,
 		apply_level, true);
 
 	if (rc) {
@@ -215,8 +230,8 @@ int cam_tfe_soc_enable_clk(struct cam_hw_soc_info *soc_info,
 	soc_private = soc_info->soc_private;
 
 	if (strcmp(clk_name, CAM_TFE_DSP_CLK_NAME) == 0) {
-		rc = cam_soc_util_clk_enable(soc_info, CAM_CLK_SW_CLIENT_IDX, true,
-			soc_private->dsp_clk_index, 0);
+		rc = cam_soc_util_clk_enable(soc_info, true,
+			soc_private->dsp_clk_index, 0, NULL);
 		if (rc)
 			CAM_ERR(CAM_ISP,
 			"Error enable dsp clk failed rc=%d", rc);
@@ -239,7 +254,7 @@ int cam_tfe_soc_disable_clk(struct cam_hw_soc_info *soc_info,
 	soc_private = soc_info->soc_private;
 
 	if (strcmp(clk_name, CAM_TFE_DSP_CLK_NAME) == 0) {
-		rc = cam_soc_util_clk_disable(soc_info, CAM_CLK_SW_CLIENT_IDX, true,
+		rc = cam_soc_util_clk_disable(soc_info, true,
 			soc_private->dsp_clk_index);
 		if (rc)
 			CAM_ERR(CAM_ISP,
@@ -262,7 +277,7 @@ int cam_tfe_disable_soc_resources(struct cam_hw_soc_info *soc_info)
 	}
 	soc_private = soc_info->soc_private;
 
-	rc = cam_soc_util_disable_platform_resource(soc_info, CAM_CLK_SW_CLIENT_IDX, true, true);
+	rc = cam_soc_util_disable_platform_resource(soc_info, true, true);
 	if (rc) {
 		CAM_ERR(CAM_ISP, "Disable platform failed rc=%d", rc);
 		return rc;

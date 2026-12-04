@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/ratelimit.h>
@@ -21,7 +21,6 @@
 #include "cam_debug_util.h"
 #include "cam_cpas_api.h"
 #include "cam_common_util.h"
-#include "cam_mem_mgr_api.h"
 
 static const char drv_name[] = "sfe_bus_rd";
 
@@ -61,7 +60,6 @@ struct cam_sfe_bus_rd_common_data {
 	void __iomem                               *mem_base;
 	struct cam_hw_intf                         *hw_intf;
 	struct cam_sfe_bus_rd_reg_offset_common    *common_reg;
-	struct cam_hw_soc_info                     *soc_info;
 	uint32_t                                    io_buf_update[
 		MAX_REG_VAL_PAIR_SIZE];
 	void                                       *bus_irq_controller;
@@ -71,13 +69,12 @@ struct cam_sfe_bus_rd_common_data {
 	struct cam_sfe_bus_rd_irq_evt_payload       evt_payload[
 		CAM_SFE_BUS_RD_PAYLOAD_MAX];
 	cam_hw_mgr_event_cb_func                    event_cb;
+	bool                                        err_irq_subscribe;
 	uint32_t                                    sfe_debug_cfg;
 	uint32_t                                    irq_err_mask;
 
 	struct cam_sfe_bus_cache_dbg_cfg            cache_dbg_cfg;
-	uint32_t                                    cons_chk_en_val;
 	bool                                        cons_chk_en_avail;
-	bool                                        err_irq_subscribe;
 };
 
 struct cam_sfe_bus_rd_rm_resource_data {
@@ -344,9 +341,9 @@ static int cam_sfe_bus_rd_put_evt_payload(
 		return -EINVAL;
 	}
 
-	CAM_COMMON_SANITIZE_LIST_ENTRY((*evt_payload), struct cam_sfe_bus_rd_irq_evt_payload);
 	spin_lock_irqsave(&common_data->spin_lock, flags);
-	list_add_tail(&(*evt_payload)->list, &common_data->free_payload_list);
+		list_add_tail(&(*evt_payload)->list,
+			&common_data->free_payload_list);
 	spin_unlock_irqrestore(&common_data->spin_lock, flags);
 
 	*evt_payload = NULL;
@@ -386,14 +383,12 @@ static int cam_sfe_bus_rd_print_dimensions(
 	for (i = 0; i < rsrc_data->num_rm; i++) {
 		rm_data = rsrc_data->rm_res[i]->res_priv;
 
-		if (!rm_data) {
-			CAM_WARN(CAM_SFE, "Unsupported SFE RD %d", bus_rd_res_id);
+		if (!rm_data)
 			continue;
-		}
 
 		common_data = rm_data->common_data;
 		CAM_INFO(CAM_SFE,
-			"SFE: %u RD: %u res_id: 0x%x width: %d height: %d stride: %d unpacker: 0x%x addr: 0x%x",
+			"SFE: %u RD: %u res_id: 0x%x width: 0x%x height: 0x%x stride: 0x%x unpacker: 0x%x addr: 0x%x",
 			bus_rd_priv->common_data.core_index, i, rsrc_node->res_id,
 			rm_data->width, rm_data->height, rm_data->stride, rm_data->unpacker_cfg,
 			cam_io_r_mb(common_data->mem_base + rm_data->hw_regs->image_addr));
@@ -401,18 +396,17 @@ static int cam_sfe_bus_rd_print_dimensions(
 
 	return 0;
 }
-
 static void cam_sfe_bus_rd_print_constraint_error(struct cam_sfe_bus_rd_priv *bus_priv,
-	uint32_t cons_err, uint8_t *rm_name, uint32_t bus_rd_resc_type)
+	uint32_t cons_err, uint8_t *rm_name)
 {
 	struct cam_sfe_bus_rd_constraint_error_info *cons_err_info;
 	int i;
 
 	cons_err_info = bus_priv->bus_rd_hw_info->constraint_error_info;
 	for (i = 0; i < cons_err_info->num_cons_err; i++) {
-		if (cons_err_info->constraint_error_list[i].bitmask & cons_err)
-			CAM_ERR(CAM_SFE, "RD resource type: RDI%u, Read master: %s, Error_desc: %s",
-				bus_rd_resc_type, rm_name,
+		if (cons_err_info->constraint_error_list[i].bitmask &
+			cons_err)
+			CAM_ERR(CAM_SFE, "RM: %s Error_desc: %s", rm_name,
 				cons_err_info->constraint_error_list[i].error_desc);
 	}
 }
@@ -423,7 +417,7 @@ static void cam_sfe_bus_rd_get_constraint_error(struct cam_sfe_bus_rd_priv *bus_
 	struct cam_isp_resource_node *sfe_bus_rd = NULL;
 	struct cam_sfe_bus_rd_data   *sfe_bus_rd_data = NULL;
 	struct cam_sfe_bus_rd_rm_resource_data *rm_rsrc_data = NULL;
-	uint32_t bus_rd_resc_type, cons_err;
+	uint32_t bus_rd_resc_type, cons_err, width_in_bytes = 0;
 	uint8_t *rm_name;
 	int i, j;
 
@@ -459,8 +453,21 @@ static void cam_sfe_bus_rd_get_constraint_error(struct cam_sfe_bus_rd_priv *bus_
 			if (!cons_err)
 				continue;
 
+			CAM_ERR(CAM_SFE,
+				"Constraint Violation bitflag: 0x%x bus rd resc type: 0x%x",
+				cons_err, bus_rd_resc_type);
+
 			cam_sfe_bus_rd_print_constraint_error(bus_priv,
-				cons_err, rm_name, bus_rd_resc_type);
+				cons_err, rm_name);
+			cam_sfe_bus_rd_pxls_to_bytes(rm_rsrc_data->width,
+				rm_rsrc_data->unpacker_cfg, &width_in_bytes);
+			CAM_INFO(CAM_SFE, "SFE:%d RM:%d width:0x%x [in bytes: 0x%x] height:0x%x",
+				rm_rsrc_data->common_data->core_index, rm_rsrc_data->index,
+				rm_rsrc_data->width, width_in_bytes, rm_rsrc_data->height);
+			CAM_INFO(CAM_SFE, "SFE:%d RM:%d Stride:0x%x unpacker_cfg:%d hbi_count:%d",
+				rm_rsrc_data->common_data->core_index, rm_rsrc_data->index,
+				rm_rsrc_data->stride, rm_rsrc_data->unpacker_cfg,
+				rm_rsrc_data->hbi_count);
 		}
 	}
 }
@@ -551,6 +558,7 @@ static int cam_sfe_bus_start_rm(struct cam_isp_resource_node *rm_res)
 	uint32_t width_in_bytes = 0;
 	struct cam_sfe_bus_rd_rm_resource_data  *rm_data;
 	struct cam_sfe_bus_rd_common_data       *common_data;
+	const uint32_t enable_cons_violation = CAM_SFE_BUS_RD_EN_CONS_ERR_CHECK;
 	uint32_t core_cfg_mask;
 
 	rm_data = rm_res->res_priv;
@@ -580,7 +588,7 @@ static int cam_sfe_bus_start_rm(struct cam_isp_resource_node *rm_res)
 	}
 
 	/* Enable constraint error detection */
-	cam_io_w_mb(common_data->cons_chk_en_val,
+	cam_io_w_mb(enable_cons_violation,
 		common_data->mem_base + rm_data->hw_regs->debug_status_cfg);
 
 	rm_res->res_state = CAM_ISP_RESOURCE_STATE_STREAMING;
@@ -622,7 +630,7 @@ static int cam_sfe_bus_init_rm_resource(uint32_t index,
 	struct cam_sfe_bus_rd_rm_resource_data *rsrc_data;
 	uint8_t *name;
 
-	rsrc_data = CAM_MEM_ZALLOC(sizeof(struct cam_sfe_bus_rd_rm_resource_data),
+	rsrc_data = kzalloc(sizeof(struct cam_sfe_bus_rd_rm_resource_data),
 		GFP_KERNEL);
 	if (!rsrc_data) {
 		CAM_DBG(CAM_SFE, "Failed to alloc SFE:%d RM res priv",
@@ -667,7 +675,7 @@ static int cam_sfe_bus_deinit_rm_resource(
 	rm_res->res_priv = NULL;
 	if (!rsrc_data)
 		return -ENOMEM;
-	CAM_MEM_FREE(rsrc_data);
+	kfree(rsrc_data);
 
 	return 0;
 }
@@ -747,7 +755,7 @@ static int cam_sfe_bus_rd_out_done_bottom_half(
 	return rc;
 }
 
-static int cam_sfe_bus_rd_handle_err_irq_top_half(uint32_t evt_id,
+static int cam_sfe_bus_rd_handle_irq_top_half(uint32_t evt_id,
 	struct cam_irq_th_payload *th_payload)
 {
 	int i, rc = 0;
@@ -785,14 +793,17 @@ static int cam_sfe_bus_rd_handle_err_irq_top_half(uint32_t evt_id,
 	return 0;
 }
 
-static int cam_sfe_bus_rd_get_err_port_info(struct cam_sfe_bus_rd_priv *bus_priv,
-	uint32_t err_status, void **rsrc_data_priv, uint32_t *err_res_id)
+static int cam_sfe_bus_rd_get_rsrc_priv_data(struct cam_sfe_bus_rd_priv *bus_priv,
+	uint32_t target_rm_mask, void **rsrc_data_priv)
 {
 	struct cam_sfe_bus_rd_rm_resource_data *rm_rsrc_data;
 	struct cam_isp_resource_node           *sfe_bus_rd;
 	struct cam_sfe_bus_rd_data             *sfe_bus_rd_data;
 	uint32_t bus_rd_resc_type;
 	int i, j;
+
+	if (!bus_priv || !target_rm_mask || !rsrc_data_priv)
+		return -EINVAL;
 
 	for (i = 0; i < bus_priv->num_bus_rd_resc; i++) {
 		bus_rd_resc_type =
@@ -803,23 +814,19 @@ static int cam_sfe_bus_rd_get_err_port_info(struct cam_sfe_bus_rd_priv *bus_priv
 				bus_rd_resc_type);
 			return -EINVAL;
 		}
-
 		sfe_bus_rd = &bus_priv->sfe_bus_rd[bus_rd_resc_type];
-		if (!sfe_bus_rd || !sfe_bus_rd->res_priv)
+		if (!sfe_bus_rd || !sfe_bus_rd->res_priv) {
+			CAM_DBG(CAM_SFE,
+				"SFE bus rd:%d in resc node or data is NULL", i);
 			continue;
-
-		if (sfe_bus_rd->res_state != CAM_ISP_RESOURCE_STATE_STREAMING)
-			continue;
-
+		}
 		sfe_bus_rd_data = sfe_bus_rd->res_priv;
-		*rsrc_data_priv = sfe_bus_rd_data->priv;
 		for (j = 0; j < sfe_bus_rd_data->num_rm; j++) {
 			rm_rsrc_data = sfe_bus_rd_data->rm_res[j]->res_priv;
 			if (!rm_rsrc_data)
 				continue;
-
-			if (err_status & BIT(rm_rsrc_data->index)) {
-				*err_res_id = sfe_bus_rd->res_id;
+			if (target_rm_mask & BIT(rm_rsrc_data->index)) {
+				*rsrc_data_priv = sfe_bus_rd_data->priv;
 				return 0;
 			}
 		}
@@ -827,19 +834,16 @@ static int cam_sfe_bus_rd_get_err_port_info(struct cam_sfe_bus_rd_priv *bus_priv
 	return 0;
 }
 
-static int cam_sfe_bus_rd_handle_err_irq_bottom_half(
+static int cam_sfe_bus_rd_handle_irq_bottom_half(
 	void  *handler_priv, void *evt_payload_priv)
 {
-	int rc = 0;
 	struct cam_sfe_bus_rd_irq_evt_payload  *evt_payload;
 	struct cam_sfe_bus_rd_priv             *bus_priv;
 	struct cam_sfe_bus_rd_common_data      *common_data = NULL;
 	struct cam_isp_hw_event_info            evt_info;
 	struct cam_isp_hw_error_event_info      err_evt_info;
-	uint32_t status = 0;
-	uint32_t violation_status = 0;
+	uint32_t status, constraint_violation, ccif_violation;
 	void *rsrc_data_priv = NULL;
-	uint32_t bus_rd_res_id = CAM_SFE_BUS_RD_MAX;
 
 	if (!handler_priv || !evt_payload_priv)
 		return -EINVAL;
@@ -848,43 +852,38 @@ static int cam_sfe_bus_rd_handle_err_irq_bottom_half(
 	evt_payload = (struct cam_sfe_bus_rd_irq_evt_payload *)evt_payload_priv;
 	common_data = &bus_priv->common_data;
 	status = evt_payload->irq_reg_val[CAM_SFE_IRQ_BUS_RD_REG_STATUS0];
+	constraint_violation = evt_payload->constraint_violation;
+	ccif_violation = evt_payload->ccif_violation;
+	cam_sfe_bus_rd_put_evt_payload(common_data, &evt_payload);
 
 	if (!(status & bus_priv->common_data.irq_err_mask))
 		return 0;
 
 	if (status & CAM_SFE_BUS_RD_IRQ_CONS_VIOLATION) {
-		CAM_ERR(CAM_SFE, "SFE:[%u] Constraint Violation occurred at [%llu: %09llu]",
+		CAM_ERR(CAM_SFE, "SFE:[%d] Constraint Violation status 0x%x",
 			bus_priv->common_data.core_index,
-			evt_payload->ts.mono_time.tv_sec,
-			evt_payload->ts.mono_time.tv_nsec);
-		cam_sfe_bus_rd_get_constraint_error(bus_priv, evt_payload->constraint_violation);
+			constraint_violation);
+		cam_sfe_bus_rd_get_constraint_error(bus_priv,
+			constraint_violation);
+		cam_sfe_bus_rd_get_rsrc_priv_data(bus_priv, constraint_violation,
+			&rsrc_data_priv);
 	}
 
 	if (status & CAM_SFE_BUS_RD_IRQ_CCIF_VIOLATION) {
-		CAM_ERR(CAM_SFE, "SFE:[%d] CCIF Violation occurred at [%llu: %09llu]",
+		CAM_ERR(CAM_SFE, "SFE:[%d] CCIF Violation status 0x%x",
 			bus_priv->common_data.core_index,
-			evt_payload->ts.mono_time.tv_sec,
-			evt_payload->ts.mono_time.tv_nsec);
-		CAM_ERR(CAM_SFE, "Violation status 0x%x", evt_payload->ccif_violation);
+			ccif_violation);
+		cam_sfe_bus_rd_get_rsrc_priv_data(bus_priv, ccif_violation,
+			&rsrc_data_priv);
 	}
-
-	violation_status = evt_payload->constraint_violation | evt_payload->ccif_violation;
-
-	cam_sfe_bus_rd_put_evt_payload(common_data, &evt_payload);
-
-	rc = cam_sfe_bus_rd_get_err_port_info(bus_priv, violation_status,
-			&rsrc_data_priv, &bus_rd_res_id);
-	if (rc < 0)
-		CAM_ERR(CAM_SFE, "Failed to get err port info, violation_status = 0x%x",
-			violation_status);
 
 	if (!common_data->event_cb)
 		return 0;
 
-	evt_info.hw_type = CAM_ISP_HW_TYPE_SFE;
+	evt_info.hw_type  = CAM_ISP_HW_TYPE_SFE;
 	evt_info.hw_idx = bus_priv->common_data.core_index;
 	evt_info.res_type = CAM_ISP_RESOURCE_SFE_RD;
-	evt_info.res_id = bus_rd_res_id;
+	evt_info.res_id = CAM_SFE_BUS_RD_MAX;
 	err_evt_info.err_type = CAM_SFE_IRQ_STATUS_VIOLATION;
 	evt_info.event_data = (void *)&err_evt_info;
 
@@ -892,7 +891,7 @@ static int cam_sfe_bus_rd_handle_err_irq_bottom_half(
 		CAM_WARN(CAM_SFE,
 			"SFE:[%d] bus rd error notification failed, cb data is NULL",
 			bus_priv->common_data.core_index);
-		return -EINVAL;
+		return 0;
 	}
 
 	common_data->event_cb(rsrc_data_priv,
@@ -939,8 +938,8 @@ static int cam_sfe_bus_subscribe_error_irq(
 			CAM_IRQ_PRIORITY_0,
 			bus_rd_err_irq_mask,
 			bus_priv,
-			cam_sfe_bus_rd_handle_err_irq_top_half,
-			cam_sfe_bus_rd_handle_err_irq_bottom_half,
+			cam_sfe_bus_rd_handle_irq_top_half,
+			cam_sfe_bus_rd_handle_irq_bottom_half,
 			bus_priv->tasklet_info,
 			&tasklet_bh_api,
 			CAM_IRQ_EVT_GROUP_0);
@@ -1297,7 +1296,7 @@ static int cam_sfe_bus_init_sfe_bus_read_resource(
 		return -EFAULT;
 	}
 
-	rsrc_data = CAM_MEM_ZALLOC(sizeof(struct cam_sfe_bus_rd_data),
+	rsrc_data = kzalloc(sizeof(struct cam_sfe_bus_rd_data),
 		GFP_KERNEL);
 	if (!rsrc_data) {
 		rc = -ENOMEM;
@@ -1351,7 +1350,7 @@ static int cam_sfe_bus_deinit_sfe_bus_rd_resource(
 
 	if (!rsrc_data)
 		return -ENOMEM;
-	CAM_MEM_FREE(rsrc_data);
+	kfree(rsrc_data);
 
 	return 0;
 }
@@ -1457,7 +1456,7 @@ static int cam_sfe_bus_rd_config_rm(void *priv, void *cmd_args,
 			rm_data->common_data->mem_base +
 			rm_data->hw_regs->buf_height);
 
-		CAM_DBG(CAM_SFE, "SFE:%d RM:%d width:%d [in bytes: %d] height:%d",
+		CAM_DBG(CAM_SFE, "SFE:%d RM:%d width:0x%X[in bytes: 0x%x] height:0x%X",
 			rm_data->common_data->core_index,
 			rm_data->index, width, width_in_bytes, height);
 
@@ -1465,7 +1464,7 @@ static int cam_sfe_bus_rd_config_rm(void *priv, void *cmd_args,
 		cam_io_w_mb(stride,
 			rm_data->common_data->mem_base +
 			rm_data->hw_regs->stride);
-		CAM_DBG(CAM_SFE, "SFE:%d RM:%d image_stride:%d",
+		CAM_DBG(CAM_SFE, "SFE:%d RM:%d image_stride:0x%X",
 			rm_data->common_data->core_index,
 			rm_data->index, stride);
 
@@ -1610,39 +1609,33 @@ static int cam_sfe_bus_rd_update_rm(void *priv, void *cmd_args,
 
 skip_cache_cfg:
 
-		CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-			MAX_REG_VAL_PAIR_SIZE, j,
+		CAM_SFE_ADD_REG_VAL_PAIR(reg_val_pair, j,
 			rm_data->hw_regs->system_cache_cfg,
 			rm_data->cache_cfg);
 		CAM_DBG(CAM_SFE, "SFE:%d RM:%d cache_cfg:0x%x",
 			rm_data->common_data->core_index,
 			rm_data->index, reg_val_pair[j-1]);
 
-		CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-			MAX_REG_VAL_PAIR_SIZE, j,
+		CAM_SFE_ADD_REG_VAL_PAIR(reg_val_pair, j,
 			rm_data->hw_regs->buf_width, width_in_bytes);
-		CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-			MAX_REG_VAL_PAIR_SIZE, j,
+		CAM_SFE_ADD_REG_VAL_PAIR(reg_val_pair, j,
 			rm_data->hw_regs->buf_height, height);
-		CAM_DBG(CAM_SFE, "SFE:%d RM:%d width:%d [in bytes: %d] height:%d",
+		CAM_DBG(CAM_SFE, "SFE:%d RM:%d width:0x%X [in bytes: 0x%x] height:0x%X",
 			rm_data->common_data->core_index,
 			rm_data->index, rm_data->width,
 			width_in_bytes, rm_data->height);
 
 		rm_data->stride = stride;
-		CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-			MAX_REG_VAL_PAIR_SIZE, j,
+		CAM_SFE_ADD_REG_VAL_PAIR(reg_val_pair, j,
 			rm_data->hw_regs->stride, rm_data->stride);
-		CAM_DBG(CAM_SFE, "SFE:%d RM:%d image_stride:%d",
+		CAM_DBG(CAM_SFE, "SFE:%d RM:%d image_stride:0x%X",
 			rm_data->common_data->core_index,
 			rm_data->index, reg_val_pair[j-1]);
 
-		CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-			MAX_REG_VAL_PAIR_SIZE, j,
+		CAM_SFE_ADD_REG_VAL_PAIR(reg_val_pair, j,
 			rm_data->hw_regs->image_addr, img_addr);
 		if (cam_smmu_is_expanded_memory())
-			CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-				MAX_REG_VAL_PAIR_SIZE, j,
+			CAM_SFE_ADD_REG_VAL_PAIR(reg_val_pair, j,
 				rm_data->hw_regs->addr_cfg, img_offset);
 		CAM_DBG(CAM_SFE, "SFE:%d RM:%d image_address:0x%x image_offset:0x%x",
 			rm_data->common_data->core_index,
@@ -1681,6 +1674,7 @@ skip_cache_cfg:
 static int cam_sfe_bus_rd_update_rm_core_cfg(
 	void *priv, void *cmd_args, uint32_t arg_size)
 {
+	struct cam_sfe_bus_rd_priv             *bus_priv;
 	struct cam_isp_hw_get_cmd_update       *cmd_update;
 	struct cam_sfe_bus_rd_data             *sfe_bus_rd_data = NULL;
 	struct cam_sfe_bus_rd_rm_resource_data *rm_data = NULL;
@@ -1690,6 +1684,7 @@ static int cam_sfe_bus_rd_update_rm_core_cfg(
 	uint32_t  num_regval_pairs = 0, i, j, size = 0;
 	uint32_t hw_cfg = 0;
 
+	bus_priv   = (struct cam_sfe_bus_rd_priv  *) priv;
 	cmd_update =  (struct cam_isp_hw_get_cmd_update *) cmd_args;
 	enable_disable = *(bool *)cmd_update->data;
 
@@ -1728,8 +1723,7 @@ static int cam_sfe_bus_rd_update_rm_core_cfg(
 		/* To avoid AHB write @ stream on */
 		rm_data->enable_disable_cfg_done = true;
 
-		CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-			MAX_REG_VAL_PAIR_SIZE, j,
+		CAM_SFE_ADD_REG_VAL_PAIR(reg_val_pair, j,
 			rm_data->hw_regs->cfg, hw_cfg);
 		CAM_DBG(CAM_SFE, "SFE:%d RM:%d cfg:0x%x",
 			rm_data->common_data->core_index,
@@ -1805,80 +1799,6 @@ end:
 	return 0;
 }
 
-static int cam_sfe_bus_rd_irq_inject(
-	void *priv, void *cmd_args, uint32_t arg_size)
-{
-	struct cam_sfe_bus_rd_priv          *bus_priv = NULL;
-	struct cam_hw_soc_info              *soc_info = NULL;
-	struct cam_sfe_bus_rd_hw_info       *bus_rd_hw_info = NULL;
-	struct cam_irq_controller_reg_info  *irq_reg_info = NULL;
-	struct cam_irq_register_set         *inject_reg = NULL;
-	struct cam_isp_irq_inject_param     *inject_params = NULL;
-
-	if (!cmd_args) {
-		CAM_ERR(CAM_ISP, "Invalid params");
-		return -EINVAL;
-	}
-
-	bus_priv = (struct cam_sfe_bus_rd_priv *)priv;
-	soc_info = bus_priv->common_data.soc_info;
-	bus_rd_hw_info = (struct cam_sfe_bus_rd_hw_info *)bus_priv->bus_rd_hw_info;
-	irq_reg_info = &bus_rd_hw_info->common_reg.irq_reg_info;
-	inject_reg = irq_reg_info->irq_reg_set;
-	inject_params = (struct cam_isp_irq_inject_param *)cmd_args;
-
-	if (!inject_reg) {
-		CAM_INFO(CAM_SFE, "Invalid inject_reg");
-		return -EINVAL;
-	}
-
-	if (inject_params->reg_unit ==
-		CAM_ISP_SFE_0_BUS_RD_INPUT_IF_IRQ_SET_REG) {
-		cam_io_w_mb(inject_params->irq_mask,
-			soc_info->reg_map[SFE_CORE_BASE_IDX].mem_base +
-			inject_reg->set_reg_offset);
-		cam_io_w_mb(0x10, soc_info->reg_map[SFE_CORE_BASE_IDX].mem_base +
-			irq_reg_info->global_irq_cmd_offset);
-		CAM_INFO(CAM_SFE, "Injected : irq_mask %#x set_reg_offset %#x",
-			inject_params->irq_mask, inject_reg->set_reg_offset);
-	}
-	return 0;
-}
-
-static int cam_sfe_bus_rd_dump_irq_desc(
-	void *priv, void *cmd_args, uint32_t arg_size)
-{
-	int                               i, offset = 0;
-	struct cam_sfe_bus_rd_priv       *bus_priv = NULL;
-	struct cam_sfe_bus_rd_hw_info    *bus_rd_hw_info = NULL;
-	struct cam_isp_irq_inject_param  *inject_params = NULL;
-
-	if (!cmd_args) {
-		CAM_ERR(CAM_ISP, "Invalid params");
-		return -EINVAL;
-	}
-
-	bus_priv = (struct cam_sfe_bus_rd_priv *)priv;
-	bus_rd_hw_info = (struct cam_sfe_bus_rd_hw_info *)bus_priv->bus_rd_hw_info;
-	inject_params = (struct cam_isp_irq_inject_param *)cmd_args;
-
-	if (inject_params->reg_unit ==
-			CAM_ISP_SFE_0_BUS_RD_INPUT_IF_IRQ_SET_REG) {
-		offset += scnprintf(inject_params->line_buf + offset,
-			LINE_BUFFER_LEN - offset,
-			"Printing executable IRQ for hw_type: SFE reg_unit: %d\n",
-			inject_params->reg_unit);
-
-		for (i = 0; i < bus_rd_hw_info->num_bus_rd_errors; i++)
-			offset += scnprintf(inject_params->line_buf + offset,
-				LINE_BUFFER_LEN - offset, "%#12x : %s - %s\n",
-				bus_rd_hw_info->bus_rd_err_desc[i].bitmask,
-				bus_rd_hw_info->bus_rd_err_desc[i].err_name,
-				bus_rd_hw_info->bus_rd_err_desc[i].desc);
-	}
-	return 0;
-}
-
 static int cam_sfe_bus_init_hw(void *hw_priv,
 	void *init_hw_args, uint32_t arg_size)
 {
@@ -1907,11 +1827,13 @@ static int cam_sfe_bus_rd_config_update(
 	void *priv, void *cmd_args, uint32_t arg_size)
 {
 	int i;
+	struct cam_sfe_bus_rd_priv             *bus_priv;
 	struct cam_isp_hw_get_cmd_update       *rm_config_update;
 	struct cam_isp_vfe_wm_config           *rm_config = NULL;
 	struct cam_sfe_bus_rd_data             *sfe_bus_rd_data = NULL;
 	struct cam_sfe_bus_rd_rm_resource_data *rm_data = NULL;
 
+	bus_priv = (struct cam_sfe_bus_rd_priv  *) priv;
 	rm_config_update =  (struct cam_isp_hw_get_cmd_update *) cmd_args;
 	rm_config = (struct cam_isp_vfe_wm_config  *)
 		rm_config_update->data;
@@ -2057,12 +1979,6 @@ static int cam_sfe_bus_rd_process_cmd(
 			(struct cam_sfe_bus_rd_priv  *)priv);
 		break;
 	}
-	case CAM_ISP_HW_CMD_IRQ_INJECTION:
-		rc = cam_sfe_bus_rd_irq_inject(priv, cmd_args, arg_size);
-		break;
-	case CAM_ISP_HW_CMD_DUMP_IRQ_DESCRIPTION:
-		rc = cam_sfe_bus_rd_dump_irq_desc(priv, cmd_args, arg_size);
-		break;
 	default:
 		CAM_ERR_RATE_LIMIT(CAM_SFE,
 			"Invalid SFE BUS RD command type: %d",
@@ -2081,6 +1997,7 @@ int cam_sfe_bus_rd_init(
 	struct cam_sfe_bus                  **sfe_bus)
 {
 	int i, rc = 0;
+	struct cam_sfe_soc_private    *soc_private;
 	struct cam_sfe_bus_rd_priv    *bus_priv = NULL;
 	struct cam_sfe_bus            *sfe_bus_local;
 	struct cam_sfe_bus_rd_hw_info *bus_rd_hw_info = bus_hw_info;
@@ -2093,14 +2010,15 @@ int cam_sfe_bus_rd_init(
 		goto end;
 	}
 
-	sfe_bus_local = CAM_MEM_ZALLOC(sizeof(struct cam_sfe_bus), GFP_KERNEL);
+	soc_private = soc_info->soc_private;
+	sfe_bus_local = kzalloc(sizeof(struct cam_sfe_bus), GFP_KERNEL);
 	if (!sfe_bus_local) {
 		CAM_DBG(CAM_SFE, "Failed to alloc for sfe_bus");
 		rc = -ENOMEM;
 		goto end;
 	}
 
-	bus_priv = CAM_MEM_ZALLOC(sizeof(struct cam_sfe_bus_rd_priv),
+	bus_priv = kzalloc(sizeof(struct cam_sfe_bus_rd_priv),
 		GFP_KERNEL);
 	if (!bus_priv) {
 		CAM_DBG(CAM_SFE, "Failed to alloc for sfe_bus_priv");
@@ -2121,9 +2039,6 @@ int cam_sfe_bus_rd_init(
 	bus_priv->common_data.irq_err_mask      = bus_rd_hw_info->irq_err_mask;
 	bus_priv->common_data.cons_chk_en_avail =
 		bus_rd_hw_info->constraint_error_info->cons_chk_en_avail;
-	bus_priv->common_data.cons_chk_en_val =
-		bus_rd_hw_info->constraint_error_info->cons_chk_en_val;
-	bus_priv->common_data.soc_info         = soc_info;
 	bus_priv->top_irq_shift                 = bus_rd_hw_info->top_irq_shift;
 	bus_priv->latency_buf_allocation        = bus_rd_hw_info->latency_buf_allocation;
 	bus_priv->sys_cache_default_cfg         = bus_rd_hw_info->sys_cache_default_val;
@@ -2192,10 +2107,10 @@ deinit_rm:
 		cam_sfe_bus_deinit_rm_resource(&bus_priv->bus_client[i]);
 
 free_bus_priv:
-	CAM_MEM_FREE(sfe_bus_local->bus_priv);
+	kfree(sfe_bus_local->bus_priv);
 
 free_bus_local:
-	CAM_MEM_FREE(sfe_bus_local);
+	kfree(sfe_bus_local);
 
 end:
 	return rc;
@@ -2249,10 +2164,10 @@ int cam_sfe_bus_rd_deinit(
 		CAM_ERR(CAM_SFE,
 			"Deinit IRQ Controller failed rc=%d", rc);
 
-	CAM_MEM_FREE(sfe_bus_local->bus_priv);
+	kfree(sfe_bus_local->bus_priv);
 
 free_bus_local:
-	CAM_MEM_FREE(sfe_bus_local);
+	kfree(sfe_bus_local);
 	*sfe_bus = NULL;
 
 	return rc;

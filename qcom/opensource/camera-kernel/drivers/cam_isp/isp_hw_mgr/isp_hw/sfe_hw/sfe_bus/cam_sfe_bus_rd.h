@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_SFE_BUS_RD_H_
@@ -11,6 +11,7 @@
 
 #define CAM_SFE_BUS_RD_MAX_CLIENTS        3
 #define CAM_SFE_BUS_RD_CONS_ERR_MAX       32
+#define CAM_SFE_BUS_RD_EN_CONS_ERR_CHECK  0xC
 
 /* IRQ status bits */
 #define CAM_SFE_BUS_RD_IRQ_CONS_VIOLATION BIT(0)
@@ -32,17 +33,6 @@ enum cam_sfe_bus_rd_type {
 };
 
 /*
- * struct cam_sfe_bus_rd_err_irq_desc:
- *
- * @Brief:        Bus rd error irq description
- */
-struct cam_sfe_bus_rd_err_irq_desc {
-	uint32_t  bitmask;
-	char     *err_name;
-	char     *desc;
-};
-
-/*
  * struct cam_sfe_bus_rd_constraint_error_desc:
  *
  * @Brief:        Constraint error description
@@ -59,7 +49,6 @@ struct cam_sfe_bus_rd_constraint_error_desc {
  *
  * @constraint_error_list: Error description for various constraint errors.
  * @num_cons_err:          Number of constraint violation errors.
- * @cons_chk_en_val:       Cons checker config value for debug select
  * @cons_chk_en_avail:     Indicate if there is an option to enable constraint checker
  *                         violation in core cfg reg for each client.
  */
@@ -67,7 +56,6 @@ struct cam_sfe_bus_rd_constraint_error_info {
 	struct cam_sfe_bus_rd_constraint_error_desc
 		*constraint_error_list;
 	uint32_t num_cons_err;
-	uint32_t cons_chk_en_val;
 	bool cons_chk_en_avail;
 };
 
@@ -146,8 +134,6 @@ struct cam_sfe_bus_rd_hw_info {
 	uint32_t num_bus_rd_resc;
 	struct cam_sfe_bus_rd_info
 		sfe_bus_rd_info[CAM_SFE_BUS_RD_MAX];
-	uint32_t num_bus_rd_errors;
-	struct cam_sfe_bus_rd_err_irq_desc *bus_rd_err_desc;
 	uint32_t top_irq_shift;
 	uint32_t latency_buf_allocation;
 	uint32_t sys_cache_default_val;

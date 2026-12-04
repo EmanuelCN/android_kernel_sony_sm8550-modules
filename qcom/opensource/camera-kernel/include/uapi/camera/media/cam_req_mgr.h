@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef __UAPI_LINUX_CAM_REQ_MGR_H
@@ -35,7 +35,6 @@
 #define CAM_TFE_DEVICE_TYPE       (CAM_DEVICE_TYPE_BASE + 16)
 #define CAM_CRE_DEVICE_TYPE       (CAM_DEVICE_TYPE_BASE + 17)
 #define CAM_TPG_DEVICE_TYPE       (CAM_DEVICE_TYPE_BASE + 18)
-#define CAM_TFE_MC_DEVICE_TYPE    (CAM_DEVICE_TYPE_BASE + 19)
 
 /* cam_req_mgr hdl info */
 #define CAM_REQ_MGR_HDL_IDX_POS           8
@@ -104,13 +103,6 @@
  */
 #define CAM_REQ_MGR_SYNC_MODE_NO_SYNC   0
 #define CAM_REQ_MGR_SYNC_MODE_SYNC      1
-
-/**
- * Functional capabilities for flush
- * "reserved" field in struct cam_req_mgr_flush_info to be set
- * to enable/disable these functionalities
- */
-#define CAM_REQ_MGR_ENABLE_SENSOR_STANDBY BIT(0)
 
 /**
  * struct cam_req_mgr_event_data
@@ -263,39 +255,6 @@ struct cam_req_mgr_sched_request_v2 {
 	__s32 params[5];
 };
 
-/** struct cam_req_mgr_sched_request_v3
- * @version: Version number
- * @session_hdl: Input param - Identifier for CSL session
- * @link_hdl: Input Param -Identifier for link including itself.
- * @bubble_enable: Input Param - Cam req mgr will do bubble recovery if this
- * flag is set.
- * @sync_mode: Type of Sync mode for this request
- * @additional_timeout: Additional timeout value (in ms) associated with
- * this request. This value needs to be 0 in cases where long exposure is
- * not configured for the sensor.The max timeout that will be supported
- * is 50000 ms
- * @num_links: Input Param - Num of links for sync
- * @num_valid_params: Number of valid params
- * @req_id: Input Param - Request Id from which all requests will be flushed
- * @param_mask: mask to indicate what the parameters are
- * @params: parameters passed from user space
- * @link_hdls: Input Param - Array of link handles to be for sync
- */
-struct cam_req_mgr_sched_request_v3 {
-	__s32 version;
-	__s32 session_hdl;
-	__s32 link_hdl;
-	__s32 bubble_enable;
-	__s32 sync_mode;
-	__s32 additional_timeout;
-	__s32 num_links;
-	__s32 num_valid_params;
-	__s64 req_id;
-	__s32 param_mask;
-	__s32 params[5];
-	__s32 link_hdls[];
-};
-
 /**
  * struct cam_req_mgr_sync_mode
  * @session_hdl:         Input param - Identifier for CSL session
@@ -396,7 +355,6 @@ struct cam_req_mgr_link_properties {
 #define CAM_REQ_MGR_MAP_BUF_V2                  (CAM_COMMON_OPCODE_MAX + 19)
 #define CAM_REQ_MGR_MEM_CPU_ACCESS_OP           (CAM_COMMON_OPCODE_MAX + 20)
 #define CAM_REQ_MGR_QUERY_CAP                   (CAM_COMMON_OPCODE_MAX + 21)
-#define CAM_REQ_MGR_SCHED_REQ_V3                (CAM_COMMON_OPCODE_MAX + 22)
 
 /* end of cam_req_mgr opcodes */
 
@@ -418,11 +376,7 @@ struct cam_req_mgr_link_properties {
 #define CAM_MEM_FLAG_EVA_NOPIXEL                (1<<15)
 #define CAM_MEM_FLAG_HW_AND_CDM_OR_SHARED       (1<<16)
 #define CAM_MEM_FLAG_UBWC_P_HEAP                (1<<17)
-/* Allocation forced to camera heap */
-#define CAM_MEM_FLAG_USE_CAMERA_HEAP_ONLY       (1<<18)
 
-/* Allocation forced to system heap */
-#define CAM_MEM_FLAG_USE_SYS_HEAP_ONLY          (1<<19)
 
 #define CAM_MEM_MMU_MAX_HANDLE                  16
 
@@ -485,7 +439,6 @@ struct cam_req_mgr_link_properties {
  * Feature mask returned in query_cap
  */
 #define CAM_REQ_MGR_MEM_UBWC_P_HEAP_SUPPORTED   BIT(0)
-#define CAM_REQ_MGR_MEM_CAMERA_HEAP_SUPPORTED   BIT(1)
 
 /**
  * struct cam_req_mgr_query_cap
@@ -715,9 +668,6 @@ struct cam_mem_cpu_access_op {
  * @CAM_REQ_MGR_CSID_MISSING_EOT               : CSID is missing EOT on one or more lanes
  * @CAM_REQ_MGR_CSID_RX_PKT_PAYLOAD_CORRUPTION : CSID long packet payload CRC mismatch
  * @CAM_REQ_MGR_SENSOR_STREAM_OFF_FAILED       : Failed to stream off sensor
- * @CAM_REQ_MGR_VALID_SHUTTER_DROPPED          : Valid shutter dropped
- * @CAM_REQ_MGR_ISP_ERR_HWPD_VIOLATION         : HWPD image size violation
- * @CAM_REQ_MGR_ISP_ERR_SETTING_MISMATCHED     : Setting mismatched between sensor and isp
  */
 #define CAM_REQ_MGR_ISP_UNREPORTED_ERROR                 0
 #define CAM_REQ_MGR_LINK_STALLED_ERROR                   BIT(0)
@@ -735,14 +685,6 @@ struct cam_mem_cpu_access_op {
 #define CAM_REQ_MGR_CSID_MISSING_EOT                     BIT(12)
 #define CAM_REQ_MGR_CSID_RX_PKT_PAYLOAD_CORRUPTION       BIT(13)
 #define CAM_REQ_MGR_SENSOR_STREAM_OFF_FAILED             BIT(14)
-#define CAM_REQ_MGR_VALID_SHUTTER_DROPPED                BIT(15)
-#define CAM_REQ_MGR_ISP_ERR_HWPD_VIOLATION               BIT(16)
-#define CAM_REQ_MGR_ISP_ERR_OVERFLOW                     BIT(17)
-#define CAM_REQ_MGR_ISP_ERR_P2I                          BIT(18)
-#define CAM_REQ_MGR_ISP_ERR_VIOLATION                    BIT(19)
-#define CAM_REQ_MGR_ISP_ERR_BUSIF_OVERFLOW               BIT(20)
-#define CAM_REQ_MGR_ISP_ERR_SETTING_MISMATCHED           BIT(21)
-#define CAM_REQ_MGR_ISP_ERR_ILLEGAL_DT_SWITCH            BIT(22)
 
 /**
  * struct cam_req_mgr_error_msg

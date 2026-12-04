@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #include <linux/delay.h>
 #include "cam_hw.h"
@@ -13,25 +13,16 @@
 #include "cre_hw.h"
 #include "cre_dev_intf.h"
 #include "cre_bus_rd.h"
-#include "cam_mem_mgr_api.h"
 #include <media/cam_cre.h>
 
 static struct cre_bus_rd *bus_rd;
 
-static inline int cam_cre_add_rd_reg_set(struct cre_reg_buffer *b,
-					    uint32_t off, uint32_t val)
-{
-	if (b->num_rd_reg_set >= CAM_CRE_MAX_REG_SET) {
-		CAM_ERR(CAM_CRE, "rd_reg_set overflow: num=%u max=%u",
-			b->num_rd_reg_set, CAM_CRE_MAX_REG_SET);
-		return -ENOSPC;
-	}
-
-	b->rd_reg_set[b->num_rd_reg_set].offset = off;
-	b->rd_reg_set[b->num_rd_reg_set].value  = val;
-	b->num_rd_reg_set++;
-	return 0;
-}
+#define update_cre_reg_set(cre_reg_buf, off, val) \
+	do {                                           \
+		cre_reg_buf->rd_reg_set[cre_reg_buf->num_rd_reg_set].offset = (off); \
+		cre_reg_buf->rd_reg_set[cre_reg_buf->num_rd_reg_set].value = (val); \
+		cre_reg_buf->num_rd_reg_set++; \
+	} while (0)
 
 static int cam_cre_bus_rd_in_port_idx(uint32_t input_port_id)
 {
@@ -76,7 +67,7 @@ static void cam_cre_update_read_reg_val(struct plane_info p_info,
 		p_info.alignment);
 
 	/* Fetch engine width has to be updated in number of bytes */
-	rd_client_reg_val->img_width  = p_info.stride;
+	rd_client_reg_val->img_width  = p_info.width;
 	rd_client_reg_val->stride     = p_info.stride;
 	rd_client_reg_val->img_height = p_info.height;
 	rd_client_reg_val->alignment  = p_info.alignment;
@@ -100,7 +91,6 @@ static int cam_cre_bus_rd_update(struct cam_cre_hw *cam_cre_hw_info,
 	int32_t ctx_id, struct cre_reg_buffer *cre_reg_buf, int batch_idx,
 	int io_idx, struct cam_cre_dev_prepare_req *prepare)
 {
-	int rc = 0;
 	int k, in_port_idx;
 	uint32_t req_idx, val;
 	uint32_t iova_base, iova_offset;
@@ -148,8 +138,7 @@ static int cam_cre_bus_rd_update(struct cam_cre_hw *cam_cre_hw_info,
 
 	in_port_idx =
 	cam_cre_bus_rd_in_port_idx(io_buf->resource_type);
-
-	if (in_port_idx < 0 || in_port_idx >= MAX_CRE_RD_CLIENTS) {
+	if (in_port_idx < 0) {
 		CAM_ERR(CAM_CRE, "Invalid in_port_idx for resource %d", io_buf->resource_type);
 		return -EINVAL;
 	}
@@ -160,25 +149,19 @@ static int cam_cre_bus_rd_update(struct cam_cre_hw *cam_cre_hw_info,
 		rd_client_reg_val = &rd_reg_val->rd_clients[in_port_idx];
 
 		/* security cfg */
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+		update_cre_reg_set(cre_reg_buf,
 				rd_reg->offset + rd_reg->security_cfg,
 				ctx_data->cre_acquire.secure_mode & 0x1);
-		if (rc)
-			goto end;
 
 		/* enable client */
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+		update_cre_reg_set(cre_reg_buf,
 			rd_reg->offset + rd_reg_client->core_cfg,
 			1);
-		if (rc)
-			goto end;
 
 		/* ccif meta data */
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+		update_cre_reg_set(cre_reg_buf,
 			(rd_reg->offset + rd_reg_client->ccif_meta_data),
 			0);
-		if (rc)
-			goto end;
 		/*
 		 * As CRE have 36 Bit addressing support Image Address
 		 * register will have 28 bit MSB of 36 bit iova.
@@ -186,40 +169,30 @@ static int cam_cre_bus_rd_update(struct cam_cre_hw *cam_cre_hw_info,
 		 */
 		iova_base = CAM_36BIT_INTF_GET_IOVA_BASE(
 				io_buf->p_info[k].iova_addr);
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+		update_cre_reg_set(cre_reg_buf,
 			rd_reg->offset + rd_reg_client->img_addr,
 			iova_base);
-		if (rc)
-			goto end;
 		iova_offset = CAM_36BIT_INTF_GET_IOVA_OFFSET(
 				io_buf->p_info[k].iova_addr);
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+		update_cre_reg_set(cre_reg_buf,
 			rd_reg->offset + rd_reg_client->addr_cfg,
 			iova_offset);
-		if (rc)
-			goto end;
 
 		cam_cre_update_read_reg_val(io_buf->p_info[k],
 			rd_client_reg_val);
 
 		/* Buffer size */
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+		update_cre_reg_set(cre_reg_buf,
 			rd_reg->offset + rd_reg_client->rd_width,
-			rd_client_reg_val->img_width);
-		if (rc)
-			goto end;
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+			ctx_data->cre_acquire.in_res[in_port_idx].width);
+		update_cre_reg_set(cre_reg_buf,
 			rd_reg->offset + rd_reg_client->rd_height,
 			rd_client_reg_val->img_height);
-		if (rc)
-			goto end;
 
 		/* stride */
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+		update_cre_reg_set(cre_reg_buf,
 			rd_reg->offset + rd_reg_client->rd_stride,
 			rd_client_reg_val->stride);
-		if (rc)
-			goto end;
 
 		val = 0;
 		val |= (rd_client_reg_val->format &
@@ -229,24 +202,18 @@ static int cam_cre_bus_rd_update(struct cam_cre_hw *cam_cre_hw_info,
 			rd_client_reg_val->alignment_mask) <<
 			rd_client_reg_val->alignment_shift;
 		/* unpacker cfg : format and alignment */
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+		update_cre_reg_set(cre_reg_buf,
 			rd_reg->offset + rd_reg_client->unpacker_cfg,
 			val);
-		if (rc)
-			goto end;
 
 		/* Enable Debug cfg */
 		val = 0xFFFF;
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+		update_cre_reg_set(cre_reg_buf,
 			rd_reg->offset + rd_reg_client->debug_status_cfg,
 			val);
-		if (rc)
-			goto end;
 	}
 
-
-end:
-	return rc;
+	return 0;
 }
 
 static int cam_cre_bus_rd_prepare(struct cam_cre_hw *cam_cre_hw_info,
@@ -261,7 +228,7 @@ static int cam_cre_bus_rd_prepare(struct cam_cre_hw *cam_cre_hw_info,
 	struct cre_io_buf *io_buf;
 	struct cam_cre_bus_rd_reg *rd_reg;
 	struct cam_cre_bus_rd_reg_val *rd_reg_val;
-	struct cre_reg_buffer *cre_reg_buf;
+	struct cre_reg_buffer *cre_reg_buf = NULL;
 
 	int val;
 
@@ -301,20 +268,19 @@ static int cam_cre_bus_rd_prepare(struct cam_cre_hw *cam_cre_hw_info,
 		val = 0;
 		val |= rd_reg_val->go_cmd;
 		val |= rd_reg_val->static_prg & rd_reg_val->static_prg_mask;
-		rc = cam_cre_add_rd_reg_set(cre_reg_buf,
+		update_cre_reg_set(cre_reg_buf,
 			rd_reg->offset + rd_reg->input_if_cmd,
 			val);
-		if (rc)
-			goto end;
 	}
-
-	for (i = 0; i < cre_reg_buf->num_rd_reg_set; i++) {
-		CAM_DBG(CAM_CRE, "CRE value 0x%x offset 0x%x",
-				cre_reg_buf->rd_reg_set[i].value,
-				cre_reg_buf->rd_reg_set[i].offset);
+	if (cre_reg_buf) {
+		for (i = 0; i < cre_reg_buf->num_rd_reg_set; i++) {
+			CAM_DBG(CAM_CRE, "CRE value 0x%x offset 0x%x",
+					cre_reg_buf->rd_reg_set[i].value,
+					cre_reg_buf->rd_reg_set[i].offset);
+		}
 	}
 end:
-	return rc;
+	return 0;
 }
 
 static int cam_cre_bus_rd_acquire(struct cam_cre_hw *cam_cre_hw_info,
@@ -440,7 +406,7 @@ static int cam_cre_bus_rd_probe(struct cam_cre_hw *cam_cre_hw_info,
 		return -EINVAL;
 	}
 
-	bus_rd = CAM_MEM_ZALLOC(sizeof(struct cre_bus_rd), GFP_KERNEL);
+	bus_rd = kzalloc(sizeof(struct cre_bus_rd), GFP_KERNEL);
 	if (!bus_rd) {
 		CAM_ERR(CAM_CRE, "Out of memory");
 		return -ENOMEM;
@@ -481,7 +447,8 @@ static int cam_cre_bus_rd_isr(struct cam_cre_hw *cam_cre_hw_info,
 	int32_t ctx_id, void *data)
 {
 	uint32_t irq_status;
-	uint32_t violation_status;
+	uint32_t const_violation_status;
+	uint32_t ccif_violation_status;
 	uint32_t debug_status_0;
 	uint32_t debug_status_1;
 	struct cam_cre_bus_rd_reg *bus_rd_reg;
@@ -504,24 +471,30 @@ static int cam_cre_bus_rd_isr(struct cam_cre_hw *cam_cre_hw_info,
 	cam_io_w_mb(bus_rd_reg_val->irq_cmd_clear,
 		bus_rd_reg->base + bus_rd_reg->irq_cmd);
 
+	CAM_DBG(CAM_CRE, "BUS irq_status 0x%x", irq_status);
+
 	if (irq_status & bus_rd_reg_val->rup_done)
 		CAM_DBG(CAM_CRE, "CRE Read Bus RUP done");
 
 	if (irq_status & bus_rd_reg_val->rd_buf_done)
 		CAM_DBG(CAM_CRE, "CRE Read Bus Buff done");
 
-	if (irq_status & bus_rd_reg_val->cons_violation) {
+	if ((irq_status & bus_rd_reg_val->cons_violation) ||
+		(irq_status & bus_rd_reg_val->ccif_violation)) {
 		irq_data->error = 1;
-		violation_status = cam_io_r_mb(bus_rd_reg->base +
-			bus_rd_reg->rd_clients[0].cons_violation_status);
+		const_violation_status = cam_io_r_mb(bus_rd_reg->base +
+			bus_rd_reg->cons_violation);
+		ccif_violation_status = cam_io_r_mb(bus_rd_reg->base +
+			bus_rd_reg->ccif_violation);
 		debug_status_0 = cam_io_r_mb(bus_rd_reg->base +
 			bus_rd_reg->rd_clients[0].debug_status_0);
 		debug_status_1 = cam_io_r_mb(bus_rd_reg->base +
 			bus_rd_reg->rd_clients[0].debug_status_1);
 		CAM_DBG(CAM_CRE, "CRE Read Bus Violation");
 		CAM_DBG(CAM_CRE,
-			"violation status 0x%x debug status 0/1 0x%x/0x%x",
-			violation_status, debug_status_0, debug_status_1);
+			"violation status 0x%x 0x%x debug status 0/1 0x%x/0x%x",
+			const_violation_status, ccif_violation_status,
+			debug_status_0, debug_status_1);
 	}
 
 	return 0;

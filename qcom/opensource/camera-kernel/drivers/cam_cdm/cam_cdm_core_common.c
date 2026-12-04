@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/delay.h>
@@ -18,8 +18,6 @@
 #include "cam_cdm.h"
 #include "cam_cdm_soc.h"
 #include "cam_cdm_core_common.h"
-#include "cam_vmrm_interface.h"
-#include "cam_mem_mgr_api.h"
 
 int cam_cdm_util_cpas_start(struct cam_hw_info *cdm_hw)
 {
@@ -36,7 +34,7 @@ int cam_cdm_util_cpas_start(struct cam_hw_info *cdm_hw)
 	core = (struct cam_cdm *)cdm_hw->core_info;
 
 	ahb_vote.type = CAM_VOTE_ABSOLUTE;
-	ahb_vote.vote.level = CAM_LOWSVS_D1_VOTE;
+	ahb_vote.vote.level = CAM_LOWSVS_VOTE;
 	axi_vote.num_paths = 1;
 	axi_vote.axi_path[0].path_data_type = CAM_AXI_PATH_DATA_ALL;
 	axi_vote.axi_path[0].transac_type = CAM_AXI_TRANSACTION_READ;
@@ -355,7 +353,11 @@ void cam_cdm_notify_clients(struct cam_hw_info *cdm_hw,
 
 static int cam_cdm_stream_handle_init(void *hw_priv, bool init)
 {
+	struct cam_hw_info *cdm_hw = hw_priv;
+	struct cam_cdm *core = NULL;
 	int rc = -EPERM;
+
+	core = (struct cam_cdm *)cdm_hw->core_info;
 
 	if (init) {
 		rc = cam_hw_cdm_init(hw_priv, NULL, 0);
@@ -375,11 +377,12 @@ static int cam_cdm_stream_handle_init(void *hw_priv, bool init)
 int cam_cdm_stream_ops_internal(void *hw_priv,
 	void *start_args, bool operation)
 {
-	struct cam_hw_info    *cdm_hw = hw_priv;
-	struct cam_cdm        *core;
-	int                    rc = -EPERM, client_idx;
+	struct cam_hw_info *cdm_hw = hw_priv;
+	struct cam_cdm *core = NULL;
+	int rc = -EPERM;
+	int client_idx;
 	struct cam_cdm_client *client;
-	uint32_t              *handle = start_args;
+	uint32_t *handle = start_args;
 
 	if (!hw_priv)
 		return -EINVAL;
@@ -572,13 +575,15 @@ int cam_cdm_process_cmd(void *hw_priv,
 	uint32_t cmd, void *cmd_args, uint32_t arg_size)
 {
 	struct cam_hw_info *cdm_hw = hw_priv;
-	struct cam_cdm *core;
+	struct cam_hw_soc_info *soc_data = NULL;
+	struct cam_cdm *core = NULL;
 	int rc = -EINVAL;
 
 	if ((!hw_priv) || (!cmd_args) ||
 		(cmd >= CAM_CDM_HW_INTF_CMD_INVALID))
 		return rc;
 
+	soc_data = &cdm_hw->soc_info;
 	core = (struct cam_cdm *)cdm_hw->core_info;
 
 	/*
@@ -686,26 +691,13 @@ int cam_cdm_process_cmd(void *hw_priv,
 			data->identifier, core->index);
 			break;
 		}
-		core->clients[idx] = CAM_MEM_ZALLOC(sizeof(struct cam_cdm_client),
+		core->clients[idx] = kzalloc(sizeof(struct cam_cdm_client),
 			GFP_KERNEL);
 		if (!core->clients[idx]) {
 			mutex_unlock(&cdm_hw->hw_mutex);
 			rc = -ENOMEM;
 			break;
 		}
-
-		/* Acquire ownership */
-		if ((core->id != CAM_CDM_VIRTUAL) && (core->num_active_clients == 0)) {
-			rc = cam_vmrm_soc_acquire_resources(cdm_hw->soc_info.hw_id);
-			if (rc) {
-				CAM_ERR(CAM_ISP, "CDM[%u] acquire ownership failed",
-					cdm_hw->soc_info.index);
-				CAM_MEM_FREE(core->clients[idx]);
-				mutex_unlock(&cdm_hw->hw_mutex);
-				break;
-			}
-		}
-
 		core->num_active_clients++;
 		mutex_unlock(&cdm_hw->hw_mutex);
 
@@ -722,7 +714,7 @@ int cam_cdm_process_cmd(void *hw_priv,
 			if (!data->ops) {
 				mutex_destroy(&client->lock);
 				mutex_lock(&cdm_hw->hw_mutex);
-				CAM_MEM_FREE(core->clients[idx]);
+				kfree(core->clients[idx]);
 				core->clients[idx] = NULL;
 				core->num_active_clients--;
 				mutex_unlock(
@@ -732,9 +724,7 @@ int cam_cdm_process_cmd(void *hw_priv,
 				break;
 			}
 		} else {
-			mutex_lock(&cdm_hw->hw_mutex);
 			data->cdm_version = core->version;
-			mutex_unlock(&cdm_hw->hw_mutex);
 		}
 
 		cam_cdm_get_client_refcount(client);
@@ -786,7 +776,7 @@ int cam_cdm_process_cmd(void *hw_priv,
 		core->clients[idx] = NULL;
 		mutex_unlock(&client->lock);
 		mutex_destroy(&client->lock);
-		CAM_MEM_FREE(client);
+		kfree(client);
 		if (core->num_active_clients)
 			core->num_active_clients--;
 		else
@@ -798,17 +788,6 @@ int cam_cdm_process_cmd(void *hw_priv,
 				core->name, core->id);
 			core->cdm_status = 0;
 		}
-
-		if ((core->id != CAM_CDM_VIRTUAL) && (core->num_active_clients == 0)) {
-			rc = cam_vmrm_soc_release_resources(cdm_hw->soc_info.hw_id);
-			if (rc) {
-				CAM_ERR(CAM_ISP, "CDM[%u] vmrm soc release resources failed",
-					cdm_hw->soc_info.index);
-				mutex_unlock(&cdm_hw->hw_mutex);
-				break;
-			}
-		}
-
 		mutex_unlock(&cdm_hw->hw_mutex);
 		rc = 0;
 		break;
@@ -929,7 +908,7 @@ int cam_cdm_process_cmd(void *hw_priv,
 			break;
 		}
 
-		rc = cam_hw_cdm_handle_error_info(cdm_hw, *handle);
+		rc = cam_hw_cdm_handle_error(cdm_hw, *handle);
 		if (rc) {
 			CAM_ERR(CAM_CDM,
 				"CDM HW handle error failed for handle 0x%x rc = %d",

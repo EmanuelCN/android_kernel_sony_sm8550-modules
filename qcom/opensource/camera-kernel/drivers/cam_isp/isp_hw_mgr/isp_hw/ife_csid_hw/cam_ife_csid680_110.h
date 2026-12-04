@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_IFE_CSID_680_110_H_
@@ -15,8 +15,8 @@
 #include "cam_irq_controller.h"
 
 static struct cam_ife_csid_ver2_reg_info cam_ife_csid_680_110_reg_info = {
-	.top_irq_reg_info      = cam_ife_csid_680_top_irq_reg_info,
-	.rx_irq_reg_info       = cam_ife_csid_680_rx_irq_reg_info,
+	.top_irq_reg_info      = &cam_ife_csid_680_top_irq_reg_info,
+	.rx_irq_reg_info       = &cam_ife_csid_680_rx_irq_reg_info,
 	.path_irq_reg_info     = {
 		&cam_ife_csid_680_path_irq_reg_info[CAM_IFE_PIX_PATH_RES_RDI_0],
 		&cam_ife_csid_680_path_irq_reg_info[CAM_IFE_PIX_PATH_RES_RDI_1],
@@ -68,13 +68,7 @@ static struct cam_ife_csid_ver2_reg_info cam_ife_csid_680_110_reg_info = {
 	},
 	.need_top_cfg = 0x1,
 	.csid_cust_node_map = {0x1, 0x0, 0x2},
-	.rx_irq_desc        = &cam_ife_csid_680_rx_irq_desc,
+	.rx_irq_desc        = cam_ife_csid_680_rx_irq_desc,
 	.path_irq_desc      = cam_ife_csid_680_path_irq_desc,
-	.num_top_err_irqs   = cam_ife_csid_680_num_top_irq_desc,
-	.num_rx_err_irqs    = cam_ife_csid_680_num_rx_irq_desc,
-	.top_debug_mask     = &cam_ife_csid_680_top_debug_mask,
-	.rx_debug_mask      = &cam_ife_csid_680_rx_debug_mask,
-	.num_top_regs       = 1,
-	.num_rx_regs        = 1,
 };
 #endif /*_CAM_IFE_CSID_680_110_H_ */

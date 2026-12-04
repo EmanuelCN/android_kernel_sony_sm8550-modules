@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_CPAS_API_H_
@@ -12,7 +12,6 @@
 
 #include <media/cam_cpas.h>
 #include "cam_soc_util.h"
-#include "cam_req_mgr_interface.h"
 
 #define CAM_HW_IDENTIFIER_LENGTH 128
 
@@ -25,46 +24,21 @@
 #define CAM_CPAS_MAX_PATHS_PER_CLIENT 15
 #define CAM_CPAS_API_PATH_DATA_STD_START 512
 
-#define CAM_CPAS_VOTE_LEVEL_NONE 0
-#define CAM_CPAS_VOTE_LEVEL_MAX 3
-
-/* QoS Selection mask */
+/* Qos Selection mask */
 #define CAM_CPAS_QOS_DEFAULT_SETTINGS_MASK 0x1
 #define CAM_CPAS_QOS_CUSTOM_SETTINGS_MASK  0x2
 
-#define CAM_CPAS_SHDR_SYS_CACHE_SHDR_MAX_ID(type) (type + 1)
-
-/* Reg base type for Smart QoS update */
-#define CAM_CAMNOC_HW_RT_MASK       0x1
-#define CAM_CAMNOC_HW_NRT_MASK      0x2
-#define CAM_CAMNOC_HW_COMBINED_MASK 0x4
-#define CAM_CAMNOC_HW_TYPE_SHIFT    28
-
 /**
- *  Secure camera QoS update id - Enum for identify QOS settings update type
+ * enum cam_cpas_reg_base - Enum for register base identifier. These
+ *                          are the identifiers used in generic register
+ *                          write/read APIs provided by cpas driver.
  */
-enum secure_camera_qos_update_type {
-	CAM_QOS_UPDATE_TYPE_STATIC = 0x0,
-	CAM_QOS_UPDATE_TYPE_SMART  = 0x1,
-	CAM_QOS_UPDATE_TYPE_MAX,
-};
-
-/**
- * enum cam_cpas_regbase_types - Enum for cpas regbase available for clients
- *                             to read/write
- */
-enum cam_cpas_regbase_types {
-	CAM_CPAS_REGBASE_CPASTOP,
-	CAM_CPAS_REGBASE_MAX
-};
-
-/**
- * enum cam_cpas_vote_type - Enum for cpas vote type
- */
-enum cam_cpas_vote_type {
-	CAM_CPAS_VOTE_TYPE_HLOS,
-	CAM_CPAS_VOTE_TYPE_DRV,
-	CAM_CPAS_VOTE_TYPE_MAX,
+enum cam_cpas_reg_base {
+	CAM_CPAS_REG_CPASTOP,
+	CAM_CPAS_REG_CAMNOC,
+	CAM_CPAS_REG_CAMSS,
+	CAM_CPAS_REG_RPMH,
+	CAM_CPAS_REG_MAX
 };
 
 /**
@@ -102,10 +76,7 @@ enum cam_cpas_camera_version {
 	CAM_CPAS_CAMERA_VERSION_780  = 0x00070800,
 	CAM_CPAS_CAMERA_VERSION_640  = 0x00060400,
 	CAM_CPAS_CAMERA_VERSION_880  = 0x00080800,
-	CAM_CPAS_CAMERA_VERSION_975  = 0x00090705,
-	CAM_CPAS_CAMERA_VERSION_970  = 0x00090700,
-	CAM_CPAS_CAMERA_VERSION_980  = 0x00090800,
-	CAM_CPAS_CAMERA_VERSION_1080 = 0x000100800,
+	CAM_CPAS_CAMERA_VERSION_770  = 0x00070700,
 	CAM_CPAS_CAMERA_VERSION_MAX
 };
 
@@ -120,6 +91,7 @@ enum cam_cpas_version {
 	CAM_CPAS_VERSION_120  = 0x10020000,
 	CAM_CPAS_VERSION_130  = 0x10030000,
 	CAM_CPAS_VERSION_200  = 0x20000000,
+	CAM_CPAS_VERSION_210  = 0x20010000,
 	CAM_CPAS_VERSION_MAX
 };
 
@@ -142,10 +114,7 @@ enum cam_cpas_camera_version_map_id {
 	CAM_CPAS_CAMERA_VERSION_ID_780  = 0xB,
 	CAM_CPAS_CAMERA_VERSION_ID_640  = 0xC,
 	CAM_CPAS_CAMERA_VERSION_ID_880  = 0xD,
-	CAM_CPAS_CAMERA_VERSION_ID_980  = 0xE,
-	CAM_CPAS_CAMERA_VERSION_ID_1080 = 0xF,
-	CAM_CPAS_CAMERA_VERSION_ID_975  = 0x10,
-	CAM_CPAS_CAMERA_VERSION_ID_970  = 0x11,
+	CAM_CPAS_CAMERA_VERSION_ID_770  = 0xE,
 	CAM_CPAS_CAMERA_VERSION_ID_MAX
 };
 
@@ -160,6 +129,7 @@ enum cam_cpas_version_map_id {
 	CAM_CPAS_VERSION_ID_120  = 0x3,
 	CAM_CPAS_VERSION_ID_130  = 0x4,
 	CAM_CPAS_VERSION_ID_200  = 0x5,
+	CAM_CPAS_VERSION_ID_210  = 0x6,
 	CAM_CPAS_VERSION_ID_MAX
 };
 
@@ -168,32 +138,30 @@ enum cam_cpas_version_map_id {
  */
 enum cam_cpas_hw_version {
 	CAM_CPAS_TITAN_NONE = 0,
-	CAM_CPAS_TITAN_150_V100  = 0x150100,
-	CAM_CPAS_TITAN_165_V100  = 0x165100,
-	CAM_CPAS_TITAN_170_V100  = 0x170100,
-	CAM_CPAS_TITAN_170_V110  = 0x170110,
-	CAM_CPAS_TITAN_170_V120  = 0x170120,
-	CAM_CPAS_TITAN_170_V200  = 0x170200,
-	CAM_CPAS_TITAN_175_V100  = 0x175100,
-	CAM_CPAS_TITAN_175_V101  = 0x175101,
-	CAM_CPAS_TITAN_175_V120  = 0x175120,
-	CAM_CPAS_TITAN_175_V130  = 0x175130,
-	CAM_CPAS_TITAN_480_V100  = 0x480100,
-	CAM_CPAS_TITAN_580_V100  = 0x580100,
-	CAM_CPAS_TITAN_540_V100  = 0x540100,
-	CAM_CPAS_TITAN_520_V100  = 0x520100,
-	CAM_CPAS_TITAN_545_V100  = 0x545100,
-	CAM_CPAS_TITAN_570_V100  = 0x570100,
-	CAM_CPAS_TITAN_570_V200  = 0x570200,
-	CAM_CPAS_TITAN_680_V100  = 0x680100,
-	CAM_CPAS_TITAN_680_V110  = 0x680110,
-	CAM_CPAS_TITAN_780_V100  = 0x780100,
-	CAM_CPAS_TITAN_640_V200  = 0x640200,
-	CAM_CPAS_TITAN_880_V100  = 0x880100,
-	CAM_CPAS_TITAN_975_V100  = 0x975100,
-	CAM_CPAS_TITAN_970_V110  = 0x970110,
-	CAM_CPAS_TITAN_980_V100  = 0x980100,
-	CAM_CPAS_TITAN_1080_V100 = 0x1080100,
+	CAM_CPAS_TITAN_150_V100 = 0x150100,
+	CAM_CPAS_TITAN_165_V100 = 0x165100,
+	CAM_CPAS_TITAN_170_V100 = 0x170100,
+	CAM_CPAS_TITAN_170_V110 = 0x170110,
+	CAM_CPAS_TITAN_170_V120 = 0x170120,
+	CAM_CPAS_TITAN_170_V200 = 0x170200,
+	CAM_CPAS_TITAN_175_V100 = 0x175100,
+	CAM_CPAS_TITAN_175_V101 = 0x175101,
+	CAM_CPAS_TITAN_175_V120 = 0x175120,
+	CAM_CPAS_TITAN_175_V130 = 0x175130,
+	CAM_CPAS_TITAN_480_V100 = 0x480100,
+	CAM_CPAS_TITAN_580_V100 = 0x580100,
+	CAM_CPAS_TITAN_540_V100 = 0x540100,
+	CAM_CPAS_TITAN_520_V100 = 0x520100,
+	CAM_CPAS_TITAN_545_V100 = 0x545100,
+	CAM_CPAS_TITAN_570_V100 = 0x570100,
+	CAM_CPAS_TITAN_570_V200 = 0x570200,
+	CAM_CPAS_TITAN_680_V100 = 0x680100,
+	CAM_CPAS_TITAN_680_V110 = 0x680110,
+	CAM_CPAS_TITAN_780_V100 = 0x780100,
+	CAM_CPAS_TITAN_640_V200 = 0x640200,
+	CAM_CPAS_TITAN_640_V210 = 0x640210,
+	CAM_CPAS_TITAN_880_V100 = 0x880100,
+	CAM_CPAS_TITAN_770_V100 = 0x770100,
 	CAM_CPAS_TITAN_MAX
 };
 
@@ -256,18 +224,6 @@ enum cam_camnoc_slave_error_codes {
  * @CAM_CAMNOC_IRQ_IPE_BPS_UBWC_ENCODE_ERROR: Triggered if any error detected
  *                                            in the IPE/BPS UBWC encoder
  *                                            instance
- * @CAM_CAMNOC_IRQ_OFE_WR_UBWC_ENCODE_ERROR : Triggered if any error detected
- *                                            in the OFE write UBWC decoder
- *                                            instance
- * @CAM_CAMNOC_IRQ_OFE_RD_UBWC_DECODE_ERROR : Triggered if any error detected
- *                                            in the OFE read UBWC decoder
- *                                            instance
- * @CAM_CAMNOC_IRQ_TFE_UBWC_ENCODE_ERROR    : Triggered if any error detected
- *                                            in the TFE UBWC encoder
- *                                            instance
- * @CAM_CAMNOC_IRQ_TFE_UBWC_1_ENCODE_ERROR  : Triggered if any error detected
- *                                            in the TFE UBWC encoder
- *                                            instance
  * @CAM_CAMNOC_IRQ_AHB_TIMEOUT              : Triggered when the QHS_ICP slave
  *                                            times out after 4000 AHB cycles
  */
@@ -287,21 +243,21 @@ enum cam_camnoc_irq_type {
 	CAM_CAMNOC_IRQ_IPE1_UBWC_DECODE_ERROR,
 	CAM_CAMNOC_IRQ_IPE_BPS_UBWC_DECODE_ERROR,
 	CAM_CAMNOC_IRQ_IPE_BPS_UBWC_ENCODE_ERROR,
-	CAM_CAMNOC_IRQ_OFE_WR_UBWC_ENCODE_ERROR,
-	CAM_CAMNOC_IRQ_OFE_RD_UBWC_DECODE_ERROR,
-	CAM_CAMNOC_IRQ_TFE_UBWC_ENCODE_ERROR,
-	CAM_CAMNOC_IRQ_TFE_UBWC_1_ENCODE_ERROR,
 	CAM_CAMNOC_IRQ_AHB_TIMEOUT,
 };
 
+
 /**
- * enum cam_subparts_index - Enum for camera subparts indices
+ * enum cam_sys_cache_config_types - Enum for camera llc's
  */
-enum cam_subparts_index {
-	CAM_IFE_HW_IDX,
-	CAM_IFE_LITE_HW_IDX,
-	CAM_SFE_HW_IDX,
-	CAM_CUSTOM_HW_IDX
+enum cam_sys_cache_config_types {
+	CAM_LLCC_SMALL_1 = 0,
+	CAM_LLCC_SMALL_2 = 1,
+	CAM_LLCC_LARGE_1 = 2,
+	CAM_LLCC_LARGE_2 = 3,
+	CAM_LLCC_LARGE_3 = 4,
+	CAM_LLCC_LARGE_4 = 5,
+	CAM_LLCC_MAX     = 6,
 };
 
 /**
@@ -582,97 +538,19 @@ struct cam_axi_vote {
 };
 
 /**
- * struct cam_cpas_addr_trans_data : Register value to be programmed for address translator
- *
- * @enable: Indicate whether to enable address translator
- * @val_offset0: Address delta for 0 to base1
- * @val_base1: Address from 0 to base1 is shifted by offset0
- * @val_offset1: Address delta for base1 to base2
- * @val_base2: Address from base1 to base2 is shifted by offset1
- * @val_offset2: Address delta for base2 to base3
- * @val_base3: Address from base2 to base3 is shifted by offset2
- * @val_offset3: Address delta for the rest memory region
- *
- */
-struct cam_cpas_addr_trans_data {
-	bool                         enable;
-	uint32_t                     val_offset0;
-	uint32_t                     val_base1;
-	uint32_t                     val_offset1;
-	uint32_t                     val_base2;
-	uint32_t                     val_offset2;
-	uint32_t                     val_base3;
-	uint32_t                     val_offset3;
-};
-
-/**
- * enum cam_device_type - Enum for camera HW device types
- */
-enum cam_device_type {
-	CAM_CPAS_HW_TYPE_IFE,
-	CAM_CPAS_HW_TYPE_TFE,
-	CAM_CPAS_HW_TYPE_IFE_LITE,
-	CAM_CPAS_HW_TYPE_IPE,
-	CAM_CPAS_HW_TYPE_BPS,
-	CAM_CPAS_HW_TYPE_OFE,
-	CAM_CPAS_HW_TYPE_MAX
-};
-
-#define CAM_CPAS_IS_VALID_CAM_DEV_TYPE(type)                          \
-({                                                                  \
-	((type) >= CAM_CPAS_HW_TYPE_IFE) && ((type) < CAM_CPAS_HW_TYPE_MAX); \
-})
-#define CAM_MAX_OUTPUT_PORTS_PER_DEVICE 65
-
-enum cam_ipe_out_port_type {
-	CAM_CPAS_IPE_OUTPUT_IMAGE_DISPLAY,
-	CAM_CPAS_IPE_OUTPUT_IMAGE_VIDEO,
-	CAM_CPAS_IPE_OUTPUT_IMAGE_FULL_REF,
-	CAM_CPAS_IPE_OUTPUT_IMAGE_DS4_REF,
-	CAM_CPAS_IPE_OUTPUT_IMAGE_DS16_REF,
-	CAM_CPAS_IPE_OUTPUT_IMAGE_DS64_REF,
-	CAM_CPAS_IPE_OUTPUT_IMAGE_FD,
-	CAM_CPAS_IPE_OUTPUT_IMAGE_STATS_IHIST,
-	CAM_CPAS_IPE_OUTPUT_MAX
-};
-
-/**
- * struct cam_cpas_cp_mapping_config_info : CP CTRL config info
- *
- * @device_type: HW device type (IFE, IPE, OFE etc.)
- * @hw_instance_id_mask: Mask of the Indices of the devices to configure
- * @protect: Whether to configure the ports as secure or non secure
- * @phy_id: Index of the PHY that is used for this stream
- *          Applicable for only real time devices
- * @num_ports: Number of ports to be configured
- * @port_ids: IDs of the ports to be configured
- *
- */
-struct cam_cpas_cp_mapping_config_info {
-	enum cam_device_type device_type;
-	uint32_t             hw_instance_id_mask;
-	bool                 protect;
-	uint32_t             phy_id;
-	uint32_t             num_ports;
-	uint32_t             port_ids[CAM_MAX_OUTPUT_PORTS_PER_DEVICE];
-};
-
-/**
  * cam_cpas_prepare_subpart_info()
  *
  * @brief: API to update the number of ifes, ife_lites, sfes and custom
  *         in the struct cam_cpas_private_soc.
  *
- * @idx                   : Camera subpart index
- * @num_subpart_available : Number of available subparts
- * @num_subpart_functional: Number of functional subparts
+ * @subpart_type  : Subpart type
+ * @subpart_count : Number of each subpart
  *
  * @returns 0 on success & -EINVAL when @subpart_type is invalid.
  *
  */
 int cam_cpas_prepare_subpart_info(
-	enum cam_subparts_index idx, uint32_t num_subpart_available,
-	uint32_t num_subpart_functional);
+	uint32_t subpart_type, uint32_t subpart_count);
 
 /**
  * cam_cpas_register_client()
@@ -773,20 +651,6 @@ int cam_cpas_update_axi_vote(
 	struct cam_axi_vote *axi_vote);
 
 /**
- * cam_cpas_update_axi_floor_lvl()
- *
- * @brief: API to update AXI vote requirement from all clients.
- *
- *
- * @client_handle : Client cpas handle
- * @axi_floor_lvl : Core clock level
- *
- * @return 0 on success.
- *
- */
-int cam_cpas_update_axi_floor_lvl(uint32_t client_handle, int32_t axi_floor_lvl);
-
-/**
  * cam_cpas_reg_write()
  *
  * @brief: API to write a register value in CPAS register space
@@ -802,25 +666,10 @@ int cam_cpas_update_axi_floor_lvl(uint32_t client_handle, int32_t axi_floor_lvl)
  */
 int cam_cpas_reg_write(
 	uint32_t                  client_handle,
-	enum cam_cpas_regbase_types reg_base,
+	enum cam_cpas_reg_base    reg_base,
 	uint32_t                  offset,
 	bool                      mb,
 	uint32_t                  value);
-
-/**
- * cam_cpas_set_addr_trans()
- *
- * @brief: API to program ICP address translator registers
- *
- * @client_handle   : Client cpas handle
- * @addr_trans_data : Register values to be programmed for address translator
- *
- * @return 0 on success.
- *
- */
-int cam_cpas_set_addr_trans(
-	uint32_t                         client_handle,
-	struct cam_cpas_addr_trans_data *addr_trans_data);
 
 /**
  * cam_cpas_reg_read()
@@ -838,7 +687,7 @@ int cam_cpas_set_addr_trans(
  */
 int cam_cpas_reg_read(
 	uint32_t                  client_handle,
-	enum cam_cpas_regbase_types reg_base,
+	enum cam_cpas_reg_base    reg_base,
 	uint32_t                  offset,
 	bool                      mb,
 	uint32_t                 *value);
@@ -853,22 +702,18 @@ int cam_cpas_reg_read(
  *                   CAM_FAMILY_CPAS_SS
  * @camera_version : Camera platform version
  * @cpas_version   : Camera cpas version
- * @cam_caps       : Camera capability array
- * @num_cap_mask   : number of capability masks
+ * @cam_caps       : Camera capability
  * @cam_fuse_info  : Camera fuse info
- * @domain_id_info : Domain id info
  *
  * @return 0 on success.
  *
  */
 int cam_cpas_get_hw_info(
-	uint32_t                       *camera_family,
-	struct cam_hw_version          *camera_version,
-	struct cam_hw_version          *cpas_version,
-	uint32_t                      **cam_caps,
-	uint32_t                       *num_cap_mask,
-	struct cam_cpas_fuse_info      *cam_fuse_info,
-	struct cam_cpas_domain_id_caps *domain_id_info);
+	uint32_t                  *camera_family,
+	struct cam_hw_version     *camera_version,
+	struct cam_hw_version     *cpas_version,
+	uint32_t                  *cam_caps,
+	struct cam_cpas_fuse_info *cam_fuse_info);
 
 /**
  * cam_cpas_get_cpas_hw_version()
@@ -880,7 +725,8 @@ int cam_cpas_get_hw_info(
  * @return 0 on success.
  *
  */
-int cam_cpas_get_cpas_hw_version(uint32_t *hw_version);
+int cam_cpas_get_cpas_hw_version(
+	uint32_t				 *hw_version);
 
 /**
  * cam_cpas_is_feature_supported()
@@ -939,18 +785,6 @@ const char *cam_cpas_axi_util_drv_vote_lvl_to_string(
 	uint32_t vote_lvl);
 
 /**
- * cam_cpas_util_vote_type_to_string()
- *
- * @brief: API to get string for given vote type
- *
- * @vote_type  : DRV vote level
- *
- * @return string.
- *
- */
-const char *cam_cpas_util_vote_type_to_string(enum cam_cpas_vote_type vote_type);
-
-/**
  * cam_cpas_log_votes()
  *
  * @brief: API to print the all bw votes of axi client. It also print the
@@ -1002,7 +836,7 @@ int cam_cpas_notify_event(const char *identifier_string,
  * @return slice id, -1 for invalid id.
  *
  */
-int cam_cpas_get_scid(uint32_t type);
+int cam_cpas_get_scid(enum cam_sys_cache_config_types  type);
 
 /**
  * cam_cpas_activate_llcc()
@@ -1014,7 +848,7 @@ int cam_cpas_get_scid(uint32_t type);
  * @return 0 for success.
  *
  */
-int cam_cpas_activate_llcc(uint32_t type);
+int cam_cpas_activate_llcc(enum cam_sys_cache_config_types type);
 
 /**
  * cam_cpas_deactivate_llcc()
@@ -1026,48 +860,7 @@ int cam_cpas_activate_llcc(uint32_t type);
  * @return 0 for success.
  *
  */
-int cam_cpas_deactivate_llcc(uint32_t type);
-
-/**
- * cam_cpas_configure_staling_llcc()
- *
- * @brief:  Configure cache staling mode by setting the
- *          staling_mode and corresponding params
- *
- @type:    Cache type, For example cache types are
- *         CAM_LLCC_SMALL_1/CAM_LLCC_SMALL_2/CAM_LLCC_LARGE_1/ ....
- *         CAM_LLCC_IPE_SRT_IP/CAM_LLCC_IPE_RT_RF
- * @mode_param:  camera llcc's stalling mode params, possible allowed values
- *               CAM_LLCC_STALING_MODE_CAPACITY/CAM_LLCC_STALING_MODE_NOTIFY
- * @operation_type:    cache operation type, possible allowed values are
- *                     CAM_LLCC_NOTIFY_STALING_EVICT/CAM_LLCC_NOTIFY_STALING_FORGET
- * @stalling_distance: llcc sys cache stalling distance
- *
- * @return 0 for success.
- *
- */
-int cam_cpas_configure_staling_llcc(
-	uint32_t type,
-	uint32_t mode_param,
-	uint32_t operation_type,
-	uint32_t staling_distance);
-
-/**
- * cam_cpas_notif_increment_staling_counter()
- *
- * @brief: This will increment the stalling counter
- *         depends on what operation it does.
- *         The operation mode what we have setup in other function.
- *
- @type: Cache type, For example cache types are
- *        CAM_LLCC_SMALL_1/CAM_LLCC_SMALL_2/CAM_LLCC_LARGE_1/ ....
- *        CAM_LLCC_IPE_SRT_IP/CAM_LLCC_IPE_RT_RF
- *
- * @return 0 for success.
- *
- */
-int cam_cpas_notif_increment_staling_counter(
-	uint32_t type);
+int cam_cpas_deactivate_llcc(enum cam_sys_cache_config_types type);
 
 /**
  * cam_cpas_dump_camnoc_buff_fill_info()
@@ -1110,13 +903,12 @@ int cam_cpas_csid_process_resume(uint32_t csid_idx);
  * cam_cpas_query_drv_enable()
  *
  * @brief: API to indicate DRV enabled on hw or not
- * @is_ddr_drv_enabled: If DDR DRV enabled
- * @is_clk_drv_enabled: If Clock Cesta DRV enabled
+ * @is_drv_enabled: Indication to be set by the API
  *
  * @return 0 on success
  *
  */
-int cam_cpas_query_drv_enable(bool *is_ddr_drv_enabled, bool *is_clk_drv_enabled);
+int cam_cpas_query_drv_enable(bool *is_drv_enabled);
 
 /**
  * cam_cpas_query_domain_id_security_support()
@@ -1126,51 +918,5 @@ int cam_cpas_query_drv_enable(bool *is_ddr_drv_enabled, bool *is_clk_drv_enabled
  * @return true if there's support, false otherwise
  */
 bool cam_cpas_query_domain_id_security_support(void);
-
-/**
- * cam_cpas_enable_clks_for_domain_id()
- *
- * @brief: API to enable/disable clocks for domain id support.
- *         All CSIDs including those not in use for a ctxt
- *         needs to be programmed in a secure session.
- * @enable: True to turn on, false otherwise.
- * @return 0 on success
- */
-int cam_cpas_enable_clks_for_domain_id(bool enable);
-
-/**
- * cam_cpas_is_notif_staling_supported()
- *
- * @brief: API to check stalling feature is supported or not
- *
- * @return rue if supported
- */
-bool cam_cpas_is_notif_staling_supported(void);
-
-/**
- * cam_cpas_dump_state_monitor_info()
- *
- * @brief: API to dump the state monitor info of cpas.
- * @info:  Dump information.
- * @return 0 on success
- */
-int cam_cpas_dump_state_monitor_info(struct cam_req_mgr_dump_info *info);
-
-/**
- * cam_cpas_is_fw_based_sys_caching_supported()
- *
- * @brief: API to return true if feature is supported
- * @return true or false
- */
-bool cam_cpas_is_fw_based_sys_caching_supported(void);
-
-/**
- * cam_cpas_config_cp_mapping_ctrl()
- *
- * @config: CP Mapping CTRL config info
- * @return 0 on success
- */
-int cam_cpas_config_cp_mapping_ctrl(
-	struct cam_cpas_cp_mapping_config_info *config);
 
 #endif /* _CAM_CPAS_API_H_ */

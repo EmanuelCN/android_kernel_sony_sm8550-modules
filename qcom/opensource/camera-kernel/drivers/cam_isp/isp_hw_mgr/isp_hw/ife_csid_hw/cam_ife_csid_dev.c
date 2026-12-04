@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/slab.h>
@@ -13,10 +13,7 @@
 #include "cam_debug_util.h"
 #include "camera_main.h"
 #include "cam_cpas_api.h"
-#include "cam_vmrm_interface.h"
-#include "cam_mem_mgr_api.h"
 #include <dt-bindings/msm-camera.h>
-#include "cam_req_mgr_dev.h"
 
 static struct cam_hw_intf *cam_ife_csid_hw_list[CAM_IFE_CSID_HW_NUM_MAX] = {
 	0, 0, 0, 0};
@@ -30,19 +27,12 @@ static int cam_ife_csid_component_bind(struct device *dev,
 	struct cam_ife_csid_core_info  *csid_core_info = NULL;
 	uint32_t                        csid_dev_idx;
 	int                             rc = 0;
-	struct platform_device         *pdev = to_platform_device(dev);
-	struct timespec64               ts_start, ts_end;
-	long                            microsec = 0;
+	struct platform_device *pdev = to_platform_device(dev);
 
-	CAM_GET_TIMESTAMP(ts_start);
 	CAM_DBG(CAM_ISP, "Binding IFE CSID component");
 
 	/* get ife csid hw index */
-	rc = of_property_read_u32(pdev->dev.of_node, "cell-index", &csid_dev_idx);
-	if (rc) {
-		CAM_ERR(CAM_ISP, "Failed to read cell-index of IFE CSID HW, rc: %d", rc);
-		goto err;
-	}
+	of_property_read_u32(pdev->dev.of_node, "cell-index", &csid_dev_idx);
 
 	if (!cam_cpas_is_feature_supported(CAM_CPAS_ISP_FUSE, BIT(csid_dev_idx), NULL) ||
 		!cam_cpas_is_feature_supported(CAM_CPAS_ISP_LITE_FUSE,
@@ -51,13 +41,13 @@ static int cam_ife_csid_component_bind(struct device *dev,
 		goto err;
 	}
 
-	hw_intf = CAM_MEM_ZALLOC(sizeof(*hw_intf), GFP_KERNEL);
+	hw_intf = kzalloc(sizeof(*hw_intf), GFP_KERNEL);
 	if (!hw_intf) {
 		rc = -ENOMEM;
 		goto err;
 	}
 
-	hw_info = CAM_MEM_ZALLOC(sizeof(struct cam_hw_info), GFP_KERNEL);
+	hw_info = kzalloc(sizeof(struct cam_hw_info), GFP_KERNEL);
 	if (!hw_info) {
 		rc = -ENOMEM;
 		goto free_hw_intf;
@@ -93,19 +83,9 @@ static int cam_ife_csid_component_bind(struct device *dev,
 	}
 
 	platform_set_drvdata(pdev, hw_intf);
-
-	hw_info->soc_info.hw_id = CAM_HW_ID_CSID0 + hw_info->soc_info.index;
-	rc = cam_vmvm_populate_hw_instance_info(&hw_info->soc_info, NULL, NULL);
-	if (rc) {
-		CAM_ERR(CAM_ISP, " hw instance populate failed: %d", rc);
-		goto free_hw_info;
-	}
-
 	CAM_DBG(CAM_ISP, "CSID:%d component bound successfully",
 		hw_intf->hw_idx);
-	CAM_GET_TIMESTAMP(ts_end);
-	CAM_GET_TIMESTAMP_DIFF_IN_MICRO(ts_start, ts_end, microsec);
-	cam_record_bind_latency(pdev->name, microsec);
+
 
 	if (hw_intf->hw_idx < CAM_IFE_CSID_HW_NUM_MAX)
 		cam_ife_csid_hw_list[hw_intf->hw_idx] = hw_intf;
@@ -115,9 +95,9 @@ static int cam_ife_csid_component_bind(struct device *dev,
 	return 0;
 
 free_hw_info:
-	CAM_MEM_FREE(hw_info);
+	kfree(hw_info);
 free_hw_intf:
-	CAM_MEM_FREE(hw_intf);
+	kfree(hw_intf);
 err:
 	return rc;
 }
@@ -132,12 +112,6 @@ static void cam_ife_csid_component_unbind(struct device *dev,
 	const struct of_device_id      *match_dev = NULL;
 
 	hw_intf = (struct cam_hw_intf *)platform_get_drvdata(pdev);
-
-	if (!hw_intf) {
-		CAM_ERR(CAM_ISP, "Error No data in hw_intf");
-		return;
-	}
-
 	hw_info = hw_intf->hw_priv;
 
 	CAM_DBG(CAM_ISP, "CSID:%d component unbind",
@@ -156,8 +130,8 @@ static void cam_ife_csid_component_unbind(struct device *dev,
 
 free_mem:
 	/*release the csid device memory */
-	CAM_MEM_FREE(hw_info);
-	CAM_MEM_FREE(hw_intf);
+	kfree(hw_info);
+	kfree(hw_intf);
 }
 
 const static struct component_ops cam_ife_csid_component_ops = {

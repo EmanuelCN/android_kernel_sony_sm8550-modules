@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2021-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2021-2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_CSIPHY_SOC_H_
@@ -36,10 +36,6 @@
 #define CSIPHY_VERSION_V212                       0x212
 #define CSIPHY_VERSION_V213                       0x213
 #define CSIPHY_VERSION_V220                       0x220
-#define CSIPHY_VERSION_V221                       0x221
-#define CSIPHY_VERSION_V230                       0x230
-#define CSIPHY_VERSION_V240                       0x240
-#define CSIPHY_VERSION_V241                       0x241
 
 /**
  * @csiphy_dev: CSIPhy device structure
@@ -69,7 +65,7 @@ int cam_csiphy_enable_hw(struct csiphy_device *csiphy_dev, int32_t index);
  *
  * This API disables SOC related parameters
  */
-int cam_csiphy_disable_hw(struct csiphy_device *csiphy_dev, int32_t index);
+int cam_csiphy_disable_hw(struct csiphy_device *csiphy_dev);
 
 /**
  * @soc_info: Soc info of cam hw driver module
@@ -81,10 +77,8 @@ int cam_csiphy_reg_dump(struct cam_hw_soc_info *soc_info);
 
 /**
  * @csiphy_dev: CSIPhy device structure
- * @dump_to_log: Write dump to kernel log
  *
  * This API dumps memory for the entire status region
  */
-int32_t cam_csiphy_common_status_reg_dump(struct csiphy_device *csiphy_dev,
-	bool dump_to_log);
+int32_t cam_csiphy_common_status_reg_dump(struct csiphy_device *csiphy_dev);
 #endif /* _CAM_CSIPHY_SOC_H_ */

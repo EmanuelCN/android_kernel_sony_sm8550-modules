@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CPASTOP_V780_100_H_
@@ -1198,31 +1198,8 @@ static struct cam_cpas_hw_errata_wa_list cam780_cpas100_errata_wa_list = {
 	},
 };
 
-static struct cam_camnoc_info cam780_cpas100_camnoc_info = {
-	.specific = &cam_cpas_v780_100_camnoc_specific[0],
-	.specific_size = ARRAY_SIZE(cam_cpas_v780_100_camnoc_specific),
-	.irq_sbm = &cam_cpas_v780_100_irq_sbm,
-	.irq_err = &cam_cpas_v780_100_irq_err[0],
-	.irq_err_size = ARRAY_SIZE(cam_cpas_v780_100_irq_err),
-	.err_logger = &cam780_cpas100_err_logger_offsets,
-	.errata_wa_list = &cam780_cpas100_errata_wa_list,
-	.test_irq_info = {
-		.sbm_enable_mask = 0x80,
-		.sbm_clear_mask = 0x2,
-	}
-};
-
-static struct cam_cpas_camnoc_qchannel cam780_cpas100_qchannel_info = {
-	.qchannel_ctrl   = 0x5C,
-	.qchannel_status = 0x60,
-};
-
-static struct cam_cpas_subpart_info cam780_cpas_camera_subpart_info = {
+static struct cam_cpas_subpart_info cam780_cpas100_subpart_info = {
 	.num_bits = 8,
-	/*
-	 * Below fuse indexing is based on software fuse definition which is in SMEM and provided
-	 * by XBL team.
-	 */
 	.hw_bitmap_mask = {
 		{CAM_CPAS_CAM_FUSE, BIT(0)},
 		{CAM_CPAS_ISP_FUSE, BIT(1)},
@@ -1235,14 +1212,23 @@ static struct cam_cpas_subpart_info cam780_cpas_camera_subpart_info = {
 	}
 };
 
-static struct cam_cpas_info cam780_cpas100_cpas_info = {
-	.hw_caps_info = {
-		.num_caps_registers = 1,
-		.hw_caps_offsets = {0x8},
+static struct cam_camnoc_info cam780_cpas100_camnoc_info = {
+	.specific = &cam_cpas_v780_100_camnoc_specific[0],
+	.specific_size = ARRAY_SIZE(cam_cpas_v780_100_camnoc_specific),
+	.irq_sbm = &cam_cpas_v780_100_irq_sbm,
+	.irq_err = &cam_cpas_v780_100_irq_err[0],
+	.irq_err_size = ARRAY_SIZE(cam_cpas_v780_100_irq_err),
+	.err_logger = &cam780_cpas100_err_logger_offsets,
+	.errata_wa_list = &cam780_cpas100_errata_wa_list,
+	.test_irq_info = {
+		.sbm_enable_mask = 0x80,
+		.sbm_clear_mask = 0x2,
 	},
-	.qchannel_info = {&cam780_cpas100_qchannel_info},
-	.num_qchannel = 1,
-	.subpart_info = &cam780_cpas_camera_subpart_info,
+	.cam_subpart_info = &cam780_cpas100_subpart_info,
 };
 
+static struct cam_cpas_camnoc_qchannel cam780_cpas100_qchannel_info = {
+	.qchannel_ctrl   = 0x5C,
+	.qchannel_status = 0x60,
+};
 #endif /* _CPASTOP_V780_100_H_ */

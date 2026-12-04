@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/device.h>
@@ -18,190 +18,11 @@
 #include "cam_cpas_hw.h"
 #include "cam_cpas_soc.h"
 #include "cam_compat.h"
-#include "cam_vmrm_interface.h"
-#include "cam_mem_mgr_api.h"
 
 static uint cpas_dump;
 module_param(cpas_dump, uint, 0644);
 
 #define CAM_ICP_CLK_NAME "cam_icp_clk"
-
-void cam_cpas_dump_tree_vote_info(struct cam_hw_info *cpas_hw,
-	const struct cam_cpas_tree_node *tree_node,
-	const char *identifier, int ddr_drv_idx, int cesta_drv_idx)
-{
-	struct cam_cpas_private_soc *soc_private =
-		(struct cam_cpas_private_soc *) cpas_hw->soc_info.soc_private;
-
-	if ((cpas_dump & BIT(0)) == 0)
-		return;
-
-	if (cesta_drv_idx > CAM_CPAS_PORT_HLOS_DRV)
-		CAM_INFO(CAM_PERF,
-			"%s node:%s lvl:%d cesta_drv_idx:%d DRV BW camnoc[%llu %llu]",
-			identifier, tree_node->node_name, tree_node->level_idx, cesta_drv_idx,
-			tree_node->bw_info[cesta_drv_idx].drv_vote.high.camnoc,
-			tree_node->bw_info[cesta_drv_idx].drv_vote.low.camnoc);
-	else
-		CAM_INFO(CAM_PERF,
-			"%s node:%s lvl:%d cesta_drv_idx:%d HLOS BW camnoc[%llu]",
-			identifier, tree_node->node_name, tree_node->level_idx, cesta_drv_idx,
-			tree_node->bw_info[cesta_drv_idx].hlos_vote.camnoc);
-
-	if (ddr_drv_idx > CAM_CPAS_PORT_HLOS_DRV)
-		CAM_INFO(CAM_PERF,
-			"%s node:%s lvl:%d ddr_drv_idx:%d DRV BW ab[%llu %llu] ib[%llu %llu]",
-			identifier, tree_node->node_name, tree_node->level_idx, ddr_drv_idx,
-			tree_node->bw_info[ddr_drv_idx].drv_vote.high.ab,
-			tree_node->bw_info[ddr_drv_idx].drv_vote.low.ab,
-			tree_node->bw_info[ddr_drv_idx].drv_vote.high.ib,
-			tree_node->bw_info[ddr_drv_idx].drv_vote.low.ib);
-	else
-		CAM_INFO(CAM_PERF,
-			"%s node:%s lvl:%d ddr_drv_idx:%d HLOS BW ab[%llu] ib[%llu]",
-			identifier, tree_node->node_name, tree_node->level_idx, ddr_drv_idx,
-			tree_node->bw_info[ddr_drv_idx].hlos_vote.ab,
-			tree_node->bw_info[ddr_drv_idx].hlos_vote.ib);
-
-	if (soc_private->enable_cam_ddr_drv) {
-		int i;
-
-		CAM_INFO(CAM_PERF,
-			"%s node:%s lvl:%d drv_idx:%d cesta_drv_idx:%d ==== printing full node state",
-			identifier, tree_node->node_name, tree_node->level_idx,
-			ddr_drv_idx, cesta_drv_idx);
-
-		for (i = 0; i < CAM_CPAS_MAX_DRV_PORTS; i++) {
-
-			if (i == CAM_CPAS_PORT_HLOS_DRV)
-				CAM_INFO(CAM_PERF,
-					"idx[%d] HLOS camnoc[%llu], DDR ab[%llu] ib[%llu]",
-					i,
-					tree_node->bw_info[i].hlos_vote.camnoc,
-					tree_node->bw_info[i].hlos_vote.ab,
-					tree_node->bw_info[i].hlos_vote.ib);
-			else
-				CAM_INFO(CAM_PERF,
-					"idx[%d] DRV camnoc[%llu %llu], DDR ab[%llu %llu] ib[%llu %llu]",
-					i,
-					tree_node->bw_info[i].drv_vote.high.camnoc,
-					tree_node->bw_info[i].drv_vote.low.camnoc,
-					tree_node->bw_info[i].drv_vote.high.ab,
-					tree_node->bw_info[i].drv_vote.low.ab,
-					tree_node->bw_info[i].drv_vote.high.ib,
-					tree_node->bw_info[i].drv_vote.low.ib);
-		}
-	}
-
-}
-
-void cam_cpas_dump_full_tree_state(struct cam_hw_info *cpas_hw, const char *identifier)
-{
-	int j;
-	struct cam_cpas_private_soc *soc_private =
-		(struct cam_cpas_private_soc *) cpas_hw->soc_info.soc_private;
-	struct cam_cpas_tree_node *curr_node;
-
-	if ((cpas_dump & BIT(1)) == 0)
-		return;
-
-	CAM_INFO(CAM_CPAS, "Dumping cpas tree full state start ============== %s", identifier);
-
-	/* This will traverse through all nodes in the tree and print stats*/
-	for (j = 0; j < CAM_CPAS_MAX_TREE_NODES; j++) {
-		if (!soc_private->tree_node[j])
-			continue;
-
-		curr_node = soc_private->tree_node[j];
-
-		if (soc_private->enable_cam_ddr_drv) {
-			int i;
-
-			CAM_INFO(CAM_PERF,
-				"Identifier[%s] node:[%s] cell:%d lvl:%d PortIdx mnoc[%d %d %d %d] camnoc[%d] camnoc_max %d, bus_width:%d, drv_idx:%d",
-				identifier, curr_node->node_name, curr_node->cell_idx,
-				curr_node->level_idx,
-				curr_node->axi_port_idx_arr[CAM_CPAS_PORT_HLOS_DRV],
-				curr_node->axi_port_idx_arr[CAM_CPAS_PORT_DRV_0],
-				curr_node->axi_port_idx_arr[CAM_CPAS_PORT_DRV_1],
-				curr_node->axi_port_idx_arr[CAM_CPAS_PORT_DRV_2],
-				curr_node->camnoc_axi_port_idx,
-				curr_node->camnoc_max_needed,
-				curr_node->bus_width_factor,
-				curr_node->drv_voting_idx);
-
-			for (i = 0; i < CAM_CPAS_MAX_DRV_PORTS; i++) {
-				if (i == CAM_CPAS_PORT_HLOS_DRV)
-					CAM_INFO(CAM_PERF,
-						"    idx[%d] HLOS camnoc[%llu], DDR ab[%llu] ib[%llu]",
-						i,
-						curr_node->bw_info[i].hlos_vote.camnoc,
-						curr_node->bw_info[i].hlos_vote.ab,
-						curr_node->bw_info[i].hlos_vote.ib);
-				else
-					CAM_INFO(CAM_PERF,
-						"    idx[%d] DRV camnoc[%llu %llu], DDR ab[%llu %llu] ib[%llu %llu]",
-						i,
-						curr_node->bw_info[i].drv_vote.high.camnoc,
-						curr_node->bw_info[i].drv_vote.low.camnoc,
-						curr_node->bw_info[i].drv_vote.high.ab,
-						curr_node->bw_info[i].drv_vote.low.ab,
-						curr_node->bw_info[i].drv_vote.high.ib,
-						curr_node->bw_info[i].drv_vote.low.ib);
-			}
-		} else {
-			CAM_INFO(CAM_CPAS,
-				"[%s] Cell[%d] level[%d] PortIdx[%d][%d] camnoc_bw[%d %d %lld %lld] mnoc_bw[%lld %lld]",
-				curr_node->node_name, curr_node->cell_idx,
-				curr_node->level_idx,
-				curr_node->axi_port_idx_arr[CAM_CPAS_PORT_HLOS_DRV],
-				curr_node->camnoc_axi_port_idx,
-				curr_node->camnoc_max_needed,
-				curr_node->bus_width_factor,
-				curr_node->bw_info[CAM_CPAS_PORT_HLOS_DRV].hlos_vote.camnoc,
-				curr_node->bw_info[CAM_CPAS_PORT_HLOS_DRV].hlos_vote.camnoc *
-				curr_node->bus_width_factor,
-				curr_node->bw_info[CAM_CPAS_PORT_HLOS_DRV].hlos_vote.ab,
-				curr_node->bw_info[CAM_CPAS_PORT_HLOS_DRV].hlos_vote.ib);
-		}
-	}
-
-	CAM_INFO(CAM_CPAS, "Dumping cpas tree full state end ============== %s", identifier);
-}
-
-void cam_cpas_dump_cons_axi_vote_info(
-	const struct cam_cpas_client *cpas_client,
-	const char *identifier,
-	struct cam_axi_consolidate_vote *axi_vote)
-{
-	int i;
-
-	if ((cpas_dump & BIT(0)) == 0)
-		return;
-
-	if (!axi_vote || (axi_vote->num_paths >
-		CAM_CPAS_MAX_PATHS_PER_CLIENT)) {
-		CAM_ERR(CAM_PERF, "Invalid num_paths %d",
-			axi_vote ? axi_vote->num_paths : -1);
-		return;
-	}
-
-	for (i = 0; i < axi_vote->num_paths; i++) {
-		CAM_INFO(CAM_PERF,
-		"Client [%s][%d] : [%s], Path=[%d] [%d],[HIGH LOW] camnoc[%llu %llu], mnoc_ab[%llu %llu], mnoc_ib[%llu %llu]",
-		cpas_client->data.identifier, cpas_client->data.cell_index,
-		identifier,
-		axi_vote->axi_path[i].path_data_type,
-		axi_vote->axi_path[i].transac_type,
-		axi_vote->axi_path[i].drv_vote.high.camnoc,
-		axi_vote->axi_path[i].drv_vote.low.camnoc,
-		axi_vote->axi_path[i].drv_vote.high.ab,
-		axi_vote->axi_path[i].drv_vote.low.ab,
-		axi_vote->axi_path[i].drv_vote.high.ib,
-		axi_vote->axi_path[i].drv_vote.low.ib);
-	}
-
-}
 
 void cam_cpas_dump_axi_vote_info(
 	const struct cam_cpas_client *cpas_client,
@@ -210,7 +31,7 @@ void cam_cpas_dump_axi_vote_info(
 {
 	int i;
 
-	if ((cpas_dump & BIT(0)) == 0)
+	if (!cpas_dump)
 		return;
 
 	if (!axi_vote || (axi_vote->num_paths >
@@ -241,7 +62,7 @@ void cam_cpas_util_debug_parse_data(
 	int i, j;
 	struct cam_cpas_tree_node *curr_node = NULL;
 
-	if ((cpas_dump & BIT(0)) == 0)
+	if (!cpas_dump)
 		return;
 
 	for (i = 0; i < CAM_CPAS_MAX_TREE_NODES; i++) {
@@ -266,8 +87,8 @@ void cam_cpas_util_debug_parse_data(
 			curr_node->path_trans_type), curr_node->drv_voting_idx);
 
 		for (j = 0; j < CAM_CPAS_PATH_DATA_MAX; j++) {
-			if (curr_node->constituent_paths[j])
-				CAM_INFO(CAM_CPAS, "Constituent path: %d", j);
+			CAM_INFO(CAM_CPAS, "Constituent path: %d",
+				curr_node->constituent_paths[j] ? j : -1);
 		}
 	}
 
@@ -281,12 +102,12 @@ int cam_cpas_node_tree_cleanup(struct cam_cpas *cpas_core,
 
 	for (i = 0; i < CAM_CPAS_MAX_TREE_NODES; i++) {
 		if (soc_private->tree_node[i]) {
-			CAM_MEM_FREE(soc_private->tree_node[i]->bw_info);
-			CAM_MEM_FREE(soc_private->tree_node[i]->axi_port_idx_arr);
+			kfree(soc_private->tree_node[i]->bw_info);
+			kfree(soc_private->tree_node[i]->axi_port_idx_arr);
 			soc_private->tree_node[i]->bw_info = NULL;
 			soc_private->tree_node[i]->axi_port_idx_arr = NULL;
 			of_node_put(soc_private->tree_node[i]->tree_dev_node);
-			CAM_MEM_FREE(soc_private->tree_node[i]);
+			kfree(soc_private->tree_node[i]);
 			soc_private->tree_node[i] = NULL;
 		}
 	}
@@ -371,28 +192,24 @@ static int cam_cpas_parse_mnoc_node(struct cam_cpas *cpas_core,
 	struct cam_cpas_private_soc *soc_private, struct cam_cpas_tree_node *curr_node_ptr,
 	struct device_node *mnoc_node, int *mnoc_idx)
 {
-	int rc = 0, count, i;
-	bool ib_voting_needed = false;
+	int rc = 0, count = 0, i;
+	bool ib_voting_needed = false, is_rt_port = false;
 	struct of_phandle_args src_args = {0}, dst_args = {0};
-	struct cam_cpas_axi_port *curr_axi_port;
 
 	ib_voting_needed = of_property_read_bool(curr_node_ptr->tree_dev_node,
 		"ib-bw-voting-needed");
-	curr_node_ptr->is_rt_node = of_property_read_bool(curr_node_ptr->tree_dev_node,
-		"rt-axi-port");
+	is_rt_port = of_property_read_bool(curr_node_ptr->tree_dev_node, "rt-axi-port");
 
 	if (soc_private->bus_icc_based) {
-		if (soc_private->use_cam_icc_path_str)
-			count = of_property_count_strings(mnoc_node, "cam-icc-path-names");
-		else
-			count = of_property_count_strings(mnoc_node, "interconnect-names");
-
+		count = of_property_count_strings(mnoc_node, "interconnect-names");
 		if (count <= 0) {
-			CAM_ERR(CAM_ISP, "Missing icc info for camera bus nodes count: %d", count);
+			CAM_ERR(CAM_CPAS, "no interconnect-names found");
+			count = 0;
 			return -EINVAL;
 		} else if (count > CAM_CPAS_MAX_DRV_PORTS) {
 			CAM_ERR(CAM_CPAS, "Number of interconnects %d greater than max ports %d",
 				count, CAM_CPAS_MAX_DRV_PORTS);
+			count = 0;
 			return -EINVAL;
 		}
 
@@ -405,85 +222,68 @@ static int cam_cpas_parse_mnoc_node(struct cam_cpas *cpas_core,
 				return -EINVAL;
 			}
 
-			curr_axi_port =  &cpas_core->axi_port[*mnoc_idx];
-			curr_axi_port->axi_port_node = mnoc_node;
-
-			if (soc_private->use_cam_icc_path_str) {
-				rc = of_property_read_string_index(mnoc_node, "cam-icc-path-names",
-					i, &curr_axi_port->bus_client.common_data.name);
-				if (rc) {
-					CAM_ERR(CAM_CPAS,
-						"failed to read cam icc name strings mnoc_node: %s i: %d rc=%d",
-						curr_node_ptr->node_name, i, rc);
-					return rc;
-				}
-			} else {
-				rc = of_property_read_string_index(mnoc_node, "interconnect-names",
-					i, &curr_axi_port->bus_client.common_data.name);
-				if (rc) {
-					CAM_ERR(CAM_CPAS,
-						"failed to read interconnect-names rc=%d", rc);
-					return rc;
-				}
-
-				/* interconnect is not supported on tvm */
-				if (!cam_vmrm_proxy_icc_voting_enable()) {
-					rc = of_parse_phandle_with_args(mnoc_node, "interconnects",
-						"#interconnect-cells", (2 * i), &src_args);
-					if (rc) {
-						CAM_ERR(CAM_CPAS,
-							"failed to read axi bus src info rc=%d",
-							rc);
-						return -EINVAL;
-					}
-
-					of_node_put(src_args.np);
-					if (src_args.args_count != 1) {
-						CAM_ERR(CAM_CPAS,
-							"Invalid number of axi src args: %d",
-							src_args.args_count);
-						return -EINVAL;
-					}
-
-					curr_axi_port->bus_client.common_data.src_id =
-						src_args.args[0];
-
-					rc = of_parse_phandle_with_args(mnoc_node, "interconnects",
-						"#interconnect-cells", ((2 * i) + 1), &dst_args);
-					if (rc) {
-						CAM_ERR(CAM_CPAS,
-							"failed to read axi bus dst info rc=%d",
-							rc);
-						return -EINVAL;
-					}
-
-					of_node_put(dst_args.np);
-					if (dst_args.args_count != 1) {
-						CAM_ERR(CAM_CPAS,
-							"Invalid number of axi dst args: %d",
-							dst_args.args_count);
-						return -EINVAL;
-					}
-
-					curr_axi_port->bus_client.common_data.dst_id =
-						dst_args.args[0];
-				}
+			cpas_core->axi_port[*mnoc_idx].axi_port_node = mnoc_node;
+			rc = of_property_read_string_index(mnoc_node, "interconnect-names", i,
+				&cpas_core->axi_port[*mnoc_idx].bus_client.common_data.name);
+			if (rc) {
+				CAM_ERR(CAM_CPAS, "failed to read interconnect-names rc=%d", rc);
+				return rc;
 			}
 
-			curr_axi_port->bus_client.common_data.num_usecases = 2;
-			curr_axi_port->axi_port_name = curr_axi_port->bus_client.common_data.name;
-			curr_axi_port->drv_idx = i;
+			rc = of_parse_phandle_with_args(mnoc_node, "interconnects",
+				"#interconnect-cells", (2 * i), &src_args);
+			if (rc) {
+				CAM_ERR(CAM_CPAS,
+					"failed to read axi bus src info rc=%d",
+					rc);
+				return -EINVAL;
+			}
+
+			of_node_put(src_args.np);
+			if (src_args.args_count != 1) {
+				CAM_ERR(CAM_CPAS, "Invalid number of axi src args: %d",
+					src_args.args_count);
+				return -EINVAL;
+			}
+
+			cpas_core->axi_port[*mnoc_idx].bus_client.common_data.src_id =
+				src_args.args[0];
+
+			rc = of_parse_phandle_with_args(mnoc_node, "interconnects",
+				"#interconnect-cells", ((2 * i) + 1), &dst_args);
+			if (rc) {
+				CAM_ERR(CAM_CPAS, "failed to read axi bus dst info rc=%d", rc);
+				return -EINVAL;
+			}
+
+			of_node_put(dst_args.np);
+			if (dst_args.args_count != 1) {
+				CAM_ERR(CAM_CPAS, "Invalid number of axi dst args: %d",
+					dst_args.args_count);
+				return -EINVAL;
+			}
+
+			cpas_core->axi_port[*mnoc_idx].bus_client.common_data.dst_id =
+				dst_args.args[0];
+			cpas_core->axi_port[*mnoc_idx].bus_client.common_data.num_usecases = 2;
+			cpas_core->axi_port[*mnoc_idx].axi_port_name =
+				cpas_core->axi_port[*mnoc_idx].bus_client.common_data.name;
+			cpas_core->axi_port[*mnoc_idx].drv_idx = i;
 
 			if (i > CAM_CPAS_PORT_HLOS_DRV) {
-				curr_axi_port->bus_client.common_data.is_drv_port = true;
-				curr_axi_port->curr_bw.vote_type = CAM_CPAS_VOTE_TYPE_DRV;
-				curr_axi_port->applied_bw.vote_type = CAM_CPAS_VOTE_TYPE_DRV;
-				curr_axi_port->cam_rsc_dev =
+				cpas_core->axi_port[*mnoc_idx].bus_client.common_data.is_drv_port =
+					true;
+				cpas_core->axi_port[*mnoc_idx].curr_bw.vote_type =
+					CAM_CPAS_VOTE_TYPE_DRV;
+				cpas_core->axi_port[*mnoc_idx].applied_bw.vote_type =
+					CAM_CPAS_VOTE_TYPE_DRV;
+				cpas_core->axi_port[*mnoc_idx].cam_rsc_dev =
 					cam_cpas_get_rsc_dev_for_drv(i - CAM_CPAS_PORT_DRV_0);
-				if (!curr_axi_port->cam_rsc_dev) {
+				if (!cpas_core->axi_port[*mnoc_idx].cam_rsc_dev) {
 					CAM_ERR(CAM_CPAS,
 						"Port[%s][%d] Failed to get rsc device drv_idx:%d",
-						curr_axi_port->axi_port_name, *mnoc_idx, i);
+						cpas_core->axi_port[*mnoc_idx].axi_port_name,
+						*mnoc_idx, i);
 					rc = -ENODEV;
 					goto err;
 				}
@@ -494,12 +294,12 @@ static int cam_cpas_parse_mnoc_node(struct cam_cpas *cpas_core,
 			 * with 0 pointing to hlos drv bus ID
 			 */
 			curr_node_ptr->axi_port_idx_arr[i] = *mnoc_idx;
-			curr_axi_port->ib_bw_voting_needed = ib_voting_needed;
-			curr_axi_port->is_rt = curr_node_ptr->is_rt_node;
+			cpas_core->axi_port[*mnoc_idx].ib_bw_voting_needed = ib_voting_needed;
+			cpas_core->axi_port[*mnoc_idx].is_rt = is_rt_port;
 			CAM_DBG(CAM_PERF, "Adding Bus Client=[%s] : src=%d, dst=%d mnoc_idx:%d",
-				curr_axi_port->bus_client.common_data.name,
-				curr_axi_port->bus_client.common_data.src_id,
-				curr_axi_port->bus_client.common_data.dst_id,
+				cpas_core->axi_port[*mnoc_idx].bus_client.common_data.name,
+				cpas_core->axi_port[*mnoc_idx].bus_client.common_data.src_id,
+				cpas_core->axi_port[*mnoc_idx].bus_client.common_data.dst_id,
 				*mnoc_idx);
 			(*mnoc_idx)++;
 			cpas_core->num_axi_ports++;
@@ -515,10 +315,9 @@ static int cam_cpas_parse_mnoc_node(struct cam_cpas *cpas_core,
 			return -EINVAL;
 		}
 
-		curr_axi_port =  &cpas_core->axi_port[*mnoc_idx];
-		curr_axi_port->axi_port_node = mnoc_node;
+		cpas_core->axi_port[*mnoc_idx].axi_port_node = mnoc_node;
 		rc =  of_property_read_string(curr_node_ptr->tree_dev_node, "qcom,axi-port-name",
-			&curr_axi_port->bus_client.common_data.name);
+			&cpas_core->axi_port[*mnoc_idx].bus_client.common_data.name);
 		if (rc) {
 			CAM_ERR(CAM_CPAS,
 				"failed to read mnoc-port-name rc=%d",
@@ -526,11 +325,11 @@ static int cam_cpas_parse_mnoc_node(struct cam_cpas *cpas_core,
 			return rc;
 		}
 
-		curr_axi_port->axi_port_name =
-			curr_axi_port->bus_client.common_data.name;
+		cpas_core->axi_port[*mnoc_idx].axi_port_name =
+			cpas_core->axi_port[*mnoc_idx].bus_client.common_data.name;
 		curr_node_ptr->axi_port_idx_arr[0] = *mnoc_idx;
-		curr_axi_port->ib_bw_voting_needed = ib_voting_needed;
-		curr_axi_port->is_rt = curr_node_ptr->is_rt_node;
+		cpas_core->axi_port[*mnoc_idx].ib_bw_voting_needed = ib_voting_needed;
+		cpas_core->axi_port[*mnoc_idx].is_rt = is_rt_port;
 		(*mnoc_idx)++;
 		cpas_core->num_axi_ports++;
 	}
@@ -554,7 +353,6 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 	struct cam_cpas_client *curr_client = NULL;
 	const char *client_name = NULL;
 	uint32_t client_idx = 0, cell_idx = 0;
-	uint32_t auto_path_incr[CAM_CPAS_MAX_CLIENTS] = {0};
 	uint8_t niu_idx = 0;
 	int rc = 0, count = 0, i, j, num_drv_ports;
 
@@ -588,7 +386,8 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 	else
 		num_drv_ports = 1;
 
-	for (level_idx = (CAM_CPAS_MAX_TREE_LEVELS - 1); level_idx >= 0; level_idx--) {
+	for (level_idx = (CAM_CPAS_MAX_TREE_LEVELS - 1); level_idx >= 0;
+		level_idx--) {
 		level_node = soc_private->level_node[level_idx];
 		if (!level_node)
 			continue;
@@ -597,8 +396,7 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 
 		camnoc_max_needed = of_property_read_bool(level_node, "camnoc-max-needed");
 		for_each_available_child_of_node(level_node, curr_node) {
-			curr_node_ptr = CAM_MEM_ZALLOC(sizeof(struct cam_cpas_tree_node),
-							GFP_KERNEL);
+			curr_node_ptr = kzalloc(sizeof(struct cam_cpas_tree_node), GFP_KERNEL);
 			if (!curr_node_ptr)
 				return -ENOMEM;
 
@@ -629,16 +427,14 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 				return rc;
 			}
 
-			curr_node_ptr->bw_info =
-				CAM_MEM_ZALLOC((sizeof(struct cam_cpas_axi_bw_info) *
+			curr_node_ptr->bw_info = kzalloc((sizeof(struct cam_cpas_axi_bw_info) *
 				num_drv_ports), GFP_KERNEL);
 			if (!curr_node_ptr->bw_info) {
 				CAM_ERR(CAM_CPAS, "Failed in allocating memory for bw info");
 				return -ENOMEM;
 			}
 
-			curr_node_ptr->axi_port_idx_arr =
-				CAM_MEM_ZALLOC((sizeof(int) * num_drv_ports),
+			curr_node_ptr->axi_port_idx_arr = kzalloc((sizeof(int) * num_drv_ports),
 				GFP_KERNEL);
 			if (!curr_node_ptr->axi_port_idx_arr) {
 				CAM_ERR(CAM_CPAS, "Failed in allocating memory for port indices");
@@ -651,14 +447,7 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 				rc = of_property_read_u32(curr_node, "priority-lut-low-offset",
 					&curr_node_ptr->pri_lut_low_offset);
 				if (rc) {
-					CAM_ERR(CAM_CPAS, "Invalid priority low offset rc %d", rc);
-					return rc;
-				}
-
-				rc = of_property_read_u32(curr_node, "priority-lut-high-offset",
-					&curr_node_ptr->pri_lut_high_offset);
-				if (rc) {
-					CAM_ERR(CAM_CPAS, "Invalid priority high offset rc %d", rc);
+					CAM_ERR(CAM_CPAS, "Invalid priority offset rc %d", rc);
 					return rc;
 				}
 
@@ -694,8 +483,6 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 
 			rc = of_property_read_u32(curr_node, "traffic-merge-type",
 				&curr_node_ptr->merge_type);
-			if (rc)
-				curr_node_ptr->merge_type = CAM_CPAS_TRAFFIC_MERGE_SUM;
 
 			for (j = 0; j < num_drv_ports; j++)
 				curr_node_ptr->axi_port_idx_arr[j] = -1;
@@ -721,61 +508,15 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 				}
 			}
 
-			if (level_idx == 0) {
-				bool traffic_data_found = false, constituent_path_found = false;
-
-				traffic_data_found =
-					(of_find_property(curr_node, "traffic-data",
-						NULL) ? true : false);
-				constituent_path_found =
-					(of_find_property(curr_node, "constituent-paths",
-						NULL) ? true : false);
-
-				if (!traffic_data_found && !constituent_path_found) {
-					CAM_ERR(CAM_CPAS,
-						"Essential path identifier property missing, traffic-data:%s constituent-paths:%s",
-						CAM_BOOL_TO_YESNO(traffic_data_found),
-						CAM_BOOL_TO_YESNO(constituent_path_found));
-					return -EINVAL;
-				}
-
-				rc = of_property_read_string(curr_node, "client-name",
-					&client_name);
-				if (rc) {
-					CAM_ERR(CAM_CPAS, "Client name not found");
-					return -EINVAL;
-				}
-
-				rc = cam_common_util_get_string_index(soc_private->client_name,
-					soc_private->num_clients, client_name, &client_idx);
-				if (rc) {
-					CAM_ERR(CAM_CPAS, "client name not found in list: %s",
-						client_name);
-					return rc;
-				}
-
-				if (client_idx >= CAM_CPAS_MAX_CLIENTS) {
-					CAM_ERR(CAM_ISP, "Client idx:%d exceeds max:%d", client_idx,
-						CAM_CPAS_MAX_CLIENTS);
-					return -EINVAL;
-				}
-
+			rc = of_property_read_string(curr_node, "client-name", &client_name);
+			if (!rc) {
 				rc = of_property_read_u32(curr_node, "traffic-data",
 					&curr_node_ptr->path_data_type);
-				if (rc && !constituent_path_found) {
-					CAM_ERR(CAM_CPAS, "Path Data type not found");
+				if (rc) {
+					CAM_ERR(CAM_CPAS,
+						"Path Data type not found");
 					return rc;
 				}
-
-				/*
-				 * If constituent path found for a node, update path_data_type such
-				 * that it always has a unique path type value for a particular
-				 * client
-				 */
-				if (constituent_path_found)
-					curr_node_ptr->path_data_type =
-						(CAM_CPAS_PATH_DATA_CONSO_OFFSET +
-							(++auto_path_incr[client_idx]));
 
 				rc = cam_cpas_util_path_type_to_idx(&curr_node_ptr->path_data_type);
 				if (rc) {
@@ -813,6 +554,17 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 					curr_node_ptr->constituent_paths[path_idx] = true;
 				}
 
+				rc = cam_common_util_get_string_index(soc_private->client_name,
+					soc_private->num_clients, client_name, &client_idx);
+				if (rc) {
+					CAM_ERR(CAM_CPAS, "client name not found in list: %s",
+						client_name);
+					return rc;
+				}
+
+				if (client_idx >= CAM_CPAS_MAX_CLIENTS)
+					return -EINVAL;
+
 				curr_client = cpas_core->cpas_client[client_idx];
 				curr_client->tree_node_valid = true;
 				curr_client->tree_node[curr_node_ptr->path_data_type]
@@ -821,9 +573,6 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 				if (soc_private->enable_cam_ddr_drv) {
 					rc = of_property_read_u32(curr_node, "drv-voting-index",
 						&curr_node_ptr->drv_voting_idx);
-					if (rc)
-						curr_node_ptr->merge_type = CAM_CPAS_PORT_HLOS_DRV;
-
 					if (curr_node_ptr->drv_voting_idx == CAM_CPAS_PORT_DRV_DYN)
 						curr_client->is_drv_dyn = true;
 
@@ -835,11 +584,9 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 							client_name, curr_node_ptr->drv_voting_idx);
 				}
 
-				CAM_DBG(CAM_CPAS,
-					"Node Added: Client[%s] DataType[%d] TransType[%d] DRV idx[%d]",
-					client_name,
+				CAM_DBG(CAM_CPAS, "Client Node Added: %d %d %s %d",
 					curr_node_ptr->path_data_type,
-					curr_node_ptr->path_trans_type,
+					curr_node_ptr->path_trans_type, client_name,
 					curr_node_ptr->drv_voting_idx);
 			}
 
@@ -852,7 +599,6 @@ static int cam_cpas_parse_node_tree(struct cam_cpas *cpas_core,
 			if (parent_node) {
 				of_property_read_u32(parent_node, "cell-index", &cell_idx);
 				curr_node_ptr->parent_node = soc_private->tree_node[cell_idx];
-				curr_node_ptr->is_rt_node = curr_node_ptr->parent_node->is_rt_node;
 			} else {
 				CAM_DBG(CAM_CPAS, "no parent node at this level");
 			}
@@ -881,9 +627,9 @@ int cam_cpas_get_hw_features(struct platform_device *pdev,
 
 	CAM_DBG(CAM_CPAS, "fuse info elements count %d", count);
 
-	if (count <= 0) {
+	if (count <= 0)
 		goto end;
-	} else if (count%5 != 0) {
+	else if (count%5 != 0) {
 		CAM_INFO(CAM_CPAS, "fuse entries should be multiple of 5 %d",
 			count);
 		goto end;
@@ -1013,8 +759,7 @@ end:
 	return 0;
 }
 
-static inline int
-	cam_cpas_find_type_from_string(
+static inline enum cam_sys_cache_config_types cam_cpas_find_type_from_string(
 	const char *cache_name)
 {
 	if (strcmp(cache_name, "small-1") == 0)
@@ -1029,56 +774,20 @@ static inline int
 		return CAM_LLCC_LARGE_3;
 	else if (strcmp(cache_name, "large-4") == 0)
 		return CAM_LLCC_LARGE_4;
-	else if (strcmp(cache_name, "ofe_ip") == 0)
-		return CAM_LLCC_OFE_IP;
-	else if (strcmp(cache_name, "ipe_rt_ip") == 0)
-		return CAM_LLCC_IPE_RT_IP;
-	else if (strcmp(cache_name, "ipe_srt_ip") == 0)
-		return CAM_LLCC_IPE_SRT_IP;
-	else if (strcmp(cache_name, "ipe_rt_rf") == 0)
-		return CAM_LLCC_IPE_RT_RF;
-	else if (strcmp(cache_name, "ipe_srt_rf") == 0)
-		return CAM_LLCC_IPE_SRT_RF;
 	else
-		return -1;
-}
-
-static inline bool cam_cpas_is_valid_fw_based_scid(
-	uint32_t type)
-{
-	bool rc;
-
-	switch (type) {
-	case CAM_LLCC_OFE_IP:
-	case CAM_LLCC_IPE_RT_IP:
-	case CAM_LLCC_IPE_SRT_IP:
-	case CAM_LLCC_IPE_RT_RF:
-	case CAM_LLCC_IPE_SRT_RF:
-		rc = true;
-		break;
-	default:
-		rc = false;
-		break;
-	}
-
-	return rc;
+		return CAM_LLCC_MAX;
 }
 
 static int cam_cpas_parse_sys_cache_uids(
 	struct device_node          *of_node,
 	struct cam_cpas_private_soc *soc_private)
 {
-	int type = -1;
+	enum cam_sys_cache_config_types type = CAM_LLCC_MAX;
 	int num_caches, i, rc;
 	uint32_t scid;
 
 	soc_private->llcc_info = NULL;
 	soc_private->num_caches = 0;
-
-	if (cam_presil_mode_enabled()) {
-		CAM_INFO(CAM_CPAS, "PRESIL parse syscache uids is DISABLED");
-		return 0;
-	}
 
 	num_caches = of_property_count_strings(of_node, "sys-cache-names");
 	if (num_caches <= 0) {
@@ -1086,7 +795,14 @@ static int cam_cpas_parse_sys_cache_uids(
 		return 0;
 	}
 
-	soc_private->llcc_info = CAM_MEM_ZALLOC_ARRAY(num_caches,
+	if (num_caches > CAM_LLCC_MAX) {
+		CAM_ERR(CAM_CPAS,
+			"invalid number of cache-names found: 0x%x",
+			num_caches);
+		return -EINVAL;
+	}
+
+	soc_private->llcc_info = kcalloc(num_caches,
 		sizeof(struct cam_sys_cache_info), GFP_KERNEL);
 	if (!soc_private->llcc_info)
 		return -ENOMEM;
@@ -1101,7 +817,7 @@ static int cam_cpas_parse_sys_cache_uids(
 
 		type = cam_cpas_find_type_from_string(
 			soc_private->llcc_info[i].name);
-		if (type < 0) {
+		if (type == CAM_LLCC_MAX) {
 			CAM_ERR(CAM_CPAS, "Unsupported cache found: %s",
 				soc_private->llcc_info[i].name);
 			rc = -EINVAL;
@@ -1116,21 +832,6 @@ static int cam_cpas_parse_sys_cache_uids(
 			CAM_ERR(CAM_CPAS,
 				"unable to read sys cache uid at index %d", i);
 			goto end;
-		}
-		rc = of_property_read_u32_index(of_node,
-				"sys-cache-concur", i,
-				&soc_private->llcc_info[i].concur);
-		if ((rc < 0) && cam_cpas_is_valid_fw_based_scid(type)) {
-			CAM_ERR(CAM_CPAS,
-				"unable to read sys cache concur at index %d cache type = %d",
-				i, type);
-			goto end;
-		} else if (rc < 0) {
-			/* This to make SFE sHDR exposure scid also concurrent type */
-			soc_private->llcc_info[i].concur = 1;
-			CAM_DBG(CAM_CPAS,
-				"read sys cache concur at index %d cache type = %d",
-				i, type);
 		}
 
 		soc_private->llcc_info[i].slic_desc =
@@ -1148,9 +849,6 @@ static int cam_cpas_parse_sys_cache_uids(
 		soc_private->llcc_info[i].scid = scid;
 		soc_private->llcc_info[i].size =
 			llcc_get_slice_size(soc_private->llcc_info[i].slic_desc);
-		soc_private->llcc_info[i].staling_distance = 0;
-		soc_private->llcc_info[i].mode = CAM_LLCC_STALING_MODE_CAPACITY;
-		soc_private->llcc_info[i].op_type = CAM_LLCC_NOTIFY_STALING_EVICT;
 		soc_private->num_caches++;
 
 		CAM_DBG(CAM_CPAS,
@@ -1163,12 +861,11 @@ static int cam_cpas_parse_sys_cache_uids(
 	return 0;
 
 end:
-	CAM_MEM_FREE(soc_private->llcc_info);
+	kfree(soc_private->llcc_info);
 	soc_private->llcc_info = NULL;
 	return rc;
 }
 
-#ifdef CONFIG_DOMAIN_ID_SECURE_CAMERA
 static int cam_cpas_parse_domain_id_mapping(struct device_node *of_node,
 	struct cam_cpas_private_soc *soc_private)
 {
@@ -1192,17 +889,8 @@ static int cam_cpas_parse_domain_id_mapping(struct device_node *of_node,
 	}
 
 	soc_private->domain_id_info.num_domain_ids = count / 2;
-
-	if (soc_private->domain_id_info.num_domain_ids > CAM_CPAS_DOMAIN_ID_MAX) {
-		CAM_ERR(CAM_CPAS,
-			"Number of domain id types: %u more than supported: %d",
-			soc_private->domain_id_info.num_domain_ids, CAM_CPAS_DOMAIN_ID_MAX);
-		rc = -EINVAL;
-		goto err;
-	}
-
 	soc_private->domain_id_info.domain_id_entries =
-		CAM_MEM_ZALLOC_ARRAY(soc_private->domain_id_info.num_domain_ids,
+		kcalloc(soc_private->domain_id_info.num_domain_ids,
 			sizeof(struct cam_cpas_domain_id_mapping), GFP_KERNEL);
 	if (!soc_private->domain_id_info.domain_id_entries) {
 		CAM_ERR(CAM_CPAS,
@@ -1224,7 +912,7 @@ static int cam_cpas_parse_domain_id_mapping(struct device_node *of_node,
 			goto err;
 		}
 
-		if (domain_id_entry->domain_type > CAM_CPAS_SECURE_DOMAIN) {
+		if (domain_id_entry->domain_type > CAM_CPAS_NON_SECURE_DOMAIN) {
 			CAM_ERR(CAM_CPAS, "Unexpected domain id type: %u",
 				domain_id_entry->domain_type);
 			rc =  -EINVAL;
@@ -1249,72 +937,8 @@ static int cam_cpas_parse_domain_id_mapping(struct device_node *of_node,
 
 err:
 	soc_private->domain_id_info.num_domain_ids = 0;
-	CAM_MEM_FREE(soc_private->domain_id_info.domain_id_entries);
+	kfree(soc_private->domain_id_info.domain_id_entries);
 	soc_private->domain_id_info.domain_id_entries = NULL;
-	return rc;
-}
-#endif
-
-static int cam_cpas_get_domain_id_support_clks(struct device_node *of_node,
-	struct cam_hw_soc_info *soc_info, struct cam_cpas_private_soc *soc_private)
-{
-	int rc = 0, count, i;
-	struct cam_cpas_domain_id_support_clks *domain_id_clks;
-
-	soc_private->domain_id_clks = CAM_MEM_ZALLOC(sizeof(struct cam_cpas_domain_id_support_clks),
-		GFP_KERNEL);
-	if (!soc_private->domain_id_clks) {
-		CAM_ERR(CAM_CPAS, "Failed in allocating memory for domain_id_clk");
-		return -ENOMEM;
-	}
-
-	domain_id_clks = soc_private->domain_id_clks;
-
-	count = of_property_count_strings(of_node, "domain-id-support-clks");
-	CAM_DBG(CAM_CPAS, "Domain-id clk count: %d", count);
-	if (count > CAM_SOC_MAX_OPT_CLK) {
-		CAM_ERR(CAM_CPAS, "Invalid cnt of clocks, count: %d", count);
-		rc  = -EINVAL;
-		goto err;
-	}
-	if (count <= 0) {
-		CAM_ERR(CAM_CPAS, "No domain-id clk found");
-		rc = -EINVAL;
-		goto err;
-	}
-
-	domain_id_clks->number_clks = count;
-
-	for (i = 0; i < count; i++) {
-		rc = of_property_read_string_index(of_node, "domain-id-support-clks",
-			i, &domain_id_clks->clk_names[i]);
-		if (rc) {
-			CAM_ERR(CAM_CPAS,
-				"Failed reading domain-id clk name at i: %d, total clks: %d",
-				i, count);
-			rc = -EINVAL;
-			goto err;
-		}
-
-		rc = cam_soc_util_get_option_clk_by_name(soc_info, domain_id_clks->clk_names[i],
-			&domain_id_clks->clk_idx[i]);
-		if (rc) {
-			CAM_ERR(CAM_CPAS,
-				"Failed reading domain-id clk %s at i: %d, total clks; %d",
-					domain_id_clks->clk_names[i], i, count);
-			rc = -EINVAL;
-			goto err;
-		}
-
-	CAM_DBG(CAM_CPAS, "Domain-id-clk %s with clk index %d",
-		domain_id_clks->clk_names[i], domain_id_clks->clk_idx[i]);
-
-	}
-
-	return rc;
-
-err:
-	CAM_MEM_FREE(domain_id_clks);
 	return rc;
 }
 
@@ -1346,106 +970,85 @@ int cam_cpas_get_custom_dt_info(struct cam_hw_info *cpas_hw,
 
 	cam_cpas_get_hw_features(pdev, soc_private);
 
-#ifdef CONFIG_DOMAIN_ID_SECURE_CAMERA
 	/* get domain id mapping info */
 	rc = cam_cpas_parse_domain_id_mapping(of_node, soc_private);
 	if (rc)
 		return rc;
-	/* check if the domain ID configuration is available in the DTSI */
-	if (soc_private->domain_id_info.domain_id_supported == false) {
-		CAM_ERR(CAM_CPAS, "Domain ID configuration is expected for this target");
-		return -EINVAL;
-	}
-#endif
 
 	soc_private->camnoc_axi_min_ib_bw = 0;
-	rc = of_property_read_u64(of_node, "camnoc-axi-min-ib-bw",
+	rc = of_property_read_u64(of_node,
+		"camnoc-axi-min-ib-bw",
 		&soc_private->camnoc_axi_min_ib_bw);
 	if (rc == -EOVERFLOW) {
 		soc_private->camnoc_axi_min_ib_bw = 0;
-		rc = of_property_read_u32(of_node, "camnoc-axi-min-ib-bw",
+		rc = of_property_read_u32(of_node,
+			"camnoc-axi-min-ib-bw",
 			(u32 *)&soc_private->camnoc_axi_min_ib_bw);
 	}
 
 	if (rc) {
-		CAM_DBG(CAM_CPAS, "failed to read camnoc-axi-min-ib-bw rc:%d", rc);
-		soc_private->camnoc_axi_min_ib_bw = CAM_CPAS_AXI_MIN_CAMNOC_IB_BW;
+		CAM_DBG(CAM_CPAS,
+			"failed to read camnoc-axi-min-ib-bw rc:%d", rc);
+		soc_private->camnoc_axi_min_ib_bw =
+			CAM_CPAS_AXI_MIN_CAMNOC_IB_BW;
 	}
 
-	CAM_DBG(CAM_CPAS, "camnoc-axi-min-ib-bw = %llu", soc_private->camnoc_axi_min_ib_bw);
+	CAM_DBG(CAM_CPAS, "camnoc-axi-min-ib-bw = %llu",
+		soc_private->camnoc_axi_min_ib_bw);
 
-	rc = of_property_read_u64(of_node, "cam-max-rt-axi-bw", &soc_private->cam_max_rt_axi_bw);
-	if (rc) {
-		CAM_DBG(CAM_CPAS, "failed to read cam-max-rt-axi-bw rc:%d", rc);
-		soc_private->cam_max_rt_axi_bw = 0;
-	}
-
-	CAM_DBG(CAM_CPAS, "cam-max-rt-axi-bw = %llu", soc_private->cam_max_rt_axi_bw);
-
-	soc_private->client_id_based = of_property_read_bool(of_node, "client-id-based");
-	soc_private->bus_icc_based = of_property_read_bool(of_node, "interconnect-names");
+	soc_private->client_id_based = of_property_read_bool(of_node,
+		"client-id-based");
+	soc_private->bus_icc_based = of_property_read_bool(of_node,
+		"interconnects");
 
 	if (soc_private->bus_icc_based) {
-		soc_private->use_cam_icc_path_str = of_property_read_bool(of_node,
-			"cam-icc-path-names");
-		if (soc_private->use_cam_icc_path_str) {
-			rc = of_property_read_string(of_node, "cam-icc-path-names",
-				&cpas_core->ahb_bus_client.common_data.name);
-			if (rc) {
-				CAM_ERR(CAM_CPAS, "device %s failed to read ahb cam-icc-path-names",
-					pdev->name);
-				return rc;
-			}
-
-			goto parse_ahb_table;
-		}
-
 		rc = of_property_read_string(of_node, "interconnect-names",
 			&cpas_core->ahb_bus_client.common_data.name);
 		if (rc) {
 			CAM_ERR(CAM_CPAS,
-				"device %s failed to read ahb interconnect-names", pdev->name);
+				"device %s failed to read interconnect-names",
+				pdev->name);
 			return rc;
 		}
 
-		/* interconnect is not supported on tvm */
-		if (!cam_vmrm_proxy_icc_voting_enable()) {
-			rc = of_parse_phandle_with_args(of_node, "interconnects",
-				"#interconnect-cells", 0, &src_args);
-			if (rc) {
-				CAM_ERR(CAM_CPAS, "device %s failed to read ahb bus src info",
-					pdev->name);
-				return rc;
-			}
-
-			of_node_put(src_args.np);
-			if (src_args.args_count != 1) {
-				CAM_ERR(CAM_CPAS, "Invalid number of ahb src args: %d",
-					src_args.args_count);
-				return -EINVAL;
-			}
-
-			cpas_core->ahb_bus_client.common_data.src_id = src_args.args[0];
-
-			rc = of_parse_phandle_with_args(of_node, "interconnects",
-				"#interconnect-cells", 1, &dst_args);
-			if (rc) {
-				CAM_ERR(CAM_CPAS, "device %s failed to read ahb bus dst info",
-					pdev->name);
-				return rc;
-			}
-
-			of_node_put(dst_args.np);
-			if (dst_args.args_count != 1) {
-				CAM_ERR(CAM_CPAS, "Invalid number of ahb dst args: %d",
-					dst_args.args_count);
-				return -EINVAL;
-			}
-
-			cpas_core->ahb_bus_client.common_data.dst_id = dst_args.args[0];
+		rc = of_parse_phandle_with_args(of_node, "interconnects",
+			"#interconnect-cells", 0, &src_args);
+		if (rc) {
+			CAM_ERR(CAM_CPAS,
+				"device %s failed to read ahb bus src info",
+				pdev->name);
+			return rc;
 		}
 
-parse_ahb_table:
+		of_node_put(src_args.np);
+		if (src_args.args_count != 1) {
+			CAM_ERR(CAM_CPAS,
+				"Invalid number of ahb src args: %d",
+				src_args.args_count);
+			return -EINVAL;
+		}
+
+		cpas_core->ahb_bus_client.common_data.src_id = src_args.args[0];
+
+		rc = of_parse_phandle_with_args(of_node, "interconnects",
+			"#interconnect-cells", 1, &dst_args);
+		if (rc) {
+			CAM_ERR(CAM_CPAS,
+				"device %s failed to read ahb bus dst info",
+				pdev->name);
+			return rc;
+		}
+
+		of_node_put(dst_args.np);
+		if (dst_args.args_count != 1) {
+			CAM_ERR(CAM_CPAS,
+				"Invalid number of ahb dst args: %d",
+				dst_args.args_count);
+			return -EINVAL;
+		}
+
+		cpas_core->ahb_bus_client.common_data.dst_id = dst_args.args[0];
+
 		rc = of_property_read_u32(of_node, "cam-ahb-num-cases",
 			&cpas_core->ahb_bus_client.common_data.num_usecases);
 		if (rc) {
@@ -1458,11 +1061,13 @@ parse_ahb_table:
 		if (cpas_core->ahb_bus_client.common_data.num_usecases >
 			CAM_SOC_BUS_MAX_NUM_USECASES) {
 			CAM_ERR(CAM_UTIL, "Invalid number of usecases: %d",
-				cpas_core->ahb_bus_client.common_data.num_usecases);
+				cpas_core->ahb_bus_client.common_data
+				.num_usecases);
 			return -EINVAL;
 		}
 
-		num_bw_values = of_property_count_u32_elems(of_node, "cam-ahb-bw-KBps");
+		num_bw_values = of_property_count_u32_elems(of_node,
+			"cam-ahb-bw-KBps");
 		if (num_bw_values <= 0) {
 			CAM_ERR(CAM_UTIL, "Error counting ahb bw values");
 			return -EINVAL;
@@ -1473,42 +1078,53 @@ parse_ahb_table:
 
 		if (num_levels !=
 			cpas_core->ahb_bus_client.common_data.num_usecases) {
-			CAM_ERR(CAM_UTIL, "Invalid number of levels: %d", num_bw_values/2);
+			CAM_ERR(CAM_UTIL, "Invalid number of levels: %d",
+				num_bw_values/2);
 			return -EINVAL;
 		}
 
 		for (i = 0; i < num_levels; i++) {
-			rc = of_property_read_u32_index(of_node, "cam-ahb-bw-KBps", (i * 2),
+			rc = of_property_read_u32_index(of_node,
+				"cam-ahb-bw-KBps",
+				(i * 2),
 				&ahb_bus_client_ab);
 			if (rc) {
-				CAM_ERR(CAM_UTIL, "Error reading ab bw value, rc=%d", rc);
+				CAM_ERR(CAM_UTIL,
+					"Error reading ab bw value, rc=%d",
+					rc);
 				return rc;
 			}
-
 			cpas_core->ahb_bus_client.common_data.bw_pair[i].ab = ahb_bus_client_ab;
 
-			rc = of_property_read_u32_index(of_node, "cam-ahb-bw-KBps", ((i * 2) + 1),
+			rc = of_property_read_u32_index(of_node,
+				"cam-ahb-bw-KBps",
+				((i * 2) + 1),
 				&ahb_bus_client_ib);
 			if (rc) {
-				CAM_ERR(CAM_UTIL, "Error reading ib bw value, rc=%d", rc);
+				CAM_ERR(CAM_UTIL,
+					"Error reading ib bw value, rc=%d",
+					rc);
 				return rc;
 			}
-
 			cpas_core->ahb_bus_client.common_data.bw_pair[i].ib = ahb_bus_client_ib;
 
-			CAM_DBG(CAM_CPAS, "AHB: Level: %d, ab_value %llu, ib_value: %llu",
-				i, cpas_core->ahb_bus_client.common_data.bw_pair[i].ab,
-				cpas_core->ahb_bus_client.common_data.bw_pair[i].ib);
+			CAM_DBG(CAM_CPAS,
+				"AHB: Level: %d, ab_value %llu, ib_value: %llu",
+				i, cpas_core->ahb_bus_client.common_data
+				.bw_pair[i].ab, cpas_core->ahb_bus_client
+				.common_data.bw_pair[i].ib);
 		}
 	}
 
 	count = of_property_count_strings(of_node, "client-names");
 	if (count <= 0) {
 		CAM_ERR(CAM_CPAS, "no client-names found");
+		count = 0;
 		return -EINVAL;
 	} else if (count > CAM_CPAS_MAX_CLIENTS) {
 		CAM_ERR(CAM_CPAS, "Number of clients %d greater than max %d",
 			count, CAM_CPAS_MAX_CLIENTS);
+		count = 0;
 		return -EINVAL;
 	}
 
@@ -1527,7 +1143,7 @@ parse_ahb_table:
 		}
 
 		cpas_core->cpas_client[i] =
-			CAM_MEM_ZALLOC(sizeof(struct cam_cpas_client), GFP_KERNEL);
+			kzalloc(sizeof(struct cam_cpas_client), GFP_KERNEL);
 		if (!cpas_core->cpas_client[i]) {
 			rc = -ENOMEM;
 			goto cleanup_clients;
@@ -1549,11 +1165,13 @@ parse_ahb_table:
 			goto cleanup_clients;
 		}
 
-		if (of_property_read_u32(of_node,
+		rc = of_property_read_u32(of_node,
 			"camnoc-axi-clk-bw-margin-perc",
-			&soc_private->camnoc_axi_clk_bw_margin)) {
+			&soc_private->camnoc_axi_clk_bw_margin);
 
-			/* this is not fatal, overwrite to 0 */
+		if (rc) {
+			/* this is not fatal, overwrite rc */
+			rc = 0;
 			soc_private->camnoc_axi_clk_bw_margin = 0;
 		}
 	}
@@ -1607,18 +1225,13 @@ parse_ahb_table:
 		soc_private->num_vdd_ahb_mapping = count;
 	}
 
-	soc_private->enable_secure_qos_update = of_property_read_bool(of_node,
-			"enable-secure-qos-update");
-	CAM_DBG(CAM_CPAS, "Enable secure qos update: %s",
-		CAM_BOOL_TO_YESNO(soc_private->enable_secure_qos_update));
-
 	soc_private->enable_smart_qos = of_property_read_bool(of_node,
 			"enable-smart-qos");
 
 	if (soc_private->enable_smart_qos) {
-		uint32_t value;
+		uint32_t value1, value2;
 
-		soc_private->smart_qos_info = CAM_MEM_ZALLOC(sizeof(struct cam_cpas_smart_qos_info),
+		soc_private->smart_qos_info = kzalloc(sizeof(struct cam_cpas_smart_qos_info),
 			GFP_KERNEL);
 		if (!soc_private->smart_qos_info) {
 			rc = -ENOMEM;
@@ -1627,149 +1240,37 @@ parse_ahb_table:
 
 		/*
 		 * If enabled, we expect min and max priority values,
-		 * clamp priority value, slope factor, least and most
-		 * stressed clamp threshold values, high and low stress
-		 * indicator threshold values, bw ratio scale factor value,
 		 * so treat as fatal error if not available.
 		 */
 		rc = of_property_read_u32(of_node, "rt-wr-priority-min",
-			&value);
+			&value1);
 		if (rc) {
 			CAM_ERR(CAM_CPAS, "Invalid min Qos priority rc %d", rc);
 			goto cleanup_clients;
 		}
-		soc_private->smart_qos_info->rt_wr_priority_min = (uint8_t)value;
 
 		rc = of_property_read_u32(of_node, "rt-wr-priority-max",
-			&value);
+			&value2);
 		if (rc) {
-			CAM_ERR(CAM_CPAS, "Invalid max Qos priority rc %d", rc);
-			goto cleanup_clients;
-		}
-		soc_private->smart_qos_info->rt_wr_priority_max = (uint8_t)value;
-
-		rc = of_property_read_u32(of_node, "rt-wr-priority-clamp",
-			&value);
-		if (rc) {
-			CAM_ERR(CAM_CPAS, "Invalid clamp Qos priority rc %d", rc);
-			goto cleanup_clients;
-		}
-		soc_private->smart_qos_info->rt_wr_priority_clamp = (uint8_t)value;
-
-		rc = of_property_read_u32(of_node, "rt-wr-slope-factor",
-			&value);
-		if (rc) {
-			CAM_ERR(CAM_CPAS, "Invalid slope factor rc %d", rc);
+			CAM_ERR(CAM_CPAS, "Invalid min Qos priority rc %d", rc);
 			goto cleanup_clients;
 		}
 
-		if (value > CAM_CPAS_MAX_SLOPE_FACTOR) {
-			CAM_ERR(CAM_UTIL, "Invalid slope factor value %d", value);
-			rc = -EINVAL;
-			goto cleanup_clients;
-		} else
-			soc_private->smart_qos_info->rt_wr_slope_factor = (uint8_t)value;
+		soc_private->smart_qos_info->rt_wr_priority_min = (uint8_t)value1;
+		soc_private->smart_qos_info->rt_wr_priority_max = (uint8_t)value2;
 
 		CAM_DBG(CAM_CPAS,
-			"SmartQoS enabled, priority min=%u, max=%u, clamp=%u, slope factor=%u",
+			"SmartQoS enabled, rt_wr_priority_min=%u, rt_wr_priority_max=%u",
 			(uint32_t)soc_private->smart_qos_info->rt_wr_priority_min,
-			(uint32_t)soc_private->smart_qos_info->rt_wr_priority_max,
-			(uint32_t)soc_private->smart_qos_info->rt_wr_priority_clamp,
-			(uint32_t)soc_private->smart_qos_info->rt_wr_slope_factor);
-
-		rc = of_property_read_u32(of_node, "rt-wr-leaststressed-clamp-threshold",
-			&value);
-		if (rc) {
-			CAM_ERR(CAM_CPAS, "Invalid leaststressed clamp threshold rc %d", rc);
-			goto cleanup_clients;
-		}
-		soc_private->smart_qos_info->leaststressed_clamp_th = (uint8_t)value;
-
-		rc = of_property_read_u32(of_node, "rt-wr-moststressed-clamp-threshold",
-			&value);
-		if (rc) {
-			CAM_ERR(CAM_CPAS, "Invalid moststressed clamp threshold rc %d", rc);
-			goto cleanup_clients;
-		}
-		soc_private->smart_qos_info->moststressed_clamp_th = (uint8_t)value;
-
-		CAM_DBG(CAM_CPAS,
-			"leaststressed_clamp_th=%u, moststressed_clamp_th=%u",
-			(uint32_t)soc_private->smart_qos_info->leaststressed_clamp_th,
-			(uint32_t)soc_private->smart_qos_info->moststressed_clamp_th);
-
-		rc = of_property_read_u32(of_node, "rt-wr-highstress-indicator-threshold",
-			&value);
-		if (rc) {
-			CAM_ERR(CAM_CPAS, "Invalid highstress indicator threshold rc %d", rc);
-			goto cleanup_clients;
-		}
-
-		if (value > CAM_CPAS_MAX_STRESS_INDICATOR) {
-			CAM_ERR(CAM_UTIL, "Invalid highstress indicator threshold value %d", value);
-			rc = -EINVAL;
-			goto cleanup_clients;
-		} else
-			soc_private->smart_qos_info->highstress_indicator_th = (uint8_t)value;
-
-		rc = of_property_read_u32(of_node, "rt-wr-lowstress-indicator-threshold",
-			&value);
-		if (rc) {
-			CAM_ERR(CAM_CPAS, "Invalid lowstress indicator threshold rc %d", rc);
-			goto cleanup_clients;
-		}
-
-		if (value > CAM_CPAS_MAX_STRESS_INDICATOR) {
-			CAM_ERR(CAM_UTIL, "Invalid lowstress indicator threshold value %d", value);
-			rc = -EINVAL;
-			goto cleanup_clients;
-		} else
-			soc_private->smart_qos_info->lowstress_indicator_th = (uint8_t)value;
-
-		rc = of_property_read_u32(of_node, "rt-wr-bw-ratio-scale-factor",
-			&value);
-		if (rc) {
-			CAM_ERR(CAM_CPAS, "Invalid bw ratio scale factor rc %d", rc);
-			goto cleanup_clients;
-		}
-		soc_private->smart_qos_info->bw_ratio_scale_factor = (uint8_t)value;
-
-		CAM_DBG(CAM_CPAS,
-			"highstress_indicator_th=%u, lowstress_indicator_th=%u, scale factor=%u",
-			(uint32_t)soc_private->smart_qos_info->highstress_indicator_th,
-			(uint32_t)soc_private->smart_qos_info->lowstress_indicator_th,
-			(uint32_t)soc_private->smart_qos_info->bw_ratio_scale_factor);
+			(uint32_t)soc_private->smart_qos_info->rt_wr_priority_max);
 	} else {
 		CAM_DBG(CAM_CPAS, "SmartQoS not enabled, use static settings");
 		soc_private->smart_qos_info = NULL;
 	}
 
 	rc = of_property_read_u32(of_node, "enable-cam-drv", &cam_drv_en_mask_val);
-
-	if (!rc) {
-		if (cam_drv_en_mask_val & CAM_DDR_DRV)
-			soc_private->enable_cam_ddr_drv = true;
-
-		if (cam_drv_en_mask_val & CAM_CLK_DRV) {
-			if (!soc_private->enable_cam_ddr_drv) {
-				CAM_ERR(CAM_CPAS, "DDR DRV needs to be enabled for Clock DRV");
-				rc = -EPERM;
-				goto cleanup_clients;
-			}
-
-			soc_private->enable_cam_clk_drv = true;
-			rc = cam_soc_util_cesta_populate_crm_device();
-			if (rc) {
-				CAM_ERR(CAM_CPAS, "Failed to populate cam cesta crm device rc %d",
-					rc);
-				goto cleanup_clients;
-			}
-		}
-	}
-
-	CAM_DBG(CAM_CPAS, "enable_cam_ddr_drv %d enable_cam_clk_drv %d cam_drv_en_mask_val %d",
-		soc_private->enable_cam_ddr_drv, soc_private->enable_cam_clk_drv,
-		cam_drv_en_mask_val);
+	if (cam_drv_en_mask_val & CAM_DDR_DRV)
+		soc_private->enable_cam_ddr_drv = true;
 
 	rc = cam_cpas_parse_node_tree(cpas_core, of_node, soc_private);
 	if (rc) {
@@ -1861,39 +1362,11 @@ cleanup_clients:
 	return rc;
 }
 
-static int cam_cpas_soc_fill_irq_data(struct cam_hw_info *cpas_hw,
-	struct cam_hw_soc_info *soc_info, void **irq_data)
-{
-	struct cam_cpas_private_soc *soc_private = soc_info->soc_private;
-	int i;
-
-	for (i = 0; i < soc_info->irq_count; i++) {
-		soc_private->irq_data[i].cpas_hw = cpas_hw;
-
-		if (!strcmp(soc_info->irq_name[i], "cpas_camnoc"))
-			soc_private->irq_data[i].camnoc_type = CAM_CAMNOC_HW_COMBINED;
-		else if (!strcmp(soc_info->irq_name[i], "cpas_camnoc_rt"))
-			soc_private->irq_data[i].camnoc_type = CAM_CAMNOC_HW_RT;
-		else if (!strcmp(soc_info->irq_name[i], "cpas_camnoc_nrt"))
-			soc_private->irq_data[i].camnoc_type = CAM_CAMNOC_HW_NRT;
-		else {
-			CAM_ERR(CAM_CPAS, "Unable to identify interrupt name: %s",
-				soc_info->irq_name[i]);
-			return -EINVAL;
-		}
-
-		irq_data[i] = &soc_private->irq_data[i];
-	}
-
-	return 0;
-}
-
 int cam_cpas_soc_init_resources(struct cam_hw_soc_info *soc_info,
 	irq_handler_t irq_handler, struct cam_hw_info *cpas_hw)
 {
 	int rc = 0;
 	struct cam_cpas_private_soc *soc_private;
-	void *irq_data[CAM_SOC_MAX_IRQ_LINES_PER_DEV] = {0};
 
 	rc = cam_soc_util_get_dt_properties(soc_info);
 	if (rc) {
@@ -1901,83 +1374,51 @@ int cam_cpas_soc_init_resources(struct cam_hw_soc_info *soc_info,
 		return rc;
 	}
 
-	if (soc_info->irq_count > 0 && !irq_handler) {
+	if (soc_info->irq_line && !irq_handler) {
 		CAM_ERR(CAM_CPAS, "Invalid IRQ handler");
 		return -EINVAL;
 	}
 
-	soc_info->soc_private = CAM_MEM_ZALLOC(sizeof(struct cam_cpas_private_soc),
+	rc = cam_soc_util_request_platform_resource(soc_info, irq_handler,
+		cpas_hw);
+	if (rc) {
+		CAM_ERR(CAM_CPAS, "failed in request_platform_resource, rc=%d",
+			rc);
+		return rc;
+	}
+
+	soc_info->soc_private = kzalloc(sizeof(struct cam_cpas_private_soc),
 		GFP_KERNEL);
 	if (!soc_info->soc_private) {
-		CAM_ERR(CAM_CPAS, "Failed to allocate soc private");
-		return -ENOMEM;
+		rc = -ENOMEM;
+		goto release_res;
 	}
-	soc_private = (struct cam_cpas_private_soc *)soc_info->soc_private;
 
-	rc = cam_cpas_get_custom_dt_info(cpas_hw, soc_info->pdev, soc_private);
+	rc = cam_cpas_get_custom_dt_info(cpas_hw, soc_info->pdev,
+		soc_info->soc_private);
 	if (rc) {
 		CAM_ERR(CAM_CPAS, "failed in get_custom_info, rc=%d", rc);
 		goto free_soc_private;
 	}
 
-	soc_private->irq_data = CAM_MEM_ZALLOC_ARRAY(soc_info->irq_count,
-					sizeof(struct cam_cpas_soc_irq_data),
-					GFP_KERNEL);
-	if (!soc_private->irq_data) {
-		CAM_ERR(CAM_CPAS, "Failed to allocate irq data");
-		rc = -ENOMEM;
-		goto free_soc_private;
-	}
-
-	rc = cam_cpas_soc_fill_irq_data(cpas_hw, soc_info, &(irq_data[0]));
-	if (rc) {
-		CAM_ERR(CAM_CPAS, "Failed to fill irq data rc=%d", rc);
-		goto free_irq_data;
-	}
-
-	soc_info->is_clk_drv_en = soc_private->enable_cam_clk_drv;
-
-	rc = cam_soc_util_request_platform_resource(soc_info, irq_handler, &(irq_data[0]));
-	if (rc) {
-		CAM_ERR(CAM_CPAS, "failed in request_platform_resource, rc=%d", rc);
-		goto free_irq_data;
-	}
+	soc_private = (struct cam_cpas_private_soc *)soc_info->soc_private;
 
 	rc = cam_soc_util_get_option_clk_by_name(soc_info, CAM_ICP_CLK_NAME,
 		&soc_private->icp_clk_index);
 	if (rc) {
-		CAM_DBG(CAM_CPAS, "ICP option clk get failed with rc %d", rc);
+		CAM_DBG(CAM_CPAS, "Option clk get failed with rc %d", rc);
 		soc_private->icp_clk_index = -1;
 		rc = 0;
 	} else {
-		CAM_DBG(CAM_CPAS, "ICP option clk get success index %d",
-			soc_private->icp_clk_index);
-	}
-
-	if (soc_private->domain_id_info.domain_id_supported) {
-		rc = cam_cpas_get_domain_id_support_clks(soc_info->pdev->dev.of_node,
-			soc_info, soc_private);
-		if (rc)
-			goto release_res;
-	}
-
-	rc = cam_soc_util_get_reset_resource(soc_info);
-	if (rc) {
-		CAM_DBG(CAM_CPAS, "Reset resource get failed rc %d", rc);
-		rc = 0;
+		CAM_DBG(CAM_CPAS, "Option clk get success index %d", soc_private->icp_clk_index);
 	}
 
 	return rc;
 
+free_soc_private:
+	kfree(soc_info->soc_private);
 release_res:
 	cam_soc_util_release_platform_resource(soc_info);
-free_irq_data:
-	CAM_MEM_FREE(soc_private->irq_data);
-free_soc_private:
-	CAM_MEM_FREE(soc_private->llcc_info);
-	CAM_MEM_FREE(soc_private->smart_qos_info);
-	CAM_MEM_FREE(soc_info->soc_private);
-	soc_info->soc_private = NULL;
 	return rc;
 }
 
@@ -1995,22 +1436,15 @@ int cam_cpas_soc_deinit_resources(struct cam_hw_soc_info *soc_info)
 			CAM_ERR(CAM_CPAS, "Error Put optional clk failed rc=%d", rc);
 	}
 
-	CAM_MEM_FREE(soc_private->domain_id_info.domain_id_entries);
-
-	CAM_MEM_FREE(soc_private->domain_id_clks);
+	kfree(soc_private->domain_id_info.domain_id_entries);
 
 	rc = cam_soc_util_release_platform_resource(soc_info);
 	if (rc)
 		CAM_ERR(CAM_CPAS, "release platform failed, rc=%d", rc);
 
-	rc = cam_soc_util_put_reset_resource(soc_info);
-	if (rc)
-		CAM_ERR(CAM_CPAS, "release put reset failed, rc=%d", rc);
-
-	CAM_MEM_FREE(soc_private->irq_data);
-	CAM_MEM_FREE(soc_private->llcc_info);
-	CAM_MEM_FREE(soc_private->smart_qos_info);
-	CAM_MEM_FREE(soc_info->soc_private);
+	kfree(soc_private->llcc_info);
+	kfree(soc_private->smart_qos_info);
+	kfree(soc_info->soc_private);
 	soc_info->soc_private = NULL;
 
 	return rc;
@@ -2019,13 +1453,9 @@ int cam_cpas_soc_deinit_resources(struct cam_hw_soc_info *soc_info)
 int cam_cpas_soc_enable_resources(struct cam_hw_soc_info *soc_info,
 	enum cam_vote_level default_level)
 {
-	struct cam_cpas_private_soc *soc_private = soc_info->soc_private;
 	int rc = 0;
 
-	/* set this everytime in order to support debugfs to disable clk drv between runs */
-	soc_info->is_clk_drv_en = soc_private->enable_cam_clk_drv;
-
-	rc = cam_soc_util_enable_platform_resource(soc_info, CAM_CLK_SW_CLIENT_IDX, true,
+	rc = cam_soc_util_enable_platform_resource(soc_info, true,
 		default_level, true);
 	if (rc)
 		CAM_ERR(CAM_CPAS, "enable platform resource failed, rc=%d", rc);
@@ -2038,7 +1468,7 @@ int cam_cpas_soc_disable_resources(struct cam_hw_soc_info *soc_info,
 {
 	int rc = 0;
 
-	rc = cam_soc_util_disable_platform_resource(soc_info, CAM_CLK_SW_CLIENT_IDX,
+	rc = cam_soc_util_disable_platform_resource(soc_info,
 		disable_clocks, disable_irq);
 	if (rc)
 		CAM_ERR(CAM_CPAS, "disable platform failed, rc=%d", rc);
@@ -2053,177 +1483,6 @@ int cam_cpas_soc_disable_irq(struct cam_hw_soc_info *soc_info)
 	rc = cam_soc_util_irq_disable(soc_info);
 	if (rc)
 		CAM_ERR(CAM_CPAS, "disable irq failed, rc=%d", rc);
-
-	return rc;
-}
-
-int cam_cpas_vmrm_callback_handler(void *cb_data, void *msg, uint32_t size)
-{
-	int rc = 0, i;
-	uint32_t msg_type;
-	struct cam_hw_intf *cpas_hw_intf = NULL;
-	struct cam_hw_info *cpas_hw = NULL;
-	struct cam_hw_soc_info *soc_info = NULL;
-	struct cam_cpas *cpas_core = NULL;
-	struct cam_soc_bus_client *bus_client = NULL;
-	struct cam_vmrm_msg *cpas_msg = NULL;
-	unsigned long cesta_clk_rate_high = 0, cesta_clk_rate_low = 0;
-	int32_t clk_level_high, clk_level_low, clk_lvl, highest_level;
-	bool do_not_set_src_clk;
-	int cesta_client_idx = -1;
-	int64_t applied_rate = 0;
-	struct cam_msg_set_clk_rate *msg_set_clk_rate = NULL;
-	struct cam_msg_set_clk_rate_level *msg_set_clk_rate_level = NULL;
-	struct cam_msg_icc_vote *msg_icc_vote = NULL;
-	char name[CAM_ICC_CLIENT_NAME_MAX];
-	uint64_t ab, ib;
-
-	cpas_hw_intf = (struct cam_hw_intf *)cb_data;
-	cpas_hw = cpas_hw_intf->hw_priv;
-	soc_info = &cpas_hw->soc_info;
-	cpas_core = cpas_hw->core_info;
-
-	cpas_msg = msg;
-	msg_type = cpas_msg->msg_type;
-
-	CAM_DBG(CAM_CPAS, "msg type %d", msg_type);
-
-	switch (msg_type) {
-	case CAM_SOC_ENABLE_RESOURCE:
-		rc = cam_soc_util_enable_platform_resource(soc_info, CAM_CLK_SW_CLIENT_IDX, true,
-			cpas_hw->soc_info.lowest_clk_level, false);
-		if (rc)
-			CAM_ERR(CAM_CPAS, "cpas soc enable resource failed %d", rc);
-		break;
-
-	case CAM_SOC_DISABLE_RESOURCE:
-		rc = cam_soc_util_disable_platform_resource(soc_info, CAM_CLK_SW_CLIENT_IDX,
-			true, false);
-		if (rc)
-			CAM_ERR(CAM_CPAS, "cpas soc disable resource failed %d", rc);
-		break;
-
-	case CAM_CLK_SET_RATE:
-		msg_set_clk_rate = (struct cam_msg_set_clk_rate *)&cpas_msg->data[0];
-		cesta_client_idx = msg_set_clk_rate->cesta_client_idx;
-		cesta_clk_rate_high = msg_set_clk_rate->clk_rate_high;
-		cesta_clk_rate_low = msg_set_clk_rate->clk_rate_low;
-
-		CAM_DBG(CAM_CPAS, "set %s, cesta_client_idx %d rate [%ld %ld] dev_name %s",
-				soc_info->clk_name[soc_info->src_clk_idx], cesta_client_idx,
-				cesta_clk_rate_high, cesta_clk_rate_low, soc_info->dev_name);
-
-		rc = cam_soc_util_set_src_clk_rate(soc_info, cesta_client_idx,
-			cesta_clk_rate_high, cesta_clk_rate_low);
-		if (rc)
-			CAM_ERR(CAM_CPAS, "set %s, cesta_client_idx %d rate [%ld %ld] dev_name %s",
-				soc_info->clk_name[soc_info->src_clk_idx], cesta_client_idx,
-				cesta_clk_rate_high, cesta_clk_rate_low, soc_info->dev_name);
-		break;
-
-	case CAM_CLK_SET_RATE_LEVEL:
-		msg_set_clk_rate_level = (struct cam_msg_set_clk_rate_level *)&cpas_msg->data[0];
-		cesta_client_idx = msg_set_clk_rate_level->cesta_client_idx;
-		clk_level_high = msg_set_clk_rate_level->clk_level_high;
-		clk_level_low = msg_set_clk_rate_level->clk_level_low;
-		cesta_clk_rate_high = msg_set_clk_rate_level->clk_rate;
-		do_not_set_src_clk = msg_set_clk_rate_level->do_not_set_src_clk;
-
-		CAM_DBG(CAM_CPAS,
-			"set %s, cesta_client_idx %d level [%d %d] rate %ld dev_name %s do_not_set_src_clk %d",
-			soc_info->clk_name[soc_info->src_clk_idx], cesta_client_idx,
-			clk_level_high, clk_level_low, cesta_clk_rate_high, soc_info->dev_name);
-
-		if (cesta_clk_rate_high) {
-			rc = cam_soc_util_get_clk_level(soc_info, cesta_clk_rate_high,
-				soc_info->src_clk_idx, &clk_lvl);
-			if (rc) {
-				CAM_ERR(CAM_CPAS,
-					"failed to get clk lvl: %d, src clk idx: %d, hlos clk rate %lld",
-					rc, soc_info->src_clk_idx, cesta_clk_rate_high);
-				return rc;
-			}
-
-			highest_level = max(clk_level_high, clk_lvl);
-			rc = cam_soc_util_get_valid_clk_rate(soc_info, highest_level,
-				&applied_rate);
-			if (rc) {
-				CAM_ERR(CAM_CPAS,
-					"Failed in getting valid clk rate to apply rc: %d", rc);
-				return rc;
-			}
-
-			CAM_DBG(CAM_CPAS,
-				"Highest valid lvl: %d, applying corresponding rate %lld",
-				highest_level, applied_rate);
-			rc = cam_soc_util_set_src_clk_rate(soc_info, CAM_CLK_SW_CLIENT_IDX,
-				applied_rate, 0);
-			if (rc) {
-				CAM_ERR(CAM_CPAS,
-					"Failed in setting camnoc axi clk applied rate:[%lld] rc:%d",
-					applied_rate, rc);
-				return rc;
-			}
-		} else {
-			rc = cam_soc_util_set_clk_rate_level(soc_info, cesta_client_idx,
-				clk_level_high, clk_level_low, do_not_set_src_clk);
-			if (rc) {
-				CAM_ERR(CAM_CPAS,
-					"Failed in scaling clock rate level %d for cpas",
-					clk_level_high);
-				return rc;
-			}
-		}
-		break;
-
-	case CAM_ICC_VOTE:
-		msg_icc_vote = (struct cam_msg_icc_vote *)&cpas_msg->data[0];
-		scnprintf(name, sizeof(name), "%s", msg_icc_vote->name);
-		ab = msg_icc_vote->ab;
-		ib = msg_icc_vote->ib;
-
-		CAM_DBG(CAM_CPAS, "name %s, ab %llu ib %llu", name, ab, ib);
-
-		if (!strcmp(name, cpas_core->ahb_bus_client.common_data.name)) {
-			bus_client = (struct cam_soc_bus_client *)
-				cpas_core->ahb_bus_client.soc_bus_client;
-			goto update_bw;
-		}
-
-		for (i = 0; i < cpas_core->num_axi_ports; i++) {
-			if (!strcmp(name, cpas_core->axi_port[i].bus_client.common_data.name)) {
-				bus_client = (struct cam_soc_bus_client *)
-					cpas_core->axi_port[i].bus_client.soc_bus_client;
-				goto update_bw;
-			}
-		}
-
-		for (i = 0; i < cpas_core->num_camnoc_axi_ports; i++) {
-			if (!strcmp(name,
-				cpas_core->camnoc_axi_port[i].bus_client.common_data.name)) {
-				bus_client = (struct cam_soc_bus_client *)
-					cpas_core->camnoc_axi_port[i].bus_client.soc_bus_client;
-				break;
-			}
-		}
-
-update_bw:
-		if (bus_client == NULL) {
-			CAM_ERR(CAM_CPAS, "Invalid bus client name %s", name);
-			return -EINVAL;
-		}
-
-		rc = cam_soc_bus_client_update_bw(bus_client, ab, ib, CAM_SOC_BUS_PATH_DATA_HLOS);
-		if (rc)
-			CAM_ERR(CAM_CPAS, "bus client %s ab %llu ib %llu update bw failed %d",
-				name, ab, ib, rc);
-		break;
-
-	default:
-		rc = -EINVAL;
-		CAM_ERR(CAM_CPAS, "Invalid msg type:%d", msg_type);
-		break;
-	}
 
 	return rc;
 }

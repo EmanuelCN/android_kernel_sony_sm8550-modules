@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_IFE_CSID_LITE_780_H_
@@ -13,108 +13,106 @@
 #include "cam_irq_controller.h"
 #include "cam_isp_hw_mgr_intf.h"
 
-static const struct cam_ife_csid_irq_desc cam_ife_csid_lite_780_rx_irq_desc[][32] = {
+static const struct cam_ife_csid_irq_desc cam_ife_csid_lite_780_rx_irq_desc[] = {
 	{
-		{
-			.bitmask = BIT(0),
-			.desc = "DL0_EOT",
-		},
-		{
-			.bitmask = BIT(1),
-			.desc = "DL1_EOT",
-		},
-		{
-			.bitmask = BIT(2),
-			.desc = "DL2_EOT",
-		},
-		{
-			.bitmask = BIT(3),
-			.desc = "DL3_EOT",
-		},
-		{
-			.bitmask = BIT(4),
-			.desc = "DL0_SOT",
-		},
-		{
-			.bitmask = BIT(5),
-			.desc = "DL1_SOT",
-		},
-		{
-			.bitmask = BIT(6),
-			.desc = "DL2_SOT",
-		},
-		{
-			.bitmask = BIT(7),
-			.desc = "DL3_SOT",
-		},
-		{
-			.bitmask = BIT(8),
-			.desc = "LONG_PKT",
-		},
-		{
-			.bitmask = BIT(9),
-			.desc = "SHORT_PKT",
-		},
-		{
-			.bitmask = BIT(10),
-			.desc = "CPHY_PKT_HDR",
-		},
-		{
-			.bitmask = BIT(11),
-			.desc = "ERROR_CPHY_EOT_RECEPTION",
-		},
-		{
-			.bitmask = BIT(12),
-			.desc = "ERROR_CPHY_SOT_RECEPTION",
-		},
-		{
-			.bitmask = BIT(13),
-			.desc = "ERROR_CPHY_PH_CRC",
-		},
-		{
-			.bitmask = BIT(14),
-			.desc = "WARNING_ECC",
-		},
-		{
-			.bitmask = BIT(15),
-			.desc = "ERROR_LANE0_FIFO_OVERFLOW",
-		},
-		{
-			.bitmask = BIT(16),
-			.desc = "ERROR_LANE1_FIFO_OVERFLOW",
-		},
-		{
-			.bitmask = BIT(17),
-			.desc = "ERROR_LANE2_FIFO_OVERFLOW",
-		},
-		{
-			.bitmask = BIT(18),
-			.desc = "ERROR_LANE3_FIFO_OVERFLOW",
-		},
-		{
-			.bitmask = BIT(19),
-			.desc = "ERROR_CRC",
-		},
-		{
-			.bitmask = BIT(20),
-			.desc = "ERROR_ECC",
-		},
-		{
-			.bitmask = BIT(21),
-			.desc = "ERROR_MMAPPED_VC_DT",
-		},
-		{
-			.bitmask = BIT(22),
-			.desc = "ERROR_UNMAPPED_VC_DT",
-		},
-		{
-			.bitmask = BIT(23),
-			.desc = "ERROR_STREAM_UNDERFLOW",
-		},
-		{
-			.bitmask = BIT(24),
-			.desc = "ERROR_UNBOUNDED_FRAME",
-		},
+		.bitmask = BIT(0),
+		.desc = "DL0_EOT",
+	},
+	{
+		.bitmask = BIT(1),
+		.desc = "DL1_EOT",
+	},
+	{
+		.bitmask = BIT(2),
+		.desc = "DL2_EOT",
+	},
+	{
+		.bitmask = BIT(3),
+		.desc = "DL3_EOT",
+	},
+	{
+		.bitmask = BIT(4),
+		.desc = "DL0_SOT",
+	},
+	{
+		.bitmask = BIT(5),
+		.desc = "DL1_SOT",
+	},
+	{
+		.bitmask = BIT(6),
+		.desc = "DL2_SOT",
+	},
+	{
+		.bitmask = BIT(7),
+		.desc = "DL3_SOT",
+	},
+	{
+		.bitmask = BIT(8),
+		.desc = "LONG_PKT",
+	},
+	{
+		.bitmask = BIT(9),
+		.desc = "SHORT_PKT",
+	},
+	{
+		.bitmask = BIT(10),
+		.desc = "CPHY_PKT_HDR",
+	},
+	{
+		.bitmask = BIT(11),
+		.desc = "ERROR_CPHY_EOT_RECEPTION",
+	},
+	{
+		.bitmask = BIT(12),
+		.desc = "ERROR_CPHY_SOT_RECEPTION",
+	},
+	{
+		.bitmask = BIT(13),
+		.desc = "ERROR_CPHY_PH_CRC",
+	},
+	{
+		.bitmask = BIT(14),
+		.desc = "WARNING_ECC",
+	},
+	{
+		.bitmask = BIT(15),
+		.desc = "ERROR_LANE0_FIFO_OVERFLOW",
+	},
+	{
+		.bitmask = BIT(16),
+		.desc = "ERROR_LANE1_FIFO_OVERFLOW",
+	},
+	{
+		.bitmask = BIT(17),
+		.desc = "ERROR_LANE2_FIFO_OVERFLOW",
+	},
+	{
+		.bitmask = BIT(18),
+		.desc = "ERROR_LANE3_FIFO_OVERFLOW",
+	},
+	{
+		.bitmask = BIT(19),
+		.desc = "ERROR_CRC",
+	},
+	{
+		.bitmask = BIT(20),
+		.desc = "ERROR_ECC",
+	},
+	{
+		.bitmask = BIT(21),
+		.desc = "ERROR_MMAPPED_VC_DT",
+	},
+	{
+		.bitmask = BIT(22),
+		.desc = "ERROR_UNMAPPED_VC_DT",
+	},
+	{
+		.bitmask = BIT(23),
+		.desc = "ERROR_STREAM_UNDERFLOW",
+	},
+	{
+		.bitmask = BIT(24),
+		.desc = "ERROR_UNBOUNDED_FRAME",
 	},
 };
 
@@ -182,7 +180,7 @@ static const struct cam_ife_csid_irq_desc cam_ife_csid_lite_780_path_irq_desc[] 
 	{
 		.bitmask = BIT(14),
 		.err_type = CAM_ISP_HW_ERROR_CSID_FRAME_SIZE,
-		.desc = "ERROR_LINE_COUNT",
+		.desc = "ERROR_PIX_COUNT",
 		.err_handler = cam_ife_csid_ver2_print_format_measure_info,
 	},
 	{
@@ -249,41 +247,32 @@ static const struct cam_ife_csid_irq_desc cam_ife_csid_lite_780_path_irq_desc[] 
 	},
 };
 
-static const struct cam_ife_csid_top_irq_desc cam_ife_csid_lite_780_top_irq_desc[][32] = {
+static const struct cam_ife_csid_top_irq_desc cam_ife_csid_lite_780_top_irq_desc[] = {
 	{
-		{
-			.bitmask  = BIT(1),
-			.err_type = CAM_ISP_HW_ERROR_CSID_SENSOR_SWITCH_ERROR,
-			.err_name = "FATAL_SENSOR_SWITCHING_IRQ",
-			.desc = "Fatal Error duirng dynamically switching between 2 sensors",
-		},
-		{
-			.bitmask  = BIT(18),
-			.err_type = CAM_ISP_HW_ERROR_RECOVERY_OVERFLOW,
-			.err_name = "ERROR_NO_VOTE_DN",
-			.desc = "vote_up is asserted before IDLE is encountered in a frame",
-		},
-		{
-			.bitmask  = BIT(19),
-			.err_type = CAM_ISP_HW_ERROR_RECOVERY_OVERFLOW,
-			.err_name = "ERROR_VOTE_UP_LATE",
-			.desc = "vote_up is asserted at the same time as an SOF",
-		},
-		{
-			.bitmask  = BIT(20),
-			.err_type = CAM_ISP_HW_ERROR_CSID_OUTPUT_FIFO_OVERFLOW,
-			.err_name = "ERROR_RDI_LINE_BUFFER_CONFLICT",
-			.desc = "Two or more RDIs programmed to access the shared line buffer",
-			.err_handler = cam_ife_csid_hw_ver2_rdi_line_buffer_conflict_handler,
-		},
+		.bitmask  = BIT(1),
+		.err_type = CAM_ISP_HW_ERROR_CSID_SENSOR_SWITCH_ERROR,
+		.err_name = "FATAL_SENSOR_SWITCHING_IRQ",
+		.desc = "Fatal Error duirng dynamically switching between 2 sensors",
 	},
-};
-
-static const uint32_t cam_ife_csid_lite_780_num_top_irq_desc[] = {
-	ARRAY_SIZE(cam_ife_csid_lite_780_top_irq_desc[0]),
-};
-static const uint32_t cam_ife_csid_lite_780_num_rx_irq_desc[] = {
-	ARRAY_SIZE(cam_ife_csid_lite_780_rx_irq_desc[0]),
+	{
+		.bitmask  = BIT(18),
+		.err_type = CAM_ISP_HW_ERROR_RECOVERY_OVERFLOW,
+		.err_name = "ERROR_NO_VOTE_DN",
+		.desc = "vote_up is asserted before IDLE is encountered in a frame",
+	},
+	{
+		.bitmask  = BIT(19),
+		.err_type = CAM_ISP_HW_ERROR_RECOVERY_OVERFLOW,
+		.err_name = "ERROR_VOTE_UP_LATE",
+		.desc = "vote_up is asserted at the same time as an SOF",
+	},
+	{
+		.bitmask  = BIT(20),
+		.err_type = CAM_ISP_HW_ERROR_CSID_OUTPUT_FIFO_OVERFLOW,
+		.err_name = "ERROR_RDI_LINE_BUFFER_CONFLICT",
+		.desc = "Two or more RDIs programmed to access the shared line buffer",
+		.err_handler = cam_ife_csid_hw_ver2_rdi_line_buffer_conflict_handler,
+	},
 };
 
 static struct cam_irq_register_set cam_ife_csid_lite_780_irq_reg_set[9] = {
@@ -407,10 +396,10 @@ static struct cam_ife_csid_ver2_common_reg_info
 	.rup_aup_cmd_addr                             = 0x18,
 	.offline_cmd_addr                             = 0x1C,
 	.shdr_master_slave_cfg_addr                   = 0x20,
-	.top_irq_status_addr                          = {0x7C,},
-	.top_irq_mask_addr                            = {0x80,},
-	.top_irq_clear_addr                           = {0x84,},
-	.top_irq_set_addr                             = {0x88,},
+	.top_irq_status_addr                          = 0x7C,
+	.top_irq_mask_addr                            = 0x80,
+	.top_irq_clear_addr                           = 0x84,
+	.top_irq_set_addr                             = 0x88,
 	.buf_done_irq_status_addr                     = 0x8C,
 	.buf_done_irq_mask_addr                       = 0x90,
 	.buf_done_irq_clear_addr                      = 0x94,
@@ -438,16 +427,12 @@ static struct cam_ife_csid_ver2_common_reg_info
 	.frame_id_decode_en_shift_val                 = 1,
 	.multi_vcdt_vc1_shift_val                     = 2,
 	.multi_vcdt_dt1_shift_val                     = 7,
-	.multi_vcdt_ts_combo_en_shift_val             = 13,
 	.multi_vcdt_en_shift_val                      = 0,
 	.timestamp_stb_sel_shift_val                  = 8,
 	.vfr_en_shift_val                             = 0,
 	.early_eof_supported                          = 1,
 	.vfr_supported                                = 1,
-	.mup_shift_val                                = 28,
 	.multi_vcdt_supported                         = 1,
-	.ts_comb_vcdt_en                              = true,
-	.ts_comb_vcdt_mask                            = 3,
 	.frame_id_dec_supported                       = 1,
 	.measure_en_hbi_vbi_cnt_mask                  = 0xc,
 	.measure_pixel_line_en_mask                   = 0x3,
@@ -468,29 +453,22 @@ static struct cam_ife_csid_ver2_common_reg_info
 	.rst_cmd_irq_ctrl_only_val                    = 0x4,
 	.timestamp_strobe_val                         = 0x2,
 	.global_reset                                 = 1,
-	.aup_rup_supported                            = 1,
+	.rup_supported                                = 1,
 	.only_master_rup                              = 1,
-	.format_measure_height_mask_val               = 0xFFFF,
-	.format_measure_height_shift_val              = 0x10,
-	.format_measure_width_mask_val                = 0xFFFF,
-	.format_measure_width_shift_val               = 0x0,
-	.top_reset_irq_mask = {
-		0x1,
-	},
+	.top_reset_irq_mask                           = 0x1,
 	.top_buf_done_irq_mask                        = 0x2000,
 	.decode_format_payload_only                   = 0xF,
 	.phy_sel_base_idx                             = 1,
 	.timestamp_enabled_in_cfg0                    = true,
 	.camif_irq_support                            = true,
-	.epoch_factor                                 = 50,
 };
 
-static struct cam_ife_csid_ver2_csi2_rx_reg_info
+static struct cam_ife_csid_csi2_rx_reg_info
 	cam_ife_csid_lite_780_csi2_reg_info = {
-		.irq_status_addr                      = {0x9C,},
-		.irq_mask_addr                        = {0xA0,},
-		.irq_clear_addr                       = {0xA4,},
-		.irq_set_addr                         = {0xA8,},
+		.irq_status_addr                      = 0x9C,
+		.irq_mask_addr                        = 0xA0,
+		.irq_clear_addr                       = 0xA4,
+		.irq_set_addr                         = 0xA8,
 		/*CSI2 rx control */
 		.cfg0_addr                            = 0x200,
 		.cfg1_addr                            = 0x204,
@@ -559,10 +537,10 @@ static struct cam_ife_csid_ver2_csi2_rx_reg_info
 		.short_pkt_strobe_rst_shift           = 1,
 		.cphy_pkt_strobe_rst_shift            = 2,
 		.unmapped_pkt_strobe_rst_shift        = 3,
-		.top_irq_mask                         = {0x4,},
-		.fatal_err_mask                       = {0x19FA800,},
-		.part_fatal_err_mask                  = {0x0001000,},
-		.non_fatal_err_mask                   = {0x0200000,},
+		.fatal_err_mask                       = 0x19FA800,
+		.part_fatal_err_mask                  = 0x0001000,
+		.non_fatal_err_mask                   = 0x0200000,
+		.top_irq_mask                         = 0x4,
 };
 
 static struct cam_ife_csid_ver2_path_reg_info
@@ -649,15 +627,15 @@ static struct cam_ife_csid_ver2_path_reg_info
 		.overflow_ctrl_mode_val               = 0x8,
 		.min_hbi_shift_val                    = 4,
 		.start_master_sel_shift_val           = 4,
-		.fatal_err_mask                       = 0x20186001,
-		.non_fatal_err_mask                   = 0x12000006,
+		.fatal_err_mask                       = 0x7,
+		.non_fatal_err_mask                   = 0x10080000,
 		.sof_irq_mask                         = 0x10,
 		.rup_irq_mask                         = 0x800000,
 		.epoch0_irq_mask                      = 0x200000,
 		.epoch1_irq_mask                      = 0x400000,
 		.eof_irq_mask                         = 0x8,
 		.rup_aup_mask                         = 0x10001,
-		.top_irq_mask                         = {0x10,},
+		.top_irq_mask                         = 0x10,
 };
 
 static struct cam_ife_csid_ver2_path_reg_info
@@ -740,18 +718,16 @@ static struct cam_ife_csid_ver2_path_reg_info
 		.format_measure_en_shift_val         = 3,
 		.timestamp_en_shift_val              = 6,
 		.debug_byte_cntr_rst_shift_val       = 2,
-		.sof_retiming_dis_shift              = 5,
 		.ccif_violation_en                   = 1,
-		.fatal_err_mask                      = 0x20186001,
-		.non_fatal_err_mask                  = 0x12000004,
-		.sof_irq_mask                        = 0x10,
-		.rup_irq_mask                        = 0x800000,
-		.epoch0_irq_mask                     = 0x200000,
-		.epoch1_irq_mask                     = 0x400000,
-		.eof_irq_mask                        = 0x8,
+		.fatal_err_mask                      = 0x5,
+		.non_fatal_err_mask                  = 0x10080000,
+		.sof_irq_mask                         = 0x10,
+		.rup_irq_mask                         = 0x800000,
+		.epoch0_irq_mask                      = 0x200000,
+		.epoch1_irq_mask                      = 0x400000,
+		.eof_irq_mask                         = 0x8,
 		.rup_aup_mask                        = 0x100010,
-		.top_irq_mask                        = {0x100,},
-		.epoch0_shift_val                    = 16,
+		.top_irq_mask                        = 0x100,
 };
 
 static struct cam_ife_csid_ver2_path_reg_info
@@ -835,16 +811,15 @@ static struct cam_ife_csid_ver2_path_reg_info
 		.timestamp_en_shift_val              = 6,
 		.debug_byte_cntr_rst_shift_val       = 2,
 		.ccif_violation_en                   = 1,
-		.fatal_err_mask                      = 0x20186001,
-		.non_fatal_err_mask                  = 0x12000004,
-		.sof_irq_mask                        = 0x10,
-		.rup_irq_mask                        = 0x800000,
-		.epoch0_irq_mask                     = 0x200000,
-		.epoch1_irq_mask                     = 0x400000,
-		.eof_irq_mask                        = 0x8,
+		.fatal_err_mask                      = 0x5,
+		.non_fatal_err_mask                  = 0x10080000,
+		.sof_irq_mask                         = 0x10,
+		.rup_irq_mask                         = 0x800000,
+		.epoch0_irq_mask                      = 0x200000,
+		.epoch1_irq_mask                      = 0x400000,
+		.eof_irq_mask                         = 0x8,
 		.rup_aup_mask                        = 0x200020,
-		.top_irq_mask                        = {0x200,},
-		.epoch0_shift_val                    = 16,
+		.top_irq_mask                        = 0x200,
 };
 
 static struct cam_ife_csid_ver2_path_reg_info
@@ -928,16 +903,15 @@ static struct cam_ife_csid_ver2_path_reg_info
 		.timestamp_en_shift_val              = 6,
 		.debug_byte_cntr_rst_shift_val       = 2,
 		.ccif_violation_en                   = 1,
-		.fatal_err_mask                      = 0x20186001,
-		.non_fatal_err_mask                  = 0x12000004,
-		.sof_irq_mask                        = 0x10,
-		.rup_irq_mask                        = 0x800000,
-		.epoch0_irq_mask                     = 0x200000,
-		.epoch1_irq_mask                     = 0x400000,
-		.eof_irq_mask                        = 0x8,
+		.fatal_err_mask                      = 0x5,
+		.non_fatal_err_mask                  = 0x10080000,
+		.sof_irq_mask                         = 0x10,
+		.rup_irq_mask                         = 0x800000,
+		.epoch0_irq_mask                      = 0x200000,
+		.epoch1_irq_mask                      = 0x400000,
+		.eof_irq_mask                         = 0x8,
 		.rup_aup_mask                        = 0x400040,
-		.top_irq_mask                        = {0x400,},
-		.epoch0_shift_val                    = 16,
+		.top_irq_mask                        = 0x400,
 };
 
 static struct cam_ife_csid_ver2_path_reg_info
@@ -1021,88 +995,16 @@ static struct cam_ife_csid_ver2_path_reg_info
 		.timestamp_en_shift_val              = 6,
 		.debug_byte_cntr_rst_shift_val       = 2,
 		.ccif_violation_en                   = 1,
-		.fatal_err_mask                      = 0x20186001,
-		.non_fatal_err_mask                  = 0x12000004,
-		.sof_irq_mask                        = 0x10,
-		.rup_irq_mask                        = 0x800000,
-		.epoch0_irq_mask                     = 0x200000,
-		.epoch1_irq_mask                     = 0x400000,
-		.eof_irq_mask                        = 0x8,
+		.fatal_err_mask                      = 0x5,
+		.non_fatal_err_mask                  = 0x10080000,
+		.sof_irq_mask                         = 0x10,
+		.rup_irq_mask                         = 0x800000,
+		.epoch0_irq_mask                      = 0x200000,
+		.epoch1_irq_mask                      = 0x400000,
+		.eof_irq_mask                         = 0x8,
 		.rup_aup_mask                        = 0x800080,
-		.top_irq_mask                        = {0x800,},
-		.epoch0_shift_val                    = 16,
+		.top_irq_mask                        = 0x800,
 };
-
-static struct cam_ife_csid_rx_debug_mask cam_ife_csid_lite_780_rx_debug_mask = {
-
-	.evt_bitmap = {
-		BIT_ULL(CAM_IFE_CSID_RX_DL0_EOT_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_DL1_EOT_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_DL2_EOT_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_DL3_EOT_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_DL0_SOT_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_DL1_SOT_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_DL2_SOT_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_DL3_SOT_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_LONG_PKT_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_SHORT_PKT_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_CPHY_PKT_HDR_CAPTURED) |
-			BIT_ULL(CAM_IFE_CSID_RX_CPHY_EOT_RECEPTION) |
-			BIT_ULL(CAM_IFE_CSID_RX_CPHY_SOT_RECEPTION) |
-			BIT_ULL(CAM_IFE_CSID_RX_ERROR_CPHY_PH_CRC) |
-			BIT_ULL(CAM_IFE_CSID_RX_WARNING_ECC) |
-			BIT_ULL(CAM_IFE_CSID_RX_LANE0_FIFO_OVERFLOW) |
-			BIT_ULL(CAM_IFE_CSID_RX_LANE1_FIFO_OVERFLOW) |
-			BIT_ULL(CAM_IFE_CSID_RX_LANE2_FIFO_OVERFLOW) |
-			BIT_ULL(CAM_IFE_CSID_RX_LANE3_FIFO_OVERFLOW) |
-			BIT_ULL(CAM_IFE_CSID_RX_ERROR_CRC) |
-			BIT_ULL(CAM_IFE_CSID_RX_ERROR_ECC) |
-			BIT_ULL(CAM_IFE_CSID_RX_MMAPPED_VC_DT) |
-			BIT_ULL(CAM_IFE_CSID_RX_UNMAPPED_VC_DT) |
-			BIT_ULL(CAM_IFE_CSID_RX_STREAM_UNDERFLOW) |
-			BIT_ULL(CAM_IFE_CSID_RX_UNBOUNDED_FRAME),
-	},
-
-	.bit_pos[CAM_IFE_CSID_RX_DL0_EOT_CAPTURED] = 0,
-	.bit_pos[CAM_IFE_CSID_RX_DL1_EOT_CAPTURED] = 1,
-	.bit_pos[CAM_IFE_CSID_RX_DL2_EOT_CAPTURED] = 2,
-	.bit_pos[CAM_IFE_CSID_RX_DL3_EOT_CAPTURED] = 3,
-	.bit_pos[CAM_IFE_CSID_RX_DL0_SOT_CAPTURED] = 4,
-	.bit_pos[CAM_IFE_CSID_RX_DL1_SOT_CAPTURED] = 5,
-	.bit_pos[CAM_IFE_CSID_RX_DL2_SOT_CAPTURED] = 6,
-	.bit_pos[CAM_IFE_CSID_RX_DL3_SOT_CAPTURED] = 7,
-	.bit_pos[CAM_IFE_CSID_RX_LONG_PKT_CAPTURED] = 8,
-	.bit_pos[CAM_IFE_CSID_RX_SHORT_PKT_CAPTURED] = 9,
-	.bit_pos[CAM_IFE_CSID_RX_CPHY_PKT_HDR_CAPTURED] = 10,
-	.bit_pos[CAM_IFE_CSID_RX_CPHY_EOT_RECEPTION] = 11,
-	.bit_pos[CAM_IFE_CSID_RX_CPHY_SOT_RECEPTION] = 12,
-	.bit_pos[CAM_IFE_CSID_RX_ERROR_CPHY_PH_CRC] = 13,
-	.bit_pos[CAM_IFE_CSID_RX_WARNING_ECC] = 14,
-	.bit_pos[CAM_IFE_CSID_RX_LANE0_FIFO_OVERFLOW] = 15,
-	.bit_pos[CAM_IFE_CSID_RX_LANE1_FIFO_OVERFLOW] = 16,
-	.bit_pos[CAM_IFE_CSID_RX_LANE2_FIFO_OVERFLOW] = 17,
-	.bit_pos[CAM_IFE_CSID_RX_LANE3_FIFO_OVERFLOW] = 18,
-	.bit_pos[CAM_IFE_CSID_RX_ERROR_CRC] = 19,
-	.bit_pos[CAM_IFE_CSID_RX_ERROR_ECC] = 20,
-	.bit_pos[CAM_IFE_CSID_RX_MMAPPED_VC_DT] = 21,
-	.bit_pos[CAM_IFE_CSID_RX_UNMAPPED_VC_DT] = 22,
-	.bit_pos[CAM_IFE_CSID_RX_STREAM_UNDERFLOW] = 23,
-	.bit_pos[CAM_IFE_CSID_RX_UNBOUNDED_FRAME] = 24,
-};
-
-static struct cam_ife_csid_top_debug_mask cam_ife_csid_lite_780_top_debug_mask = {
-
-	.evt_bitmap = {
-		BIT_ULL(CAM_IFE_CSID_TOP_INFO_VOTE_UP) |
-			BIT_ULL(CAM_IFE_CSID_TOP_INFO_VOTE_DN) |
-			BIT_ULL(CAM_IFE_CSID_TOP_ERR_NO_VOTE_DN),
-	},
-
-	.bit_pos[CAM_IFE_CSID_TOP_INFO_VOTE_UP] = 16,
-	.bit_pos[CAM_IFE_CSID_TOP_INFO_VOTE_DN] = 17,
-	.bit_pos[CAM_IFE_CSID_TOP_ERR_NO_VOTE_DN] = 18,
-};
-
 
 static struct cam_ife_csid_ver2_reg_info cam_ife_csid_lite_780_reg_info = {
 	.top_irq_reg_info      = &cam_ife_csid_lite_780_top_irq_reg_info,
@@ -1126,15 +1028,9 @@ static struct cam_ife_csid_ver2_reg_info cam_ife_csid_lite_780_reg_info = {
 	.path_reg[CAM_IFE_PIX_PATH_RES_RDI_2] = &cam_ife_csid_lite_780_rdi_2_reg_info,
 	.path_reg[CAM_IFE_PIX_PATH_RES_RDI_3] = &cam_ife_csid_lite_780_rdi_3_reg_info,
 	.need_top_cfg = 0,
-	.top_irq_desc       = &cam_ife_csid_lite_780_top_irq_desc,
-	.rx_irq_desc        = &cam_ife_csid_lite_780_rx_irq_desc,
+	.rx_irq_desc        = cam_ife_csid_lite_780_rx_irq_desc,
 	.path_irq_desc      = cam_ife_csid_lite_780_path_irq_desc,
-	.num_top_err_irqs   = cam_ife_csid_lite_780_num_top_irq_desc,
-	.num_rx_err_irqs    = cam_ife_csid_lite_780_num_rx_irq_desc,
-	.num_path_err_irqs  = ARRAY_SIZE(cam_ife_csid_lite_780_path_irq_desc),
-	.top_debug_mask     = &cam_ife_csid_lite_780_top_debug_mask,
-	.rx_debug_mask      = &cam_ife_csid_lite_780_rx_debug_mask,
-	.num_top_regs       = 1,
-	.num_rx_regs        = 1,
+	.top_irq_desc       = cam_ife_csid_lite_780_top_irq_desc,
+	.num_top_err_irqs   = ARRAY_SIZE(cam_ife_csid_lite_780_top_irq_desc),
 };
 #endif /* _CAM_IFE_CSID_LITE_780_H_ */

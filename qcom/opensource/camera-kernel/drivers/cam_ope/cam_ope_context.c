@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/debugfs.h>
@@ -64,11 +64,11 @@ static int cam_ope_context_dump_active_request(void *data, void *args)
 }
 
 static int __cam_ope_acquire_dev_in_available(struct cam_context *ctx,
-	struct cam_acquire_dev_cmd_unified *args)
+	struct cam_acquire_dev_cmd *cmd)
 {
 	int rc;
 
-	rc = cam_context_acquire_dev_to_hw(ctx, args);
+	rc = cam_context_acquire_dev_to_hw(ctx, cmd);
 	if (!rc) {
 		ctx->state = CAM_CTX_ACQUIRED;
 		trace_cam_context_state("OPE", ctx);
@@ -109,12 +109,8 @@ static int __cam_ope_flush_dev_in_ready(struct cam_context *ctx,
 	struct cam_flush_dev_cmd *cmd)
 {
 	int rc;
-	struct cam_context_utils_flush_args flush_args;
 
-	flush_args.cmd = cmd;
-	flush_args.flush_active_req = false;
-
-	rc = cam_context_flush_dev_to_hw(ctx, &flush_args);
+	rc = cam_context_flush_dev_to_hw(ctx, cmd);
 	if (rc)
 		CAM_ERR(CAM_OPE, "Failed to flush device");
 

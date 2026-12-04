@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/mutex.h>
@@ -112,8 +112,7 @@ static void cam_cre_free_io_config(struct cam_cre_request *req)
 	for (i = 0; i < CRE_MAX_BATCH_SIZE; i++) {
 		for (j = 0; j < CRE_MAX_IO_BUFS; j++) {
 			if (req->io_buf[i][j]) {
-				CAM_MEM_ZFREE(req->io_buf[i][j],
-					sizeof(struct cre_io_buf));
+				cam_free_clear(req->io_buf[i][j]);
 				req->io_buf[i][j] = NULL;
 			}
 		}
@@ -122,7 +121,7 @@ static void cam_cre_free_io_config(struct cam_cre_request *req)
 
 static int cam_cre_mgr_process_cmd_io_buf_req(struct cam_cre_hw_mgr *hw_mgr,
 	struct cam_packet *packet, struct cam_cre_ctx *ctx_data,
-	uint32_t req_idx, struct list_head *buf_tracker)
+	uint32_t req_idx)
 {
 	int rc = 0;
 	int i, j, k;
@@ -145,7 +144,7 @@ static int cam_cre_mgr_process_cmd_io_buf_req(struct cam_cre_hw_mgr *hw_mgr,
 		return -EINVAL;
 	}
 
-	io_cfg_ptr = (struct cam_buf_io_cfg *)((uint32_t *)&packet->payload_flex +
+	io_cfg_ptr = (struct cam_buf_io_cfg *)((uint32_t *)&packet->payload +
 			packet->io_configs_offset / 4);
 
 	cre_request = ctx_data->req_list[req_idx];
@@ -162,7 +161,7 @@ static int cam_cre_mgr_process_cmd_io_buf_req(struct cam_cre_hw_mgr *hw_mgr,
 			}
 
 			cre_request->io_buf[i][j] =
-				CAM_MEM_ZALLOC(sizeof(struct cre_io_buf), GFP_KERNEL);
+				kzalloc(sizeof(struct cre_io_buf), GFP_KERNEL);
 			if (!cre_request->io_buf[i][j]) {
 				CAM_ERR(CAM_CRE,
 					"IO config allocation failure");
@@ -198,17 +197,16 @@ static int cam_cre_mgr_process_cmd_io_buf_req(struct cam_cre_hw_mgr *hw_mgr,
 			for (k = 0; k < io_buf->num_planes; k++) {
 				is_secure = cam_mem_is_secure_buf(
 					io_cfg_ptr[j].mem_handle[k]);
-
 				if (is_secure)
 					rc = cam_mem_get_io_buf(
 						io_cfg_ptr[j].mem_handle[k],
 						hw_mgr->iommu_sec_hdl,
-						&iova_addr, &len, NULL, buf_tracker);
+						&iova_addr, &len, NULL);
 				else
 					rc = cam_mem_get_io_buf(
 						io_cfg_ptr[j].mem_handle[k],
 						hw_mgr->iommu_hdl,
-						&iova_addr, &len, NULL, buf_tracker);
+						&iova_addr, &len, NULL);
 
 				if (rc) {
 					CAM_ERR(CAM_CRE, "get buf failed: %d",
@@ -229,9 +227,17 @@ static int cam_cre_mgr_process_cmd_io_buf_req(struct cam_cre_hw_mgr *hw_mgr,
 
 				/* Width for WE has to be updated in number of pixels */
 				if (acq_io_buf->direction == CAM_BUF_OUTPUT) {
-					/* PLAIN 128/8 = 16 Bytes per pixel */
-					plane_info->width =
-						io_cfg_ptr[j].planes[k].plane_stride/16;
+					if (plane_info->format == CAM_FORMAT_PLAIN16_10) {
+						plane_info->width =
+							io_cfg_ptr[j].planes[k].plane_stride/2;
+					} else if (plane_info->format == CAM_FORMAT_PLAIN128) {
+						/* PLAIN 128/8 = 16 Bytes per pixel */
+						plane_info->width =
+							io_cfg_ptr[j].planes[k].plane_stride/16;
+					} else {
+						plane_info->width =
+							io_cfg_ptr[j].planes[k].width;
+					}
 				} else {
 					/* FE width should be in bytes */
 					plane_info->width     =
@@ -406,7 +412,7 @@ static int cam_cre_mgr_remove_bw(struct cam_cre_hw_mgr *hw_mgr, int ctx_id)
 		path_index =
 		ctx_data->clk_info.axi_path[i].path_data_type -
 			CAM_AXI_PATH_DATA_CRE_START_OFFSET;
-		if (path_index < 0 || path_index >= CAM_CRE_MAX_PER_PATH_VOTES) {
+		if (path_index >= CAM_CRE_MAX_PER_PATH_VOTES) {
 			CAM_WARN(CAM_CRE,
 				"Invalid path %d, start offset=%d, max=%d",
 				ctx_data->clk_info.axi_path[i].path_data_type,
@@ -421,10 +427,6 @@ static int cam_cre_mgr_remove_bw(struct cam_cre_hw_mgr *hw_mgr, int ctx_id)
 			ctx_data->clk_info.axi_path[i].mnoc_ab_bw;
 		hw_mgr_clk_info->axi_path[path_index].mnoc_ib_bw -=
 			ctx_data->clk_info.axi_path[i].mnoc_ib_bw;
-		hw_mgr_clk_info->axi_path[path_index].ddr_ab_bw -=
-			ctx_data->clk_info.axi_path[i].ddr_ab_bw;
-		hw_mgr_clk_info->axi_path[path_index].ddr_ib_bw -=
-			ctx_data->clk_info.axi_path[i].ddr_ib_bw;
 	}
 
 	rc = cam_cre_update_cpas_vote(hw_mgr, ctx_data);
@@ -478,7 +480,7 @@ static bool cam_cre_update_bw_v2(struct cam_cre_hw_mgr *hw_mgr,
 		ctx_data->clk_info.axi_path[i].path_data_type -
 			CAM_AXI_PATH_DATA_CRE_START_OFFSET;
 
-		if (path_index < 0 || path_index >= CAM_CRE_MAX_PER_PATH_VOTES) {
+		if (path_index >= CAM_CRE_MAX_PER_PATH_VOTES) {
 			CAM_WARN(CAM_CRE,
 				"Invalid path %d, start offset=%d, max=%d",
 				ctx_data->clk_info.axi_path[i].path_data_type,
@@ -493,10 +495,6 @@ static bool cam_cre_update_bw_v2(struct cam_cre_hw_mgr *hw_mgr,
 			ctx_data->clk_info.axi_path[i].mnoc_ab_bw;
 		hw_mgr_clk_info->axi_path[path_index].mnoc_ib_bw -=
 			ctx_data->clk_info.axi_path[i].mnoc_ib_bw;
-		hw_mgr_clk_info->axi_path[path_index].ddr_ab_bw -=
-			ctx_data->clk_info.axi_path[i].ddr_ab_bw;
-		hw_mgr_clk_info->axi_path[path_index].ddr_ib_bw -=
-			ctx_data->clk_info.axi_path[i].ddr_ib_bw;
 	}
 
 	ctx_data->clk_info.num_paths =
@@ -515,7 +513,7 @@ static bool cam_cre_update_bw_v2(struct cam_cre_hw_mgr *hw_mgr,
 		ctx_data->clk_info.axi_path[i].path_data_type -
 			CAM_AXI_PATH_DATA_CRE_START_OFFSET;
 
-		if (path_index < 0 || path_index >= CAM_CRE_MAX_PER_PATH_VOTES) {
+		if (path_index >= CAM_CRE_MAX_PER_PATH_VOTES) {
 			CAM_WARN(CAM_CRE,
 				"Invalid path %d, start offset=%d, max=%d",
 				ctx_data->clk_info.axi_path[i].path_data_type,
@@ -534,10 +532,6 @@ static bool cam_cre_update_bw_v2(struct cam_cre_hw_mgr *hw_mgr,
 			ctx_data->clk_info.axi_path[i].mnoc_ab_bw;
 		hw_mgr_clk_info->axi_path[path_index].mnoc_ib_bw +=
 			ctx_data->clk_info.axi_path[i].mnoc_ib_bw;
-		hw_mgr_clk_info->axi_path[path_index].ddr_ab_bw +=
-			ctx_data->clk_info.axi_path[i].ddr_ab_bw;
-		hw_mgr_clk_info->axi_path[path_index].ddr_ib_bw +=
-			ctx_data->clk_info.axi_path[i].ddr_ib_bw;
 		CAM_DBG(CAM_CRE,
 			"Consolidate Path Vote : Dev[%s] i[%d] path_idx[%d] : [%s %s] [%lld %lld]",
 			ctx_data->cre_acquire.dev_name,
@@ -608,7 +602,7 @@ static int cam_cre_mgr_handle_config_err(
 	req_idx = cre_req->req_idx;
 	cre_req->request_id = 0;
 	cam_cre_free_io_config(ctx_data->req_list[req_idx]);
-	CAM_MEM_ZFREE(ctx_data->req_list[req_idx], sizeof(struct cam_cre_request));
+	cam_free_clear(ctx_data->req_list[req_idx]);
 	ctx_data->req_list[req_idx] = NULL;
 	clear_bit(req_idx, ctx_data->bitmap);
 	return 0;
@@ -783,45 +777,51 @@ static int cam_cre_mgr_process_cmd(void *priv, void *data)
 	task_data = (struct cre_cmd_work_data *)data;
 
 	mutex_lock(&hw_mgr->hw_mgr_mutex);
+	mutex_lock(&ctx_data->ctx_mutex);
 
 	if (ctx_data->ctx_state != CRE_CTX_STATE_ACQUIRED) {
-		mutex_unlock(&hw_mgr->hw_mgr_mutex);
 		CAM_ERR(CAM_CRE, "ctx id :%u is not in use",
 			ctx_data->ctx_id);
-		return -EINVAL;
+		rc = -EINVAL;
+		goto err;
 	}
 
 	if (task_data->req_idx >= CAM_CTX_REQ_MAX) {
-		mutex_unlock(&hw_mgr->hw_mgr_mutex);
 		CAM_ERR(CAM_CRE, "Invalid reqIdx = %llu",
-				task_data->req_idx);
-		return -EINVAL;
+			task_data->req_idx);
+		rc = -EINVAL;
+		goto err;
+	}
+
+	if (task_data->request_id <= ctx_data->last_flush_req) {
+		CAM_WARN(CAM_CRE,
+			"request %lld has been flushed, reject packet", task_data->request_id);
+		rc = -EINVAL;
+		goto err;
 	}
 
 	cre_req = ctx_data->req_list[task_data->req_idx];
 	if (cre_req->request_id > ctx_data->last_flush_req)
 		ctx_data->last_flush_req = 0;
 
-	if (cre_req->request_id <= ctx_data->last_flush_req) {
-		CAM_WARN(CAM_CRE,
-			"request %lld has been flushed, reject packet",
-			cre_req->request_id, ctx_data->last_flush_req);
-		mutex_unlock(&hw_mgr->hw_mgr_mutex);
-		return -EINVAL;
-	}
-
 	if (!cam_cre_is_pending_request(ctx_data)) {
 		CAM_WARN(CAM_CRE, "no pending req, req %lld last flush %lld",
 			cre_req->request_id, ctx_data->last_flush_req);
-		mutex_unlock(&hw_mgr->hw_mgr_mutex);
-		return -EINVAL;
+		rc = -EINVAL;
+		goto err;
 	}
 	hw_mgr = task_data->data;
 	num_batch = cre_req->num_batch;
 
+	if (num_batch > CRE_MAX_BATCH_SIZE) {
+		CAM_WARN(CAM_CRE, "num_batch = %u is greater than max",
+				num_batch);
+		num_batch = CRE_MAX_BATCH_SIZE;
+	}
+
 	CAM_DBG(CAM_CRE,
-		"Going to configure cre for req %d, req_idx %d num_batch %d",
-		cre_req->request_id, cre_req->req_idx, num_batch);
+		"Ctx %d Going to configure cre for req %d, req_idx %d num_batch %d",
+		ctx_data->ctx_id, cre_req->request_id, cre_req->req_idx, num_batch);
 
 	for (i = 0; i < num_batch; i++) {
 		if (i != 0) {
@@ -832,7 +832,8 @@ static int cam_cre_mgr_process_cmd(void *priv, void *data)
 				cam_cre_device_timer_reset(cre_hw_mgr);
 				CAM_ERR(CAM_CRE,
 					"Timedout waiting for bufdone on last frame");
-				return -ETIMEDOUT;
+				rc = -EINVAL;
+				goto err;
 			} else {
 				reinit_completion(&ctx_data->cre_top->bufdone);
 				CAM_INFO(CAM_CRE,
@@ -844,25 +845,11 @@ static int cam_cre_mgr_process_cmd(void *priv, void *data)
 		cam_cre_mgr_update_reg_set(hw_mgr, cre_req, i);
 		cam_cre_ctx_wait_for_idle_irq(ctx_data);
 	}
+err:
+	mutex_unlock(&ctx_data->ctx_mutex);
 	mutex_unlock(&hw_mgr->hw_mgr_mutex);
 
 	return rc;
-}
-
-static int cam_get_valid_ctx_id(void)
-{
-	struct cam_cre_hw_mgr *hw_mgr = cre_hw_mgr;
-	int i;
-
-	for (i = 0; i < CRE_CTX_MAX; i++) {
-		if (hw_mgr->ctx[i].ctx_state == CRE_CTX_STATE_ACQUIRED)
-			break;
-	}
-
-	if (i == CRE_CTX_MAX)
-		return -EINVAL;
-
-	return i;
 }
 
 static int32_t cam_cre_mgr_process_msg(void *priv, void *data)
@@ -873,7 +860,7 @@ static int32_t cam_cre_mgr_process_msg(void *priv, void *data)
 	struct cam_cre_ctx *ctx;
 	struct cam_cre_request *active_req;
 	struct cam_cre_irq_data irq_data;
-	int32_t ctx_id;
+	struct cam_cre_hw_cfg_req *cfg_req = NULL;
 	uint32_t evt_id;
 	uint32_t active_req_idx;
 	int rc = 0;
@@ -885,30 +872,51 @@ static int32_t cam_cre_mgr_process_msg(void *priv, void *data)
 
 	task_data = data;
 	hw_mgr = priv;
-	ctx_id = cam_get_valid_ctx_id();
-	if (ctx_id < 0) {
-		CAM_ERR(CAM_CRE, "No valid context to handle error");
-		return ctx_id;
+
+	mutex_lock(&hw_mgr->hw_mgr_mutex);
+	cfg_req = list_first_entry(&hw_mgr->hw_config_req_list,
+		struct cam_cre_hw_cfg_req, list);
+	if (!cfg_req) {
+		CAM_ERR(CAM_CRE, "Hw config req list empty");
+		rc = -EFAULT;
+		mutex_unlock(&hw_mgr->hw_mgr_mutex);
+		return rc;
 	}
+	list_del_init(&cfg_req->list);
 
-	ctx = &hw_mgr->ctx[ctx_id];
-
-	mutex_lock(&ctx->ctx_mutex);
-	irq_data = task_data->irq_data;
-	if (ctx->ctx_state != CRE_CTX_STATE_ACQUIRED) {
-		CAM_DBG(CAM_CRE, "ctx id: %d not in right state: %d",
-			ctx_id, ctx->ctx_state);
-		mutex_unlock(&ctx->ctx_mutex);
+	if (cfg_req->ctx_id < 0) {
+		CAM_ERR(CAM_CRE, "No valid context to handle error");
+		mutex_unlock(&hw_mgr->hw_mgr_mutex);
 		return -EINVAL;
 	}
 
+	ctx = &hw_mgr->ctx[cfg_req->ctx_id];
+	mutex_lock(&ctx->ctx_mutex);
+
+	irq_data = task_data->irq_data;
+	if (ctx->ctx_state != CRE_CTX_STATE_ACQUIRED) {
+		CAM_DBG(CAM_CRE, "ctx id: %d not in right state: %d",
+			cfg_req->ctx_id, ctx->ctx_state);
+		rc = -EINVAL;
+		goto end;
+	}
+
 	active_req_idx = find_next_bit(ctx->bitmap, ctx->bits, ctx->last_done_req_idx);
-	CAM_DBG(CAM_CRE, "active_req_idx %d last_done_req_idx %d",
+	CAM_DBG(CAM_CRE, "Ctx %d active_req_idx %d last_done_req_idx %d", ctx->ctx_id,
 		active_req_idx, ctx->last_done_req_idx);
 
+	if (active_req_idx >= CAM_CTX_REQ_MAX) {
+		CAM_WARN(CAM_CRE, "ctx %d not valid req idx active_req_idx %d", active_req_idx);
+		rc = -EINVAL;
+		goto end;
+	}
+
 	active_req = ctx->req_list[active_req_idx];
-	if (!active_req)
+	if (!active_req) {
 		CAM_ERR(CAM_CRE, "Active req cannot be null");
+		rc = -EINVAL;
+		goto end;
+	}
 
 	if (irq_data.error) {
 		evt_id = CAM_CTX_EVT_ID_ERROR;
@@ -918,32 +926,35 @@ static int32_t cam_cre_mgr_process_msg(void *priv, void *data)
 		rc = cam_cre_mgr_reset_hw();
 		clear_bit(active_req_idx, ctx->bitmap);
 		cam_cre_free_io_config(active_req);
-		CAM_MEM_ZFREE((void *)active_req, sizeof(struct cam_cre_request));
+		cam_free_clear((void *)active_req);
 		ctx->req_cnt--;
 		ctx->req_list[active_req_idx] = NULL;
 	} else if (irq_data.wr_buf_done) {
 		/* Signal Buf done */
 		active_req->frames_done++;
-		CAM_DBG(CAM_CRE, "Received frames_done %d num_batch %d req id %d",
-			active_req->frames_done, active_req->num_batch,
+		CAM_DBG(CAM_CRE, "Ctx %d Received frames_done %d num_batch %d req id %d",
+			ctx->ctx_id, active_req->frames_done, active_req->num_batch,
 			active_req->request_id);
 		complete(&ctx->cre_top->bufdone);
 		if (active_req->frames_done == active_req->num_batch) {
 			ctx->last_done_req_idx = active_req_idx;
-			CAM_DBG(CAM_CRE, "signaling buff done for req %d",
-				active_req->request_id);
+			CAM_DBG(CAM_CRE, "Ctx %d signaling buff done for req %d",
+				ctx->ctx_id, active_req->request_id);
 			evt_id = CAM_CTX_EVT_ID_SUCCESS;
 			buf_data.evt_param = CAM_SYNC_COMMON_EVENT_SUCCESS;
 			buf_data.request_id = active_req->request_id;
 			ctx->ctxt_event_cb(ctx->context_priv, evt_id, &buf_data);
 			clear_bit(active_req_idx, ctx->bitmap);
 			cam_cre_free_io_config(active_req);
-			CAM_MEM_ZFREE((void *)active_req, sizeof(struct cam_cre_request));
+			cam_free_clear((void *)active_req);
 			ctx->req_cnt--;
 			ctx->req_list[active_req_idx] = NULL;
 		}
 	}
+end:
+	list_add_tail(&cfg_req->list, &hw_mgr->free_req_list);
 	mutex_unlock(&ctx->ctx_mutex);
+	mutex_unlock(&hw_mgr->hw_mgr_mutex);
 	return rc;
 }
 
@@ -1357,7 +1368,7 @@ static int cam_cre_mgr_process_io_cfg(struct cam_cre_hw_mgr *hw_mgr,
 	struct cam_cre_request *cre_request;
 
 	rc = cam_cre_mgr_process_cmd_io_buf_req(hw_mgr, packet, ctx_data,
-		req_idx, prep_arg->buf_tracker);
+		req_idx);
 	if (rc) {
 		CAM_ERR(CAM_CRE, "Process CRE cmd io request is failed: %d",
 			rc);
@@ -1459,7 +1470,7 @@ static bool cam_cre_mgr_is_valid_inconfig(struct cam_packet *packet)
 	bool in_config_valid = false;
 	struct cam_buf_io_cfg *io_cfg_ptr = NULL;
 
-	io_cfg_ptr = (struct cam_buf_io_cfg *) ((uint32_t *) &packet->payload_flex +
+	io_cfg_ptr = (struct cam_buf_io_cfg *) ((uint32_t *) &packet->payload +
 					packet->io_configs_offset/4);
 
 	for (i = 0 ; i < packet->num_io_configs; i++)
@@ -1486,7 +1497,7 @@ static bool cam_cre_mgr_is_valid_outconfig(struct cam_packet *packet)
 	bool out_config_valid = false;
 	struct cam_buf_io_cfg *io_cfg_ptr = NULL;
 
-	io_cfg_ptr = (struct cam_buf_io_cfg *) ((uint32_t *) &packet->payload_flex +
+	io_cfg_ptr = (struct cam_buf_io_cfg *) ((uint32_t *) &packet->payload +
 					packet->io_configs_offset/4);
 
 	for (i = 0 ; i < packet->num_io_configs; i++)
@@ -1576,6 +1587,12 @@ static int cam_cre_validate_acquire_res_info(
 				CAM_ERR(CAM_CRE, "Invalid input format %d",
 					cre_acquire->in_res[i].format);
 				return -EINVAL;
+		}
+
+		if (!cre_acquire->in_res[i].width || !cre_acquire->in_res[i].height) {
+			CAM_ERR(CAM_CRE, "Invalid width %d height %d for in res %d",
+				cre_acquire->in_res[i].width, cre_acquire->in_res[i].height, i);
+			return -EINVAL;
 		}
 	}
 
@@ -1696,13 +1713,6 @@ static int cam_cre_mgr_get_hw_caps(void *hw_priv, void *hw_caps_args)
 		return -EINVAL;
 	}
 
-	if (sizeof(struct cam_cre_query_cap_cmd) != query_cap->size) {
-		CAM_ERR(CAM_CRE,
-			"Input query cap size:%u does not match expected query cap size: %u",
-			query_cap->size, sizeof(struct cam_cre_query_cap_cmd));
-		return -EFAULT;
-	}
-
 	hw_mgr = hw_priv;
 	mutex_lock(&hw_mgr->hw_mgr_mutex);
 	if (copy_from_user(&hw_mgr->cre_caps,
@@ -1821,8 +1831,6 @@ static int cam_cre_mgr_acquire_hw(void *hw_priv, void *hw_acquire_args)
 			hw_mgr->clk_info.axi_path[i].camnoc_bw = 0;
 			hw_mgr->clk_info.axi_path[i].mnoc_ab_bw = 0;
 			hw_mgr->clk_info.axi_path[i].mnoc_ib_bw = 0;
-			hw_mgr->clk_info.axi_path[i].ddr_ab_bw = 0;
-			hw_mgr->clk_info.axi_path[i].ddr_ib_bw = 0;
 		}
 	}
 
@@ -1858,7 +1866,7 @@ static int cam_cre_mgr_acquire_hw(void *hw_priv, void *hw_acquire_args)
 		}
 	}
 
-	bw_update = CAM_MEM_ZALLOC(sizeof(struct cam_cre_dev_bw_update), GFP_KERNEL);
+	bw_update = kzalloc(sizeof(struct cam_cre_dev_bw_update), GFP_KERNEL);
 	if (!bw_update) {
 		CAM_ERR(CAM_ISP, "Out of memory");
 		goto cre_clk_update_failed;
@@ -1870,8 +1878,6 @@ static int cam_cre_mgr_acquire_hw(void *hw_priv, void *hw_acquire_args)
 		bw_update->axi_vote.axi_path[0].camnoc_bw = 600000000;
 		bw_update->axi_vote.axi_path[0].mnoc_ab_bw = 600000000;
 		bw_update->axi_vote.axi_path[0].mnoc_ib_bw = 600000000;
-		bw_update->axi_vote.axi_path[0].ddr_ab_bw = 600000000;
-		bw_update->axi_vote.axi_path[0].ddr_ib_bw = 600000000;
 		bw_update->axi_vote.axi_path[0].transac_type =
 			CAM_AXI_TRANSACTION_WRITE;
 		bw_update->axi_vote.axi_path[0].path_data_type =
@@ -1892,7 +1898,7 @@ static int cam_cre_mgr_acquire_hw(void *hw_priv, void *hw_acquire_args)
 	ctx->ctxt_event_cb = args->event_cb;
 	cam_cre_ctx_clk_info_init(ctx);
 	ctx->ctx_state = CRE_CTX_STATE_ACQUIRED;
-	CAM_MEM_ZFREE(bw_update, sizeof(struct cam_cre_dev_bw_update));
+	cam_free_clear(bw_update);
 	bw_update = NULL;
 
 	mutex_unlock(&ctx->ctx_mutex);
@@ -1902,7 +1908,7 @@ static int cam_cre_mgr_acquire_hw(void *hw_priv, void *hw_acquire_args)
 	return rc;
 
 free_bw_update:
-	CAM_MEM_ZFREE(bw_update, sizeof(struct cam_cre_dev_bw_update));
+	cam_free_clear(bw_update);
 	bw_update = NULL;
 cre_clk_update_failed:
 	cre_dev_release.ctx_id = ctx_id;
@@ -1975,8 +1981,7 @@ static int cam_cre_mgr_release_ctx(struct cam_cre_hw_mgr *hw_mgr, int ctx_id)
 		if (!hw_mgr->ctx[ctx_id].req_list[i])
 			continue;
 		cam_cre_free_io_config(hw_mgr->ctx[ctx_id].req_list[i]);
-		CAM_MEM_ZFREE(hw_mgr->ctx[ctx_id].req_list[i],
-				sizeof(struct cam_cre_request));
+		cam_free_clear(hw_mgr->ctx[ctx_id].req_list[i]);
 		hw_mgr->ctx[ctx_id].req_list[i] = NULL;
 		clear_bit(i, hw_mgr->ctx[ctx_id].bitmap);
 	}
@@ -2036,7 +2041,7 @@ static int cam_cre_mgr_release_hw(void *hw_priv, void *hw_release_args)
 	mutex_lock(&hw_mgr->hw_mgr_mutex);
 	rc = cam_cre_mgr_release_ctx(hw_mgr, ctx_id);
 	if (!hw_mgr->cre_ctx_cnt) {
-		CAM_DBG(CAM_CRE, "Last Release");
+		CAM_DBG(CAM_CRE, "Last Release #of CRE %d", cre_hw_mgr->num_cre);
 		for (i = 0; i < cre_hw_mgr->num_cre; i++) {
 			dev_intf = hw_mgr->cre_dev_intf[i];
 			irq_cb.cre_hw_mgr_cb = NULL;
@@ -2134,21 +2139,20 @@ static int cam_cre_packet_generic_blob_handler(void *user_data,
 
 		clk_info = &ctx_data->req_list[index]->clk_info;
 		clk_info_v2 = &ctx_data->req_list[index]->clk_info_v2;
-		clk_info_v2.budget_ns = soc_req->budget_ns;
-		clk_info_v2.frame_cycles = soc_req->frame_cycles;
-		clk_info_v2.rt_flag = soc_req->rt_flag;
-		clk_info_v2.num_paths = soc_req->num_paths;
+		clk_info_v2->budget_ns = soc_req->budget_ns;
+		clk_info_v2->frame_cycles = soc_req->frame_cycles;
+		clk_info_v2->rt_flag = soc_req->rt_flag;
+		clk_info_v2->num_paths = soc_req->num_paths;
 
 		for (i = 0; i < soc_req->num_paths; i++) {
-			clk_info_v2.axi_path[i].usage_data = soc_req->axi_path_flex[i].usage_data;
-			clk_info_v2.axi_path[i].transac_type =
-				soc_req->axi_path_flex[i].transac_type;
-			clk_info_v2.axi_path[i].path_data_type =
-				soc_req->axi_path_flex[i].path_data_type;
-			clk_info_v2.axi_path[i].vote_level = 0;
-			clk_info_v2.axi_path[i].camnoc_bw = soc_req->axi_path_flex[i].camnoc_bw;
-			clk_info_v2.axi_path[i].mnoc_ab_bw = soc_req->axi_path_flex[i].mnoc_ab_bw;
-			clk_info_v2.axi_path[i].mnoc_ib_bw = soc_req->axi_path_flex[i].mnoc_ib_bw;
+			clk_info_v2->axi_path[i].usage_data = soc_req->axi_path[i].usage_data;
+			clk_info_v2->axi_path[i].transac_type = soc_req->axi_path[i].transac_type;
+			clk_info_v2->axi_path[i].path_data_type =
+				soc_req->axi_path[i].path_data_type;
+			clk_info_v2->axi_path[i].vote_level = 0;
+			clk_info_v2->axi_path[i].camnoc_bw = soc_req->axi_path[i].camnoc_bw;
+			clk_info_v2->axi_path[i].mnoc_ab_bw = soc_req->axi_path[i].mnoc_ab_bw;
+			clk_info_v2->axi_path[i].mnoc_ib_bw = soc_req->axi_path[i].mnoc_ib_bw;
 		}
 
 		/* Use v1 structure for clk fields */
@@ -2183,7 +2187,7 @@ static int cam_cre_process_generic_cmd_buffer(
 	cmd_generic_blob.io_buf_addr = io_buf_addr;
 
 	cmd_desc = (struct cam_cmd_buf_desc *)
-		((uint32_t *) &packet->payload_flex + packet->cmd_buf_offset/4);
+		((uint32_t *) &packet->payload + packet->cmd_buf_offset/4);
 
 	for (i = 0; i < packet->num_cmd_buf; i++) {
 		rc = cam_packet_util_validate_cmd_desc(&cmd_desc[i]);
@@ -2257,8 +2261,8 @@ static int cam_cre_mgr_prepare_hw_update(void *hw_priv,
 		return -EINVAL;
 	}
 
-	rc = cam_packet_util_process_patches(packet, prepare_args->buf_tracker,
-			hw_mgr->iommu_hdl, hw_mgr->iommu_sec_hdl, true);
+	rc = cam_packet_util_process_patches(packet, hw_mgr->iommu_hdl,
+			hw_mgr->iommu_sec_hdl, true);
 	if (rc) {
 		mutex_unlock(&ctx_data->ctx_mutex);
 		CAM_ERR(CAM_CRE, "Patch processing failed %d", rc);
@@ -2277,7 +2281,7 @@ static int cam_cre_mgr_prepare_hw_update(void *hw_priv,
 	ctx_data->last_req_idx = request_idx;
 
 	ctx_data->req_list[request_idx] =
-		CAM_MEM_ZALLOC(sizeof(struct cam_cre_request), GFP_KERNEL);
+		kzalloc(sizeof(struct cam_cre_request), GFP_KERNEL);
 	if (!ctx_data->req_list[request_idx]) {
 		CAM_ERR(CAM_CRE, "mem allocation failed ctx:%d req_idx:%d",
 			ctx_data->ctx_id, request_idx);
@@ -2321,7 +2325,6 @@ static int cam_cre_mgr_prepare_hw_update(void *hw_priv,
 
 	prepare_args->num_hw_update_entries = 1;
 	prepare_args->priv = ctx_data->req_list[request_idx];
-	cre_req->hang_data.packet = packet;
 	ktime_get_boottime_ts64(&ts);
 	ctx_data->last_req_time = (uint64_t)((ts.tv_sec * 1000000000) +
 		ts.tv_nsec);
@@ -2336,8 +2339,7 @@ static int cam_cre_mgr_prepare_hw_update(void *hw_priv,
 	return rc;
 
 end:
-	CAM_MEM_ZFREE((void *)ctx_data->req_list[request_idx],
-			sizeof(struct cam_cre_request));
+	cam_free_clear((void *)ctx_data->req_list[request_idx]);
 	ctx_data->req_list[request_idx] = NULL;
 req_mem_alloc_failed:
 	clear_bit(request_idx, ctx_data->bitmap);
@@ -2360,7 +2362,8 @@ static int cam_cre_mgr_enqueue_config(struct cam_cre_hw_mgr *hw_mgr,
 	request_id = config_args->request_id;
 	hw_update_entries = config_args->hw_update_entries;
 
-	CAM_DBG(CAM_CRE, "req_id = %lld %pK", request_id, config_args->priv);
+	CAM_DBG(CAM_CRE, "Ctx %d req_id = %lld %pK", ctx_data->ctx_id,
+		request_id, config_args->priv);
 
 	task = cam_req_mgr_workq_get_task(cre_hw_mgr->cmd_work);
 	if (!task) {
@@ -2371,6 +2374,7 @@ static int cam_cre_mgr_enqueue_config(struct cam_cre_hw_mgr *hw_mgr,
 	task_data = (struct cre_cmd_work_data *)task->payload;
 	task_data->data = (void *)hw_mgr;
 	task_data->req_idx = cre_req->req_idx;
+	task_data->request_id = cre_req->request_id;
 	task_data->type = CRE_WORKQ_TASK_CMD_TYPE;
 	task->process_cb = cam_cre_mgr_process_cmd;
 
@@ -2391,8 +2395,8 @@ static int cam_cre_mgr_config_hw(void *hw_priv, void *hw_config_args)
 	struct cam_hw_config_args *config_args = hw_config_args;
 	struct cam_cre_ctx *ctx_data = NULL;
 	struct cam_cre_request *cre_req = NULL;
+	struct cam_cre_hw_cfg_req  *cfg_req = NULL;
 
-	CAM_DBG(CAM_CRE, "E");
 	if (!hw_mgr || !config_args) {
 		CAM_ERR(CAM_CRE, "Invalid arguments %pK %pK",
 			hw_mgr, config_args);
@@ -2408,23 +2412,42 @@ static int cam_cre_mgr_config_hw(void *hw_priv, void *hw_config_args)
 	mutex_lock(&hw_mgr->hw_mgr_mutex);
 	mutex_lock(&ctx_data->ctx_mutex);
 	if (ctx_data->ctx_state != CRE_CTX_STATE_ACQUIRED) {
-		mutex_unlock(&ctx_data->ctx_mutex);
-		mutex_unlock(&hw_mgr->hw_mgr_mutex);
 		CAM_ERR(CAM_CRE, "ctx id :%u is not in use",
 			ctx_data->ctx_id);
-		return -EINVAL;
+		rc= -EINVAL;
+		goto end;
 	}
+
+	if (list_empty(&hw_mgr->free_req_list)) {
+		CAM_ERR(CAM_CRE, "No request in free list");
+		rc = -ENOMEM;
+		goto end;
+	}
+
+	cfg_req = list_first_entry(&hw_mgr->free_req_list,
+		struct cam_cre_hw_cfg_req, list);
+	list_del_init(&cfg_req->list);
 
 	cre_req = config_args->priv;
 
 	cam_cre_mgr_cre_clk_update(hw_mgr, ctx_data, cre_req->req_idx);
 	ctx_data->req_list[cre_req->req_idx]->submit_timestamp = ktime_get();
 
-	if (cre_req->request_id <= ctx_data->last_flush_req)
+	CAM_DBG(CAM_CRE, "ctx id :%u req id %lld", ctx_data->ctx_id, cre_req->request_id);
+
+	cfg_req->req_id = cre_req->request_id;
+	cfg_req->ctx_id = ctx_data->ctx_id;
+
+	if (cre_req->request_id <= ctx_data->last_flush_req) {
 		CAM_WARN(CAM_CRE,
 			"Anomaly submitting flushed req %llu [last_flush %llu] in ctx %u",
 			cre_req->request_id, ctx_data->last_flush_req,
 			ctx_data->ctx_id);
+		rc = -EINVAL;
+		goto end;
+	}
+
+	list_add_tail(&cfg_req->list, &hw_mgr->hw_config_req_list);
 
 	rc = cam_cre_mgr_enqueue_config(hw_mgr, ctx_data, config_args);
 	if (rc)
@@ -2439,6 +2462,7 @@ static int cam_cre_mgr_config_hw(void *hw_priv, void *hw_config_args)
 	return rc;
 config_err:
 	cam_cre_mgr_handle_config_err(config_args, ctx_data);
+end:
 	mutex_unlock(&ctx_data->ctx_mutex);
 	mutex_unlock(&hw_mgr->hw_mgr_mutex);
 	return rc;
@@ -2447,14 +2471,22 @@ config_err:
 static void cam_cre_mgr_dump_pf_data(struct cam_cre_hw_mgr  *hw_mgr,
 	struct cam_hw_cmd_pf_args *pf_cmd_args)
 {
+	int rc = 0;
 	struct cam_packet          *packet;
 	struct cam_hw_dump_pf_args *pf_args;
-	struct cam_ctx_request     *req_pf;
+	size_t                      len;
+	uintptr_t                   packet_addr;
 
-	req_pf = (struct cam_ctx_request *)
-		pf_cmd_args->pf_req_info->req;
-	packet = (struct cam_packet *)req_pf->packet;
 	pf_args = pf_cmd_args->pf_args;
+
+	rc = cam_mem_get_cpu_buf(pf_cmd_args->pf_req_info->packet_handle, &packet_addr, &len);
+	if (rc) {
+		CAM_ERR(CAM_CRE, "Fail to get packet address from handle: %llu",
+			pf_cmd_args->pf_req_info->packet_handle);
+		return;
+	}
+	packet = (struct cam_packet *)((uint8_t *)packet_addr +
+		(uint32_t)pf_cmd_args->pf_req_info->packet_offset);
 
 	cam_packet_util_dump_io_bufs(packet, hw_mgr->iommu_hdl,
 		hw_mgr->iommu_sec_hdl, pf_args, false);
@@ -2509,7 +2541,7 @@ static int cam_cre_mgr_flush_req(struct cam_cre_ctx *ctx_data,
 		ctx_data->ctxt_event_cb(ctx_data->context_priv, evt_id, &buf_data);
 		ctx_data->req_list[idx]->request_id = 0;
 		cam_cre_free_io_config(ctx_data->req_list[idx]);
-		CAM_MEM_ZFREE(ctx_data->req_list[idx], sizeof(struct cam_cre_request));
+		cam_free_clear(ctx_data->req_list[idx]);
 		ctx_data->req_list[idx] = NULL;
 		clear_bit(idx, ctx_data->bitmap);
 	}
@@ -2537,7 +2569,7 @@ static int cam_cre_mgr_flush_all(struct cam_cre_ctx *ctx_data,
 		ctx_data->ctxt_event_cb(ctx_data->context_priv, evt_id, &buf_data);
 		ctx_data->req_list[i]->request_id = 0;
 		cam_cre_free_io_config(ctx_data->req_list[i]);
-		CAM_MEM_ZFREE(ctx_data->req_list[i], sizeof(struct cam_cre_request));
+		cam_free_clear(ctx_data->req_list[i]);
 		ctx_data->req_list[i] = NULL;
 		clear_bit(i, ctx_data->bitmap);
 	}
@@ -2597,8 +2629,7 @@ static int cam_cre_mgr_hw_dump(void *hw_priv, void *hw_dump_args)
 	req_ts = ktime_to_timespec64(ctx_data->req_list[idx]->submit_timestamp);
 
 	if (diff < (CRE_REQUEST_TIMEOUT * 1000)) {
-		CAM_INFO(CAM_CRE,
-			"No Error req %llu req timestamp:[%lld.%06lld] curr timestamp:[%lld.%06lld]",
+		CAM_INFO(CAM_CRE, "No Error req %llu %ld:%06ld %ld:%06ld",
 			dump_args->request_id,
 			req_ts.tv_sec,
 			req_ts.tv_nsec/NSEC_PER_USEC,
@@ -2609,7 +2640,7 @@ static int cam_cre_mgr_hw_dump(void *hw_priv, void *hw_dump_args)
 		return 0;
 	}
 
-	CAM_ERR(CAM_CRE, "Error req %llu req timestamp:[%lld.%06lld] curr timestamp:[%lld.%06lld]",
+	CAM_ERR(CAM_CRE, "Error req %llu %ld:%06ld %ld:%06ld",
 		dump_args->request_id,
 		req_ts.tv_sec,
 		req_ts.tv_nsec/NSEC_PER_USEC,
@@ -2688,7 +2719,7 @@ static int cam_cre_mgr_alloc_devs(struct device_node *of_node)
 		return -EINVAL;
 	}
 
-	cre_hw_mgr->devices[CRE_DEV_CRE] = CAM_MEM_ZALLOC(
+	cre_hw_mgr->devices[CRE_DEV_CRE] = kzalloc(
 		sizeof(struct cam_hw_intf *) * num_dev, GFP_KERNEL);
 	if (!cre_hw_mgr->devices[CRE_DEV_CRE])
 		return -ENOMEM;
@@ -2769,7 +2800,7 @@ static int cam_cre_mgr_init_devs(struct device_node *of_node)
 
 	return 0;
 compat_hw_name_failed:
-	CAM_MEM_FREE(cre_hw_mgr->devices[CRE_DEV_CRE]);
+	kfree(cre_hw_mgr->devices[CRE_DEV_CRE]);
 	cre_hw_mgr->devices[CRE_DEV_CRE] = NULL;
 	return rc;
 }
@@ -2820,7 +2851,7 @@ static int cam_cre_mgr_create_wq(void)
 	}
 
 	cre_hw_mgr->cmd_work_data =
-		CAM_MEM_ZALLOC(sizeof(struct cre_cmd_work_data) * CRE_WORKQ_NUM_TASK,
+		kzalloc(sizeof(struct cre_cmd_work_data) * CRE_WORKQ_NUM_TASK,
 		GFP_KERNEL);
 	if (!cre_hw_mgr->cmd_work_data) {
 		rc = -ENOMEM;
@@ -2828,7 +2859,7 @@ static int cam_cre_mgr_create_wq(void)
 	}
 
 	cre_hw_mgr->msg_work_data =
-		CAM_MEM_ZALLOC(sizeof(struct cre_msg_work_data) * CRE_WORKQ_NUM_TASK,
+		kzalloc(sizeof(struct cre_msg_work_data) * CRE_WORKQ_NUM_TASK,
 		GFP_KERNEL);
 	if (!cre_hw_mgr->msg_work_data) {
 		rc = -ENOMEM;
@@ -2836,7 +2867,7 @@ static int cam_cre_mgr_create_wq(void)
 	}
 
 	cre_hw_mgr->timer_work_data =
-		CAM_MEM_ZALLOC(sizeof(struct cre_clk_work_data) * CRE_WORKQ_NUM_TASK,
+		kzalloc(sizeof(struct cre_clk_work_data) * CRE_WORKQ_NUM_TASK,
 		GFP_KERNEL);
 	if (!cre_hw_mgr->timer_work_data) {
 		rc = -ENOMEM;
@@ -2857,9 +2888,9 @@ static int cam_cre_mgr_create_wq(void)
 	return 0;
 
 timer_work_data_failed:
-	CAM_MEM_FREE(cre_hw_mgr->msg_work_data);
+	kfree(cre_hw_mgr->msg_work_data);
 msg_work_data_failed:
-	CAM_MEM_FREE(cre_hw_mgr->cmd_work_data);
+	kfree(cre_hw_mgr->cmd_work_data);
 cmd_work_data_failed:
 	cam_req_mgr_workq_destroy(&cre_hw_mgr->timer_work);
 timer_work_failed:
@@ -2918,7 +2949,7 @@ int cam_cre_hw_mgr_init(struct device_node *of_node, void *hw_mgr,
 	}
 	hw_mgr_intf = (struct cam_hw_mgr_intf *)hw_mgr;
 
-	cre_hw_mgr = CAM_MEM_ZALLOC(sizeof(struct cam_cre_hw_mgr), GFP_KERNEL);
+	cre_hw_mgr = kzalloc(sizeof(struct cam_cre_hw_mgr), GFP_KERNEL);
 	if (!cre_hw_mgr) {
 		CAM_ERR(CAM_CRE, "Unable to allocate mem for: size = %d",
 			sizeof(struct cam_cre_hw_mgr));
@@ -2948,7 +2979,7 @@ int cam_cre_hw_mgr_init(struct device_node *of_node, void *hw_mgr,
 		cre_hw_mgr->ctx[i].bitmap_size =
 			BITS_TO_LONGS(CAM_CTX_REQ_MAX) *
 			sizeof(long);
-		cre_hw_mgr->ctx[i].bitmap = CAM_MEM_ZALLOC(
+		cre_hw_mgr->ctx[i].bitmap = kzalloc(
 			cre_hw_mgr->ctx[i].bitmap_size, GFP_KERNEL);
 		if (!cre_hw_mgr->ctx[i].bitmap) {
 			CAM_ERR(CAM_CRE, "bitmap allocation failed: size = %d",
@@ -2967,7 +2998,7 @@ int cam_cre_hw_mgr_init(struct device_node *of_node, void *hw_mgr,
 
 	cre_hw_mgr->ctx_bitmap_size =
 		BITS_TO_LONGS(CRE_CTX_MAX) * sizeof(long);
-	cre_hw_mgr->ctx_bitmap = CAM_MEM_ZALLOC(cre_hw_mgr->ctx_bitmap_size,
+	cre_hw_mgr->ctx_bitmap = kzalloc(cre_hw_mgr->ctx_bitmap_size,
 		GFP_KERNEL);
 	if (!cre_hw_mgr->ctx_bitmap) {
 		rc = -ENOMEM;
@@ -2993,6 +3024,14 @@ int cam_cre_hw_mgr_init(struct device_node *of_node, void *hw_mgr,
 	if (rc)
 		goto cre_wq_create_failed;
 
+	INIT_LIST_HEAD(&cre_hw_mgr->hw_config_req_list);
+	INIT_LIST_HEAD(&cre_hw_mgr->free_req_list);
+	for (i = 0; i < CAM_CRE_HW_CFG_Q_MAX; i++) {
+		INIT_LIST_HEAD(&cre_hw_mgr->req_list[i].list);
+		list_add_tail(&cre_hw_mgr->req_list[i].list,
+			&cre_hw_mgr->free_req_list);
+	}
+
 	cam_cre_create_debug_fs();
 
 	if (iommu_hdl)
@@ -3007,26 +3046,24 @@ secure_hdl_failed:
 	cam_smmu_destroy_handle(cre_hw_mgr->iommu_hdl);
 	cre_hw_mgr->iommu_hdl = -1;
 cre_get_hdl_failed:
-	CAM_MEM_ZFREE(cre_hw_mgr->ctx_bitmap, cre_hw_mgr->ctx_bitmap_size);
+	cam_free_clear(cre_hw_mgr->ctx_bitmap);
 	cre_hw_mgr->ctx_bitmap = NULL;
 	cre_hw_mgr->ctx_bitmap_size = 0;
 	cre_hw_mgr->ctx_bits = 0;
 ctx_bitmap_alloc_failed:
-	CAM_MEM_ZFREE(cre_hw_mgr->devices[CRE_DEV_CRE],
-			(cre_hw_mgr->num_cre) * (sizeof(struct cam_hw_intf *)));
+	cam_free_clear(cre_hw_mgr->devices[CRE_DEV_CRE]);
 	cre_hw_mgr->devices[CRE_DEV_CRE] = NULL;
 dev_init_failed:
 cre_ctx_bitmap_failed:
 	mutex_destroy(&cre_hw_mgr->hw_mgr_mutex);
 	for (j = i - 1; j >= 0; j--) {
 		mutex_destroy(&cre_hw_mgr->ctx[j].ctx_mutex);
-		CAM_MEM_ZFREE(cre_hw_mgr->ctx[j].bitmap,
-			cre_hw_mgr->ctx[j].bitmap_size);
+		cam_free_clear(cre_hw_mgr->ctx[j].bitmap);
 		cre_hw_mgr->ctx[j].bitmap = NULL;
 		cre_hw_mgr->ctx[j].bitmap_size = 0;
 		cre_hw_mgr->ctx[j].bits = 0;
 	}
-	CAM_MEM_ZFREE(cre_hw_mgr, sizeof(struct cam_cre_hw_mgr));
+	cam_free_clear(cre_hw_mgr);
 	cre_hw_mgr = NULL;
 
 	return rc;

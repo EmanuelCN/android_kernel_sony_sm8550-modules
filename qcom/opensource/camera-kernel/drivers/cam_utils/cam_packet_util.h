@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_PACKET_UTIL_H_
@@ -31,6 +31,26 @@ struct cam_kmd_buf_info {
 /* Generic Cmd Buffer blob callback function type */
 typedef int (*cam_packet_generic_blob_handler)(void *user_data,
 	uint32_t blob_type, uint32_t blob_size, uint8_t *blob_data);
+
+/**
+ * @brief                  Get packet buffer address
+ *
+ * @packet:                Pointer to packet to be retrieved
+ * @packet_handle:         Buffer handle of the packet
+ * @offset:                offset to packet start address
+ *
+ * @return:                0 for success
+ */
+int cam_packet_util_get_packet_addr(struct cam_packet **packet,
+	uint64_t packet_handle, uint32_t offset);
+
+
+/**
+ * @brief                  Put packet buffer address
+ *
+ * @packet_handle:         Buffer handle of the packet
+ */
+void cam_packet_util_put_packet_addr(uint64_t packet_handle);
 
 /**
  * cam_packet_util_get_cmd_mem_addr()
@@ -112,7 +132,6 @@ void cam_packet_util_dump_patch_info(struct cam_packet *packet,
  *                      information from patches.
  *
  * @packet:             Input packet containing Command Buffers and Patches
- * @mapped_io_list:     List in to add patches/buffers to for reference counting
  * @iommu_hdl:          IOMMU handle of the HW Device that received the packet
  * @sec_iommu_hdl:      Secure IOMMU handle of the HW Device that
  *                      received the packet
@@ -123,8 +142,7 @@ void cam_packet_util_dump_patch_info(struct cam_packet *packet,
  *                      Negative: Failure
  */
 int cam_packet_util_process_patches(struct cam_packet *packet,
-	struct list_head *mapped_io_list,  int32_t iommu_hdl, int32_t sec_mmu_hdl,
-	bool exp_mem);
+	int32_t iommu_hdl, int32_t sec_mmu_hdl, bool exp_mem);
 
 /**
  * cam_packet_util_dump_io_bufs()
@@ -186,17 +204,5 @@ int cam_presil_retrieve_buffers_from_packet(struct cam_packet *packet, int iommu
  */
 int cam_presil_send_buffers_from_packet(struct cam_packet *packet, int img_iommu_hdl,
 	int cdm_iommu_hdl);
-
-/**
- * @brief : API to handle the blob data to get blob type and size
- *
- * @length :            length of the blob
- * @blob_ptr:           blob base address
- * @blob_handler_cb:    blob handler call back
- * @user_data:          user data information
- */
-int cam_packet_util_process_generic_blob(uint32_t length, uint32_t *blob_ptr,
-	cam_packet_generic_blob_handler blob_handler_cb, void *user_data);
-
 
 #endif /* _CAM_PACKET_UTIL_H_ */

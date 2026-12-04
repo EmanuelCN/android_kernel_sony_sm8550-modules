@@ -2,12 +2,7 @@
 /*
  * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
-
 #include "cam_sync_dma_fence.h"
-#include "cam_sync_util.h"
-#include "cam_mem_mgr_api.h"
-
-extern unsigned long cam_sync_monitor_mask;
 
 /**
  * struct cam_dma_fence_row - DMA fence row
@@ -34,7 +29,6 @@ struct cam_dma_fence_device {
 	spinlock_t row_spinlocks[CAM_DMA_FENCE_MAX_FENCES];
 	struct mutex dev_lock;
 	DECLARE_BITMAP(bitmap, CAM_DMA_FENCE_MAX_FENCES);
-	struct cam_generic_fence_monitor_data **monitor_data;
 };
 
 static atomic64_t g_cam_dma_fence_seq_no;
@@ -55,10 +49,9 @@ const char *__cam_dma_fence_get_driver_name(
 void __cam_dma_fence_free(struct dma_fence *fence)
 {
 	CAM_DBG(CAM_DMA_FENCE,
-		"Free memory for dma fence context: %llu seqno: %llu",
-		fence->context, fence->seqno);
-	CAM_MEM_FREE(fence->lock);
-	CAM_MEM_FREE(fence);
+		"Free memory for dma fence seqno: %llu", fence->seqno);
+	kfree(fence->lock);
+	kfree(fence);
 }
 
 static struct dma_fence_ops cam_sync_dma_fence_ops = {
@@ -68,47 +61,15 @@ static struct dma_fence_ops cam_sync_dma_fence_ops = {
 	.release = __cam_dma_fence_free,
 };
 
-static inline struct cam_generic_fence_monitor_entry *
-	__cam_dma_fence_get_monitor_entries(int idx)
-{
-	struct cam_generic_fence_monitor_data *monitor_data;
-
-	monitor_data = CAM_GENERIC_MONITOR_GET_DATA(g_cam_dma_fence_dev->monitor_data, idx);
-	if (monitor_data->swap_monitor_entries)
-		return monitor_data->prev_monitor_entries;
-	else
-		return monitor_data->monitor_entries;
-}
-
-static inline struct cam_generic_fence_monitor_entry *
-	__cam_dma_fence_get_prev_monitor_entries(int idx)
-{
-	struct cam_generic_fence_monitor_data *monitor_data;
-
-	monitor_data = CAM_GENERIC_MONITOR_GET_DATA(g_cam_dma_fence_dev->monitor_data, idx);
-	if (monitor_data->swap_monitor_entries)
-		return monitor_data->monitor_entries;
-	else
-		return monitor_data->prev_monitor_entries;
-}
-
 static void __cam_dma_fence_print_table(void)
 {
 	int i;
 	struct cam_dma_fence_row *row;
 	struct dma_fence *fence;
 
-	/* Index zero is marked as an invalid slot */
-	for (i = 1; i < CAM_DMA_FENCE_MAX_FENCES; i++) {
+	for (i = 0; i < CAM_DMA_FENCE_MAX_FENCES; i++) {
 		spin_lock_bh(&g_cam_dma_fence_dev->row_spinlocks[i]);
 		row = &g_cam_dma_fence_dev->rows[i];
-
-		/* free slots starting this index */
-		if (row->state == CAM_DMA_FENCE_STATE_INVALID) {
-			spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[i]);
-			return;
-		}
-
 		fence = row->fence;
 		CAM_INFO(CAM_DMA_FENCE,
 			"Idx: %d seqno: %llu name: %s state: %d",
@@ -120,15 +81,14 @@ static void __cam_dma_fence_print_table(void)
 static int __cam_dma_fence_find_free_idx(uint32_t *idx)
 {
 	int rc = 0;
-	bool bit;
+	bool bit = false;
 
 	do {
 		*idx = find_first_zero_bit(g_cam_dma_fence_dev->bitmap, CAM_DMA_FENCE_MAX_FENCES);
-		if (*idx >=  CAM_DMA_FENCE_MAX_FENCES) {
+		if (*idx >= CAM_DMA_FENCE_MAX_FENCES) {
 			rc = -ENOMEM;
 			break;
 		}
-
 		bit = test_and_set_bit(*idx, g_cam_dma_fence_dev->bitmap);
 	} while (bit);
 
@@ -171,17 +131,12 @@ static void __cam_dma_fence_init_row(const char *name,
 
 	spin_lock_bh(&g_cam_dma_fence_dev->row_spinlocks[idx]);
 	row = &g_cam_dma_fence_dev->rows[idx];
+	memset(row, 0, sizeof(*row));
 	row->fence = dma_fence;
 	row->fd = fd;
 	row->state = CAM_DMA_FENCE_STATE_ACTIVE;
 	row->ext_dma_fence = ext_dma_fence;
 	strscpy(row->name, name, CAM_DMA_FENCE_NAME_LEN);
-
-	if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE, &cam_sync_monitor_mask)) {
-		cam_generic_fence_update_monitor_array(idx,
-			&g_cam_dma_fence_dev->dev_lock, g_cam_dma_fence_dev->monitor_data,
-			CAM_FENCE_OP_CREATE);
-	}
 	spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[idx]);
 }
 
@@ -191,7 +146,6 @@ void __cam_dma_fence_signal_cb(
 	struct cam_dma_fence_signal_sync_obj signal_sync_obj;
 	struct cam_dma_fence_row *dma_fence_row =
 		container_of(cb, struct cam_dma_fence_row, fence_cb);
-	uint32_t idx;
 
 	if (dma_fence_row->state == CAM_DMA_FENCE_STATE_INVALID) {
 		CAM_ERR(CAM_DMA_FENCE, "dma fence seqno: %llu is in invalid state: %d",
@@ -215,47 +169,7 @@ void __cam_dma_fence_signal_cb(
 		signal_sync_obj.status = dma_fence_get_status_locked(fence);
 		dma_fence_row->state = CAM_DMA_FENCE_STATE_SIGNALED;
 		dma_fence_row->sync_cb(dma_fence_row->sync_obj, &signal_sync_obj);
-		if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE,
-			&cam_sync_monitor_mask)) {
-			__cam_dma_fence_find_fence_in_table(dma_fence_row->fd, &idx);
-			cam_generic_fence_update_monitor_array(idx,
-				&g_cam_dma_fence_dev->dev_lock,
-				g_cam_dma_fence_dev->monitor_data,
-				CAM_FENCE_OP_UNREGISTER_ON_SIGNAL);
-		}
 	}
-}
-
-static void __cam_dma_fence_dump_monitor_array(int dma_row_idx)
-{
-	struct dma_fence *fence;
-	struct cam_generic_fence_monitor_obj_info obj_info;
-	struct cam_dma_fence_row *row;
-
-	if (!g_cam_dma_fence_dev->monitor_data ||
-		!test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE, &cam_sync_monitor_mask))
-		return;
-
-	if (!CAM_GENERIC_MONITOR_GET_DATA(g_cam_dma_fence_dev->monitor_data,
-		dma_row_idx)->prev_obj_id)
-		return;
-
-	row = &g_cam_dma_fence_dev->rows[dma_row_idx];
-	fence = row->fence;
-
-	obj_info.name = row->name;
-	obj_info.obj_id = row->fd;
-	obj_info.state = row->state;
-	obj_info.ref_cnt = kref_read(&fence->refcount);
-	obj_info.monitor_data = CAM_GENERIC_MONITOR_GET_DATA(
-		g_cam_dma_fence_dev->monitor_data, dma_row_idx);
-	obj_info.fence_type = CAM_GENERIC_FENCE_TYPE_DMA_FENCE;
-	obj_info.sync_id = row->sync_obj;
-	obj_info.monitor_entries =
-		__cam_dma_fence_get_monitor_entries(dma_row_idx);
-	obj_info.prev_monitor_entries =
-		__cam_dma_fence_get_prev_monitor_entries(dma_row_idx);
-	cam_generic_fence_dump_monitor_array(&obj_info);
 }
 
 int cam_dma_fence_get_put_ref(
@@ -263,7 +177,6 @@ int cam_dma_fence_get_put_ref(
 {
 	struct dma_fence *dma_fence;
 	struct cam_dma_fence_row *row;
-	int rc = 0;
 
 	if ((dma_fence_row_idx < 0) ||
 		(dma_fence_row_idx >= CAM_DMA_FENCE_MAX_FENCES)) {
@@ -279,8 +192,8 @@ int cam_dma_fence_get_put_ref(
 		CAM_ERR(CAM_DMA_FENCE,
 			"dma fence at idx: %d is in invalid state: %d",
 			dma_fence_row_idx, row->state);
-		rc = -EINVAL;
-		goto monitor_dump;
+		spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
+		return -EINVAL;
 	}
 
 	dma_fence = row->fence;
@@ -296,12 +209,7 @@ int cam_dma_fence_get_put_ref(
 		kref_read(&dma_fence->refcount), (get_or_put ? "getref" : "putref"),
 		dma_fence->seqno);
 
-	return rc;
-
-monitor_dump:
-	__cam_dma_fence_dump_monitor_array(dma_fence_row_idx);
-	spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
-	return rc;
+	return 0;
 }
 
 static struct dma_fence *cam_dma_fence_get_fence_from_sync_file(
@@ -374,9 +282,10 @@ struct dma_fence *cam_dma_fence_get_fence_from_fd(
 int cam_dma_fence_register_cb(int32_t *sync_obj, int32_t *dma_fence_idx,
 	cam_sync_callback_for_dma_fence sync_cb)
 {
-	int                       rc = 0, dma_fence_row_idx;
-	struct cam_dma_fence_row *row;
-	struct dma_fence         *dma_fence;
+	int rc = 0;
+	int dma_fence_row_idx = 0;
+	struct cam_dma_fence_row *row = NULL;
+	struct dma_fence *dma_fence = NULL;
 
 	if (!sync_obj || !dma_fence_idx || !sync_cb) {
 		CAM_ERR(CAM_DMA_FENCE,
@@ -398,17 +307,11 @@ int cam_dma_fence_register_cb(int32_t *sync_obj, int32_t *dma_fence_idx,
 	dma_fence = row->fence;
 
 	if (row->state != CAM_DMA_FENCE_STATE_ACTIVE) {
-		if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE,
-			&cam_sync_monitor_mask))
-			cam_generic_fence_update_monitor_array(dma_fence_row_idx,
-				&g_cam_dma_fence_dev->dev_lock,
-				g_cam_dma_fence_dev->monitor_data,
-				CAM_FENCE_OP_SKIP_REGISTER_CB);
 		CAM_ERR(CAM_DMA_FENCE,
 			"dma fence at idx: %d fd: %d seqno: %llu is not active, current state: %d",
 			dma_fence_row_idx, row->fd, dma_fence->seqno, row->state);
 		rc = -EINVAL;
-		goto monitor_dump;
+		goto end;
 	}
 
 	/**
@@ -417,16 +320,10 @@ int cam_dma_fence_register_cb(int32_t *sync_obj, int32_t *dma_fence_idx,
 	 * possible that same fd is returned to a new fence.
 	 */
 	if (row->cb_registered_for_sync) {
-		if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE,
-			&cam_sync_monitor_mask))
-			cam_generic_fence_update_monitor_array(dma_fence_row_idx,
-				&g_cam_dma_fence_dev->dev_lock, g_cam_dma_fence_dev->monitor_data,
-				CAM_FENCE_OP_ALREADY_REGISTERED_CB);
-
 		CAM_WARN(CAM_DMA_FENCE,
 			"dma fence at idx: %d fd: %d seqno: %llu has already registered a cb for sync: %d - same fd for 2 fences?",
 			dma_fence_row_idx, row->fd, dma_fence->seqno, row->sync_obj);
-		goto monitor_dump;
+		goto end;
 	}
 
 	rc = dma_fence_add_callback(row->fence, &row->fence_cb,
@@ -435,13 +332,8 @@ int cam_dma_fence_register_cb(int32_t *sync_obj, int32_t *dma_fence_idx,
 		CAM_ERR(CAM_DMA_FENCE,
 			"Failed to register cb for dma fence fd: %d seqno: %llu rc: %d",
 			row->fd, dma_fence->seqno, rc);
-		goto monitor_dump;
+		goto end;
 	}
-
-	if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE, &cam_sync_monitor_mask))
-		cam_generic_fence_update_monitor_array(dma_fence_row_idx,
-			&g_cam_dma_fence_dev->dev_lock, g_cam_dma_fence_dev->monitor_data,
-			CAM_FENCE_OP_REGISTER_CB);
 
 	row->cb_registered_for_sync = true;
 	row->sync_obj = *sync_obj;
@@ -450,11 +342,8 @@ int cam_dma_fence_register_cb(int32_t *sync_obj, int32_t *dma_fence_idx,
 	CAM_DBG(CAM_DMA_FENCE,
 		"CB successfully registered for dma fence fd: %d seqno: %llu for sync_obj: %d",
 		row->fd, dma_fence->seqno, *sync_obj);
-	spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
-	return rc;
 
-monitor_dump:
-	__cam_dma_fence_dump_monitor_array(dma_fence_row_idx);
+end:
 	spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
 	return rc;
 }
@@ -469,10 +358,10 @@ static int __cam_dma_fence_signal_fence(
 	spin_lock_bh(dma_fence->lock);
 	fence_signaled = dma_fence_is_signaled_locked(dma_fence);
 	if (fence_signaled) {
-		rc = -EPERM;
 		CAM_DBG(CAM_DMA_FENCE,
 			"dma fence seqno: %llu is already signaled",
 			dma_fence->seqno);
+		rc = -EINVAL;
 		goto end;
 	}
 
@@ -490,7 +379,7 @@ int cam_dma_fence_internal_signal(
 	int32_t dma_fence_row_idx,
 	struct cam_dma_fence_signal *signal_dma_fence)
 {
-	int rc;
+	int rc = 0;
 	struct dma_fence *dma_fence = NULL;
 	struct cam_dma_fence_row *row = NULL;
 
@@ -509,40 +398,37 @@ int cam_dma_fence_internal_signal(
 	dma_fence = row->fence;
 
 	if (IS_ERR_OR_NULL(dma_fence)) {
+		spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
 		CAM_ERR(CAM_DMA_FENCE, "DMA fence in row: %d is invalid",
 			dma_fence_row_idx);
-		rc = -EINVAL;
-		goto monitor_dump;
+		return -EINVAL;
 	}
 
 	if (row->state == CAM_DMA_FENCE_STATE_SIGNALED) {
+		spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
 		CAM_WARN(CAM_DMA_FENCE,
 			"dma fence fd: %d[seqno: %llu] already in signaled state",
 			signal_dma_fence->dma_fence_fd, dma_fence->seqno);
-		rc = 0;
-		goto monitor_dump;
+		return 0;
 	}
-
-	if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE, &cam_sync_monitor_mask))
-		cam_generic_fence_update_monitor_array(dma_fence_row_idx,
-			&g_cam_dma_fence_dev->dev_lock, g_cam_dma_fence_dev->monitor_data,
-			CAM_FENCE_OP_SIGNAL);
 
 	if (row->cb_registered_for_sync) {
 		if (!dma_fence_remove_callback(row->fence, &row->fence_cb)) {
 			CAM_ERR(CAM_DMA_FENCE,
 				"Failed to remove cb for dma fence seqno: %llu fd: %d",
 				dma_fence->seqno, row->fd);
-			rc = -EINVAL;
-			goto monitor_dump;
+			spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
+			return -EINVAL;
 		}
 	}
 
 	rc = __cam_dma_fence_signal_fence(dma_fence, signal_dma_fence->status);
-	if (rc)
+	if (rc) {
 		CAM_WARN(CAM_DMA_FENCE,
 			"dma fence seqno: %llu fd: %d already signaled rc: %d",
 			dma_fence->seqno, row->fd, rc);
+		rc = 0;
+	}
 
 	row->state = CAM_DMA_FENCE_STATE_SIGNALED;
 	spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
@@ -552,29 +438,30 @@ int cam_dma_fence_internal_signal(
 		signal_dma_fence->dma_fence_fd, dma_fence->seqno,
 		signal_dma_fence->status, rc);
 
-	return 0;
-
-monitor_dump:
-	__cam_dma_fence_dump_monitor_array(dma_fence_row_idx);
-	spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_fence_row_idx]);
 	return rc;
 }
 
 int cam_dma_fence_signal_fd(struct cam_dma_fence_signal *signal_dma_fence)
 {
+	int rc = 0;
 	uint32_t idx;
 	struct dma_fence *dma_fence = NULL;
 
+	mutex_lock(&g_cam_dma_fence_dev->dev_lock);
 	dma_fence = __cam_dma_fence_find_fence_in_table(
 		signal_dma_fence->dma_fence_fd, &idx);
 
 	if (IS_ERR_OR_NULL(dma_fence)) {
 		CAM_ERR(CAM_DMA_FENCE, "Failed to find dma fence for fd: %d",
 			signal_dma_fence->dma_fence_fd);
+		mutex_unlock(&g_cam_dma_fence_dev->dev_lock);
 		return -EINVAL;
 	}
 
-	return cam_dma_fence_internal_signal(idx, signal_dma_fence);
+	rc = cam_dma_fence_internal_signal(idx, signal_dma_fence);
+	mutex_unlock(&g_cam_dma_fence_dev->dev_lock);
+
+	return rc;
 }
 
 static int __cam_dma_fence_get_fd(int32_t *row_idx,
@@ -589,13 +476,13 @@ static int __cam_dma_fence_get_fd(int32_t *row_idx,
 	if (__cam_dma_fence_find_free_idx(&idx))
 		goto end;
 
-	dma_fence_lock = CAM_MEM_ZALLOC(sizeof(spinlock_t), GFP_KERNEL);
+	dma_fence_lock = kzalloc(sizeof(spinlock_t), GFP_KERNEL);
 	if (!dma_fence_lock)
 		goto free_idx;
 
-	dma_fence = CAM_MEM_ZALLOC(sizeof(struct dma_fence), GFP_KERNEL);
+	dma_fence = kzalloc(sizeof(struct dma_fence), GFP_KERNEL);
 	if (!dma_fence) {
-		CAM_MEM_FREE(dma_fence_lock);
+		kfree(dma_fence_lock);
 		goto free_idx;
 	}
 
@@ -657,78 +544,41 @@ end:
 	return rc;
 }
 
-void __cam_dma_fence_save_previous_monitor_data(int dma_row_idx)
-{
-	struct cam_generic_fence_monitor_data *row_mon_data;
-	struct cam_dma_fence_row *row;
-
-	if (!g_cam_dma_fence_dev->monitor_data)
-		return;
-
-	row = &g_cam_dma_fence_dev->rows[dma_row_idx];
-	row_mon_data = CAM_GENERIC_MONITOR_GET_DATA(
-	g_cam_dma_fence_dev->monitor_data, dma_row_idx);
-
-	/* save current usage details into prev variables */
-	strscpy(row_mon_data->prev_name, row->name, CAM_DMA_FENCE_NAME_LEN);
-	row_mon_data->prev_obj_id          = row->fd;
-	row_mon_data->prev_sync_id         = row->sync_obj;
-	row_mon_data->prev_state           = row->state;
-	row_mon_data->swap_monitor_entries = !row_mon_data->swap_monitor_entries;
-	row_mon_data->prev_monitor_head    = atomic64_read(&row_mon_data->monitor_head);
-}
-
 static int __cam_dma_fence_release(int32_t dma_row_idx)
 {
-	struct dma_fence         *dma_fence;
-	struct cam_dma_fence_row *row;
-	int                       rc;
+	int rc;
+	struct dma_fence *dma_fence = NULL;
+	struct cam_dma_fence_row *row = NULL;
 
+	mutex_lock(&g_cam_dma_fence_dev->dev_lock);
 	spin_lock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_row_idx]);
 	row = &g_cam_dma_fence_dev->rows[dma_row_idx];
 	dma_fence = row->fence;
 
 	if (row->state == CAM_DMA_FENCE_STATE_INVALID) {
+		spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_row_idx]);
+		mutex_unlock(&g_cam_dma_fence_dev->dev_lock);
 		CAM_ERR(CAM_DMA_FENCE, "Invalid row index: %u, state: %u",
 			dma_row_idx, row->state);
-		rc = -EINVAL;
-		goto monitor_dump;
+		return -EINVAL;
 	}
 
-	if (row->state == CAM_DMA_FENCE_STATE_ACTIVE) {
+	if (row->state == CAM_DMA_FENCE_STATE_ACTIVE)
 		CAM_WARN(CAM_DMA_FENCE,
 			"Unsignaled fence being released name: %s seqno: %llu fd: %d",
 			row->name, dma_fence->seqno, row->fd);
-		if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE,
-			&cam_sync_monitor_mask))
-			cam_generic_fence_update_monitor_array(dma_row_idx,
-				&g_cam_dma_fence_dev->dev_lock,
-				g_cam_dma_fence_dev->monitor_data,
-				CAM_FENCE_OP_SIGNAL);
-	}
 
-	/* Ensure dma fence is signaled prior to release */
+	/* Ensure camera dma fence is signaled prior to release */
 	if (!row->ext_dma_fence) {
 		rc = __cam_dma_fence_signal_fence(dma_fence, -ECANCELED);
 		if ((!rc) && (row->state == CAM_DMA_FENCE_STATE_SIGNALED))
 			CAM_WARN(CAM_DMA_FENCE,
-				"Unsignaled fence being released name: %s seqno: %llu fd: %d, row was marked as signaled",
+				"Unsignaled fence being released but row was marked signaled name: %s seqno: %llu fd: %d",
 				row->name, dma_fence->seqno, row->fd);
 	}
-
 	CAM_DBG(CAM_DMA_FENCE,
 		"Releasing dma fence with fd: %d[%s] row_idx: %u current ref_cnt: %u",
 		row->fd, row->name, dma_row_idx, kref_read(&dma_fence->refcount));
-
-	if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE, &cam_sync_monitor_mask)) {
-		/* Update monitor entries & save data before row memset to 0 */
-		cam_generic_fence_update_monitor_array(dma_row_idx,
-			&g_cam_dma_fence_dev->dev_lock, g_cam_dma_fence_dev->monitor_data,
-			CAM_FENCE_OP_DESTROY);
-		if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE_DUMP, &cam_sync_monitor_mask))
-			__cam_dma_fence_dump_monitor_array(dma_row_idx);
-		__cam_dma_fence_save_previous_monitor_data(dma_row_idx);
-	}
 
 	/* putref on dma fence */
 	dma_fence_put(dma_fence);
@@ -737,13 +587,8 @@ static int __cam_dma_fence_release(int32_t dma_row_idx)
 	memset(row, 0, sizeof(struct cam_dma_fence_row));
 	clear_bit(dma_row_idx, g_cam_dma_fence_dev->bitmap);
 	spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_row_idx]);
-
+	mutex_unlock(&g_cam_dma_fence_dev->dev_lock);
 	return 0;
-
-monitor_dump:
-	__cam_dma_fence_dump_monitor_array(dma_row_idx);
-	spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[dma_row_idx]);
-	return rc;
 }
 
 static int __cam_dma_fence_release_fd(int fd)
@@ -799,41 +644,20 @@ void cam_dma_fence_close(void)
 				kref_read(&row->fence->refcount));
 
 			/* If registered for cb, remove cb */
-			if (row->cb_registered_for_sync) {
-				if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE,
-					&cam_sync_monitor_mask))
-					cam_generic_fence_update_monitor_array(i,
-						NULL,
-						g_cam_dma_fence_dev->monitor_data,
-						CAM_FENCE_OP_UNREGISTER_CB);
+			if (row->cb_registered_for_sync)
 				dma_fence_remove_callback(row->fence, &row->fence_cb);
-			}
 
 			/* Signal and put if the dma fence is created from camera */
 			if (!row->ext_dma_fence) {
-				if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE,
-					&cam_sync_monitor_mask))
-					cam_generic_fence_update_monitor_array(i,
-						NULL,
-						g_cam_dma_fence_dev->monitor_data,
-						CAM_FENCE_OP_SIGNAL);
 				__cam_dma_fence_signal_fence(row->fence, -EADV);
 			}
+
 			dma_fence_put(row->fence);
 			memset(row, 0, sizeof(struct cam_dma_fence_row));
 			clear_bit(i, g_cam_dma_fence_dev->bitmap);
 		}
 		spin_unlock_bh(&g_cam_dma_fence_dev->row_spinlocks[i]);
 	}
-
-	if (g_cam_dma_fence_dev->monitor_data) {
-		for (i = 0; i < CAM_DMA_FENCE_TABLE_SZ; i++) {
-			CAM_MEM_FREE(g_cam_dma_fence_dev->monitor_data[i]);
-			g_cam_dma_fence_dev->monitor_data[i] = NULL;
-		}
-	}
-	CAM_MEM_FREE(g_cam_dma_fence_dev->monitor_data);
-	g_cam_dma_fence_dev->monitor_data = NULL;
 
 	mutex_unlock(&g_cam_dma_fence_dev->dev_lock);
 	CAM_DBG(CAM_DMA_FENCE, "Close on Camera DMA fence driver");
@@ -842,17 +666,6 @@ void cam_dma_fence_close(void)
 void cam_dma_fence_open(void)
 {
 	mutex_lock(&g_cam_dma_fence_dev->dev_lock);
-
-	if (test_bit(CAM_GENERIC_FENCE_TYPE_DMA_FENCE, &cam_sync_monitor_mask)) {
-		g_cam_dma_fence_dev->monitor_data = CAM_MEM_ZALLOC(
-			sizeof(struct cam_generic_fence_monitor_data *) *
-			CAM_DMA_FENCE_TABLE_SZ, GFP_KERNEL);
-		if (!g_cam_dma_fence_dev->monitor_data) {
-			CAM_WARN(CAM_DMA_FENCE, "Failed to allocate memory %d",
-				sizeof(struct cam_generic_fence_monitor_data *) *
-				CAM_DMA_FENCE_TABLE_SZ);
-		}
-	}
 
 	/* DMA fence seqno reset */
 	atomic64_set(&g_cam_dma_fence_seq_no, 0);
@@ -864,7 +677,7 @@ int cam_dma_fence_driver_init(void)
 {
 	int i;
 
-	g_cam_dma_fence_dev = CAM_MEM_ZALLOC(sizeof(struct cam_dma_fence_device), GFP_KERNEL);
+	g_cam_dma_fence_dev = kzalloc(sizeof(struct cam_dma_fence_device), GFP_KERNEL);
 	if (!g_cam_dma_fence_dev)
 		return -ENOMEM;
 
@@ -873,10 +686,6 @@ int cam_dma_fence_driver_init(void)
 		spin_lock_init(&g_cam_dma_fence_dev->row_spinlocks[i]);
 
 	bitmap_zero(g_cam_dma_fence_dev->bitmap, CAM_DMA_FENCE_MAX_FENCES);
-
-	/* zero will be considered an invalid slot */
-	set_bit(0, g_cam_dma_fence_dev->bitmap);
-
 	g_cam_dma_fence_dev->dma_fence_context = dma_fence_context_alloc(1);
 
 	CAM_DBG(CAM_DMA_FENCE, "Camera DMA fence driver initialized");
@@ -885,7 +694,7 @@ int cam_dma_fence_driver_init(void)
 
 void cam_dma_fence_driver_deinit(void)
 {
-	CAM_MEM_FREE(g_cam_dma_fence_dev);
+	kfree(g_cam_dma_fence_dev);
 	g_cam_dma_fence_dev = NULL;
 	CAM_DBG(CAM_DMA_FENCE, "Camera DMA fence driver deinitialized");
 }

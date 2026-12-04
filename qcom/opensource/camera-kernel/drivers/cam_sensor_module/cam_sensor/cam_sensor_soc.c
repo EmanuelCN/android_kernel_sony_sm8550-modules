@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2019, 2021 The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/of.h>
@@ -12,7 +12,6 @@
 #include <cam_req_mgr_util.h>
 #include "cam_sensor_soc.h"
 #include "cam_soc_util.h"
-#include "cam_mem_mgr_api.h"
 
 int32_t cam_sensor_get_sub_module_index(struct device_node *of_node,
 	struct cam_sensor_board_info *s_info)
@@ -109,14 +108,14 @@ static int32_t cam_sensor_init_bus_params(struct cam_sensor_ctrl_t *s_ctrl)
 		"master_type: %d", s_ctrl->io_master_info.master_type);
 	/* Initialize cci_client */
 	if (s_ctrl->io_master_info.master_type == CCI_MASTER) {
-		s_ctrl->io_master_info.cci_client = CAM_MEM_ZALLOC(sizeof(
+		s_ctrl->io_master_info.cci_client = kzalloc(sizeof(
 			struct cam_sensor_cci_client), GFP_KERNEL);
 		if (!(s_ctrl->io_master_info.cci_client)) {
 			CAM_ERR(CAM_SENSOR, "Memory allocation failed");
 			return -ENOMEM;
 		}
 	} else if (s_ctrl->io_master_info.master_type == I2C_MASTER) {
-		if (!(s_ctrl->io_master_info.qup_client))
+		if (!(s_ctrl->io_master_info.client))
 			return -EINVAL;
 	} else if (s_ctrl->io_master_info.master_type == I3C_MASTER) {
 		CAM_DBG(CAM_SENSOR, "I3C Master Type");
@@ -139,7 +138,7 @@ static int32_t cam_sensor_driver_get_dt_data(struct cam_sensor_ctrl_t *s_ctrl)
 	struct device_node *of_parent = NULL;
 	struct cam_hw_soc_info *soc_info = &s_ctrl->soc_info;
 
-	s_ctrl->sensordata = CAM_MEM_ZALLOC(sizeof(*sensordata), GFP_KERNEL);
+	s_ctrl->sensordata = kzalloc(sizeof(*sensordata), GFP_KERNEL);
 	if (!s_ctrl->sensordata)
 		return -ENOMEM;
 
@@ -217,15 +216,16 @@ static int32_t cam_sensor_driver_get_dt_data(struct cam_sensor_ctrl_t *s_ctrl)
 	}
 
 	if (s_ctrl->io_master_info.master_type == CCI_MASTER) {
-
 		/* Get CCI master */
-		if (of_property_read_u32(of_node, "cci-master",
-			&s_ctrl->cci_i2c_master)) {
+		rc = of_property_read_u32(of_node, "cci-master",
+			&s_ctrl->cci_i2c_master);
+		CAM_DBG(CAM_SENSOR, "cci-master %d, rc %d",
+			s_ctrl->cci_i2c_master, rc);
+		if (rc < 0) {
 			/* Set default master 0 */
 			s_ctrl->cci_i2c_master = MASTER_0;
+			rc = 0;
 		}
-		CAM_DBG(CAM_SENSOR, "cci-master %d",
-			s_ctrl->cci_i2c_master);
 
 		of_parent = of_get_parent(of_node);
 		if (of_property_read_u32(of_parent, "cell-index",
@@ -255,26 +255,9 @@ static int32_t cam_sensor_driver_get_dt_data(struct cam_sensor_ctrl_t *s_ctrl)
 		sensordata->pos_yaw = 360;
 	}
 
-	if (of_property_read_u32(of_node, "aon-camera-id", &s_ctrl->aon_camera_id)) {
+	if (of_property_read_u8(of_node, "aon-camera-id", &s_ctrl->aon_camera_id)) {
 		CAM_DBG(CAM_SENSOR, "cell_idx: %d is not used for AON usecase", soc_info->index);
 		s_ctrl->aon_camera_id = NOT_AON_CAM;
-	} else {
-		CAM_INFO(CAM_SENSOR,
-			"AON Sensor detected in cell_idx: %d aon_camera_id: %d phy_index: %d",
-			soc_info->index, s_ctrl->aon_camera_id,
-			s_ctrl->sensordata->subdev_id[SUB_MODULE_CSIPHY]);
-		if ((s_ctrl->sensordata->subdev_id[SUB_MODULE_CSIPHY] == 2) &&
-			(s_ctrl->aon_camera_id != AON_CAM2)) {
-			CAM_ERR(CAM_SENSOR, "Incorrect AON camera id for cphy_index %d",
-				s_ctrl->sensordata->subdev_id[SUB_MODULE_CSIPHY]);
-			s_ctrl->aon_camera_id = NOT_AON_CAM;
-		}
-		if ((s_ctrl->sensordata->subdev_id[SUB_MODULE_CSIPHY] == 4) &&
-			(s_ctrl->aon_camera_id != AON_CAM1)) {
-			CAM_ERR(CAM_SENSOR, "Incorrect AON camera id for cphy_index %d",
-				s_ctrl->sensordata->subdev_id[SUB_MODULE_CSIPHY]);
-			s_ctrl->aon_camera_id = NOT_AON_CAM;
-		}
 	}
 
 	rc = cam_sensor_util_aon_registration(
@@ -290,17 +273,10 @@ static int32_t cam_sensor_driver_get_dt_data(struct cam_sensor_ctrl_t *s_ctrl)
 	else
 		s_ctrl->hw_no_ops = true;
 
-	cam_sensor_utils_parse_pm_ctrl_flag(of_node, &(s_ctrl->io_master_info));
-	CAM_INFO(CAM_SENSOR,
-		"master: %d (1-CCI, 2-I2C, 3-SPI, 4-I3C) pm_ctrl_client_enable: %d",
-		s_ctrl->io_master_info.master_type,
-		(!s_ctrl->io_master_info.qup_client) ? 0 :
-			s_ctrl->io_master_info.qup_client->pm_ctrl_client_enable);
-
 	return rc;
 
 FREE_SENSOR_DATA:
-	CAM_MEM_FREE(sensordata);
+	kfree(sensordata);
 	s_ctrl->sensordata = NULL;
 
 	return rc;
@@ -320,22 +296,16 @@ int32_t cam_sensor_parse_dt(struct cam_sensor_ctrl_t *s_ctrl)
 
 	/* Initialize mutex */
 	mutex_init(&(s_ctrl->cam_sensor_mutex));
-	mutex_init(&(s_ctrl->read_buf_lock));
-	INIT_LIST_HEAD(&(s_ctrl->read_buf_list));
 
 	/* Initialize default parameters */
 	for (i = 0; i < soc_info->num_clk; i++) {
 		soc_info->clk[i] = devm_clk_get(soc_info->dev,
 					soc_info->clk_name[i]);
-		if (IS_ERR(soc_info->clk[i])) {
+		if (!soc_info->clk[i]) {
 			CAM_ERR(CAM_SENSOR, "get failed for %s",
 				 soc_info->clk_name[i]);
 			rc = -ENOENT;
 			return rc;
-		} else if (!soc_info->clk[i]) {
-			CAM_DBG(CAM_SENSOR, "%s handle is NULL skip get",
-				soc_info->clk_name[i]);
-			continue;
 		}
 	}
 	/* Initialize regulators to default parameters */

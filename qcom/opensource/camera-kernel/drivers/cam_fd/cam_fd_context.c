@@ -16,11 +16,11 @@ static const char fd_dev_name[] = "cam-fd";
 
 /* Functions in Available state */
 static int __cam_fd_ctx_acquire_dev_in_available(struct cam_context *ctx,
-	struct cam_acquire_dev_cmd_unified *args)
+	struct cam_acquire_dev_cmd *cmd)
 {
 	int rc;
 
-	rc = cam_context_acquire_dev_to_hw(ctx, args);
+	rc = cam_context_acquire_dev_to_hw(ctx, cmd);
 	if (rc) {
 		CAM_ERR(CAM_FD, "Failed in Acquire dev, rc=%d", rc);
 		return rc;
@@ -136,12 +136,8 @@ static int __cam_fd_ctx_flush_dev_in_activated(struct cam_context *ctx,
 	struct cam_flush_dev_cmd *cmd)
 {
 	int rc;
-	struct cam_context_utils_flush_args flush_args;
 
-	flush_args.cmd = cmd;
-	flush_args.flush_active_req = true;
-
-	rc = cam_context_flush_dev_to_hw(ctx, &flush_args);
+	rc = cam_context_flush_dev_to_hw(ctx, cmd);
 	if (rc)
 		CAM_ERR(CAM_ICP, "Failed to flush device, rc=%d", rc);
 

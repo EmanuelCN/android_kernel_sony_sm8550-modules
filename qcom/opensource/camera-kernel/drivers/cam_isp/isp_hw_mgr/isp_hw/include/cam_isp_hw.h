@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_ISP_HW_H_
@@ -17,7 +17,7 @@
 #include "cam_hw_mgr_intf.h"
 
 /* Maximum length of tag while dumping */
-#define CAM_ISP_HW_DUMP_TAG_MAX_LEN 128
+#define CAM_ISP_HW_DUMP_TAG_MAX_LEN 64
 /* Max isp hw pid values number */
 #define CAM_ISP_HW_MAX_PID_VAL      4
 /* Maximum number of output ports that map to an architecture specific input path */
@@ -28,26 +28,8 @@
  */
 #define CAM_ISP_RES_NAME_LEN      16
 
-/*
- * MAX len of line_buffer
- */
-#define LINE_BUFFER_LEN      1500
-
 /* Access core_info of isp resource node */
 #define cam_isp_res_core_info(res) (((struct cam_hw_info *)res->hw_intf->hw_priv)->core_info)
-
-/* Add reg/val pair to buffer array and update the index */
-#define CAM_ISP_ADD_REG_VAL_PAIR(buf_array, length, index, offset, val)                      \
-	do {                                                                                 \
-		if (unlikely(index >= (length - 1))) {                                       \
-			CAM_ERR(CAM_ISP,                                                     \
-				"Exceed buf size %u when adding reg/val at index %u and %u", \
-				length, index, index+1);                                     \
-		} else {                                                                     \
-			buf_array[(index)++] = offset;                                       \
-			buf_array[(index)++] = val;                                          \
-		}                                                                            \
-	} while (0)
 
 enum cam_isp_exposure_type {
 	CAM_ISP_LAST_EXPOSURE,
@@ -59,13 +41,6 @@ enum cam_isp_exposure_type {
 enum cam_isp_bw_control_action {
 	CAM_ISP_BW_CONTROL_EXCLUDE       = 0,
 	CAM_ISP_BW_CONTROL_INCLUDE       = 1
-};
-
-enum cam_isp_multi_ctxt_idx {
-	CAM_ISP_MULTI_CTXT_0,
-	CAM_ISP_MULTI_CTXT_1,
-	CAM_ISP_MULTI_CTXT_2,
-	CAM_ISP_MULTI_CTXT_MAX
 };
 
 /*
@@ -85,26 +60,11 @@ struct cam_isp_bw_control_args {
  * @hw_intf:             Isp hw intf pointer
  * @request_id:          Request Id
  * @skip_clk_data_rst:   Skip resetting any clk info
- * @is_drv_config_en:    Enable clk DRV while setting this clk rate
- * @clock_updated:       If clock is updated for any of the cores
  */
 struct cam_isp_apply_clk_bw_args {
 	struct cam_hw_intf                *hw_intf;
 	uint64_t                           request_id;
 	bool                               skip_clk_data_rst;
-	bool                               is_drv_config_en;
-	bool                               clock_updated;
-};
-
-/*
- * struct cam_isp_sof_ts_data
- *
- * @boot_time           Raw monotonic boot time
- * @sof_ts:             SOF reigster timestamp
- */
-struct cam_isp_sof_ts_data {
-	struct timespec64     boot_time;
-	uint64_t              sof_ts;
 };
 
 /*
@@ -113,13 +73,11 @@ struct cam_isp_sof_ts_data {
  * @mono_time:          Monotonic boot time
  * @vt_time:            AV Timer time
  * @ticks:              Qtimer ticks
- * @sof_ts:             SOF reigster timestamp
  */
 struct cam_isp_timestamp {
-	struct timespec64                mono_time;
-	struct timespec64                vt_time;
-	uint64_t                         ticks;
-	uint64_t                         sof_ts;
+	struct timespec64       mono_time;
+	struct timespec64       vt_time;
+	uint64_t                ticks;
 };
 
 /*
@@ -203,7 +161,6 @@ enum cam_isp_hw_cmd_type {
 	CAM_ISP_HW_CMD_BW_UPDATE,
 	CAM_ISP_HW_CMD_BW_UPDATE_V2,
 	CAM_ISP_HW_CMD_BW_CONTROL,
-	CAM_ISP_HW_CMD_FCG_CONFIG,
 	CAM_ISP_HW_CMD_STOP_BUS_ERR_IRQ,
 	CAM_ISP_HW_CMD_GET_REG_DUMP,
 	CAM_ISP_HW_CMD_UBWC_UPDATE,
@@ -227,7 +184,6 @@ enum cam_isp_hw_cmd_type {
 	CAM_ISP_HW_CMD_FE_TRIGGER_CMD,
 	CAM_ISP_HW_CMD_UNMASK_BUS_WR_IRQ,
 	CAM_ISP_HW_CMD_IS_CONSUMED_ADDR_SUPPORT,
-	CAM_ISP_HW_CMD_GET_LAST_CONSUMED_ADDR,
 	CAM_ISP_HW_CMD_GET_RES_FOR_MID,
 	CAM_ISP_HW_CMD_BLANKING_UPDATE,
 	CAM_ISP_HW_CMD_CSID_CLOCK_DUMP,
@@ -258,22 +214,14 @@ enum cam_isp_hw_cmd_type {
 	CAM_ISP_HW_CMD_APPLY_CLK_BW_UPDATE,
 	CAM_ISP_HW_CMD_INIT_CONFIG_UPDATE,
 	CAM_ISP_HW_CSID_MINI_DUMP,
-	CAM_ISP_HW_IFE_BUS_MINI_DUMP,
-	CAM_ISP_HW_SFE_BUS_MINI_DUMP,
+	CAM_ISP_HW_BUS_MINI_DUMP,
 	CAM_ISP_HW_USER_DUMP,
 	CAM_ISP_HW_CMD_RDI_LCR_CFG,
 	CAM_ISP_HW_CMD_DRV_CONFIG,
-	CAM_ISP_HW_CMD_CSID_DUMP_CROP_REG,
-	CAM_ISP_HW_CMD_MC_CTXT_SEL,
-	CAM_ISP_HW_CMD_IRQ_COMP_CFG,
-	CAM_ISP_HW_CMD_IRQ_INJECTION,
-	CAM_ISP_HW_CMD_DUMP_IRQ_DESCRIPTION,
-	CAM_ISP_HW_CMD_GET_SET_PRIM_SOF_TS_ADDR,
-	CAM_ISP_HW_CMD_UBWC_UPDATE_V3,
-	CAM_ISP_HW_CMD_WM_CONFIG_UPDATE_V2,
 	CAM_ISP_HW_CMD_DYNAMIC_CLOCK_UPDATE,
-	CAM_ISP_HW_CMD_EXP_INFO_UPDATE,
-	CAM_ISP_HW_CMD_READ_RST_PERF_CNTRS,
+	CAM_ISP_HW_CMD_SET_SYNC_HW_IDX,
+	CAM_ISP_HW_CMD_BUS_WM_DISABLE,
+	CAM_ISP_HW_CMD_BUFFER_ALIGNMENT_UPDATE,
 	CAM_ISP_HW_CMD_MAX,
 };
 
@@ -351,32 +299,26 @@ struct cam_isp_blanking_config {
  * @brief:              Structure to pass error event details to hw mgr
  *
  * @err_type:           Type of error being reported
- * @err_mask:           Exact error of the err_type
  *
  */
 struct cam_isp_hw_error_event_info {
 	uint32_t    err_type;
-	uint32_t    err_mask;
 };
 
 /**
- * struct cam_isp_hw_bufdone_event_info:
+ * struct cam_isp_hw_compdone_event_info:
  *
  * @brief:              Structure to pass bufdone event details to hw mgr
  *
+ * @num_res:            Number of valid resource IDs in this event
  * @res_id:             Resource IDs to report buf dones
- * @comp_grp_id:        Bus comp group id
  * @last_consumed_addr: Last consumed addr for resource ID at that index
- * @is_hw_ctxt_comp:    Indicates if the buf done event is hw context composite
- * @is_early_done:      Indicates if its an early done event
  *
  */
-struct cam_isp_hw_bufdone_event_info {
-	uint32_t res_id;
-	uint32_t comp_grp_id;
-	uint32_t last_consumed_addr;
-	bool     is_hw_ctxt_comp;
-	bool     is_early_done;
+struct cam_isp_hw_compdone_event_info {
+	uint32_t num_res;
+	uint32_t res_id[CAM_NUM_OUT_PER_COMP_IRQ_MAX];
+	uint32_t last_consumed_addr[CAM_NUM_OUT_PER_COMP_IRQ_MAX];
 };
 
 /*
@@ -469,65 +411,10 @@ struct cam_isp_hw_get_res_for_mid {
 	uint32_t                       out_res_id;
 };
 
-/**
- * struct cam_isp_hw_fcg_get_size:
- *
- * @Brief:            Get the size of KMD buf FCG config needs
- *
- * @num_types:        Num of types(STATS/PHASE) for each FCG config
- * @num_ctxs:         Num of contexts for each FCG config in MC_TFE
- * @kmd_size:         Size of KMD buffer that will be used for FCG
- * @fcg_supported:    Indicate whether FCG is supported by the hardware
- */
-struct cam_isp_hw_fcg_get_size {
-	uint32_t                                     num_types;
-	uint32_t                                     num_ctxs;
-	uint32_t                                     kmd_size;
-	bool                                         fcg_supported;
-};
-
-/**
- * struct cam_isp_hw_fcg_update:
- *
- * @Brief:            Get FCG update and pass to lower level processing
- *
- * @cmd_addr:         Command buffer address that FCG configs are written into
- * @cmd_size:         Size of the command
- * @prediction_idx:   Indicate exact FCG predictions to be used
- * @data:             Exact FCG configs
- */
-struct cam_isp_hw_fcg_update {
-	uintptr_t                                    cmd_buf_addr;
-	uint32_t                                     cmd_size;
-	uint32_t                                     prediction_idx;
-	void                                        *data;
-};
-
-/**
- * struct cam_isp_hw_fcg_cmd
- *
- * @Brief:            Union struct for fcg related cmd
- *
- * @res:              Resource node
- * @cmd_type:         Command type
- * @get_size_flag:    Indicate to get kmd size for FCG or apply FCG update
- *                    True - Get the size of KMD buffer to carry reg/val pairs
- *                    False - Apply FCG update and pass it to SFE/IFE/MC_TFE
- */
-struct cam_isp_hw_fcg_cmd {
-	struct cam_isp_resource_node                *res;
-	enum cam_isp_hw_cmd_type                     cmd_type;
-	bool                                         get_size_flag;
-	union {
-		struct cam_isp_hw_fcg_update         fcg_update;
-		struct cam_isp_hw_fcg_get_size       fcg_get_size;
-	} u;
-};
-
 /*
  * struct cam_isp_hw_get_cmd_update:
  *
- * @Brief:           Get cmd buffer update for different CMD types
+ * @Brief:          Get cmd buffer update for different CMD types
  *
  * @res:             Resource node
  * @cmd_type:        Command type for which to get update
@@ -538,6 +425,7 @@ struct cam_isp_hw_fcg_cmd {
  * @cmd:             Command buffer information
  * @use_scratch_cfg: To indicate if it's scratch buffer config
  * @trigger_cdm_en:  Flag to indicate if cdm is trigger
+ * @reg_write:        if set use AHB to config rup/aup
  *
  */
 struct cam_isp_hw_get_cmd_update {
@@ -552,6 +440,7 @@ struct cam_isp_hw_get_cmd_update {
 		struct cam_isp_hw_get_wm_update      *rm_update;
 	};
 	bool trigger_cdm_en;
+	bool reg_write;
 };
 
 /*
@@ -608,6 +497,20 @@ struct cam_isp_hw_dump_header {
 };
 
 /**
+ * struct cam_isp_session_data - Session data
+ *
+ * @Brief:          ISP session or usecase data
+ *
+ * @link_hdl:       Link handle
+ * @is_shdr:        Indicate is usecase is shdr
+ *
+ */
+struct cam_isp_session_data {
+	int32_t   link_hdl;
+	bool      is_shdr;
+};
+
+/**
  * struct cam_isp_hw_intf_data - ISP hw intf data
  *
  * @Brief:        isp hw intf pointer and pid list data
@@ -622,50 +525,20 @@ struct cam_isp_hw_intf_data {
 	uint32_t                num_hw_pid;
 	uint32_t                hw_pid[CAM_ISP_HW_MAX_PID_VAL];
 };
-
-
-/**
- * struct cam_isp_hw_regiter_dump_data - ISP skip reg dump data
- *
- * @Brief:        ISP skip reg dump data
- *
- * @skip_regdump:              Regdump skip required for this target or not
- * @skip_regdump_start_offset: Start register address which needs to skip register dump
- * @skip_regdump_stop_offset:  Register address which needs to stop skiping register dump
- *
- */
-
-struct cam_isp_hw_regiter_dump_data {
-	bool                    skip_regdump;
-	uint32_t                skip_regdump_start_offset;
-	uint32_t                skip_regdump_stop_offset;
-};
-
 /**
  * struct cam_isp_hw_bus_cap:
  *
- * @Brief:         ISP hw capabilities
+ * @Brief:         ISP hw bus capabilities
  *
  * @max_out_res_type:       Maximum value of out resource type supported by hw
  * @num_perf_counters:      Number of perf counters supported
- * @max_fcg_ch_ctx:         Maximum number of channels/contexts in FCG config provided by hw header
- * @max_fcg_predictions:    Maximum number of predictions in FCG config provided by hw header
- * @max_dt_supported:       Maximum number of DTs CSID can decode
- * @fcg_supported:          Indicate whether FCG config is supported by the hw
- * @num_wr_perf_counters:   Number of perf counters for write
  * @support_consumed_addr:  Indicate whether HW has last consumed addr reg
  *
  */
 struct cam_isp_hw_cap {
-	uint32_t                             max_out_res_type;
-	uint32_t                             num_perf_counters;
-	uint32_t                             num_wr_perf_counters;
-	uint32_t                             max_fcg_ch_ctx;
-	uint32_t                             max_fcg_predictions;
-	uint32_t                             max_dt_supported;
-	bool                                 fcg_supported;
-	bool                                 support_consumed_addr;
-	struct cam_isp_hw_regiter_dump_data  skip_regdump_data;
+	uint32_t                max_out_res_type;
+	uint32_t                num_perf_counters;
+	bool                    support_consumed_addr;
 };
 
 /**
@@ -708,61 +581,6 @@ struct cam_isp_hw_init_config_update {
 struct cam_isp_hw_overflow_info {
 	int                     res_id;
 	bool                    is_bus_overflow;
-};
-
-enum cam_isp_irq_inject_reg_unit_type {
-	CAM_ISP_CSID_TOP_REG,
-	CAM_ISP_CSID_RX_REG,
-	CAM_ISP_CSID_PATH_IPP_REG,
-	CAM_ISP_CSID_PATH_PPP_REG,
-	CAM_ISP_CSID_PATH_RDI0_REG,
-	CAM_ISP_CSID_PATH_RDI1_REG,
-	CAM_ISP_CSID_PATH_RDI2_REG,
-	CAM_ISP_CSID_PATH_RDI3_REG,
-	CAM_ISP_CSID_PATH_RDI4_REG,
-	CAM_ISP_IFE_0_BUS_WR_INPUT_IF_IRQ_SET_0_REG,
-	CAM_ISP_IFE_0_BUS_WR_INPUT_IF_IRQ_SET_1_REG,
-	CAM_ISP_SFE_0_BUS_RD_INPUT_IF_IRQ_SET_REG,
-	CAM_ISP_SFE_0_BUS_WR_INPUT_IF_IRQ_SET_0_REG,
-	CAM_ISP_REG_UNIT_MAX
-};
-
-/*
- * struct cam_isp_irq_inject_param:
- *
- * @Brief: Params for isp irq injection
- *
- * @hw_type  :  Hw to inject IRQ
- * @hw_idx   :  Index of the selected hw
- * @reg_unit :  Register to set irq
- * @irq_mask :  IRQ to be triggered
- * @req_id   :  Req to trigger the IRQ
- * @is_valid :  Flag to indicate current set of params is valid or not
- * @line_buf :  Buffer to temporarily keep log
- */
-struct cam_isp_irq_inject_param {
-	int32_t  hw_type;
-	int32_t  hw_idx;
-	int32_t  reg_unit;
-	int32_t  irq_mask;
-	uint64_t req_id;
-	bool     is_valid;
-	char     line_buf[LINE_BUFFER_LEN];
-};
-
-/*
- * struct cam_isp_params_injection:
- *
- * @Brief: args for irq injection or irq desc dump
- *
- * @param        :  Params for isp irq injection
- * @vfe_hw_info  :  Vfe hw info
- * @sfe_hw_info  :  Sfe hw info
- */
-struct cam_isp_params_injection {
-	struct cam_isp_irq_inject_param *param;
-	void                            *vfe_hw_info;
-	void                            *sfe_hw_info;
 };
 
 #endif /* _CAM_ISP_HW_H_ */

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/timer.h>
@@ -121,8 +120,7 @@ static int cam_lrme_hw_dump(
 	req_ts = ktime_to_timespec64(req->submit_timestamp);
 
 	if (diff < CAM_LRME_RESPONSE_TIME_THRESHOLD) {
-		CAM_INFO(CAM_LRME,
-			"No error req %lld req timestamp:[%lld.%06lld] curr timestamp:[%lld.%06lld]",
+		CAM_INFO(CAM_LRME, "No error req %lld %ld:%06ld %ld:%06ld",
 			dump_args->request_id,
 			req_ts.tv_sec,
 			req_ts.tv_nsec/NSEC_PER_USEC,
@@ -132,8 +130,7 @@ static int cam_lrme_hw_dump(
 		return 0;
 	}
 
-	CAM_INFO(CAM_LRME,
-		"Error req %lld req timestamp:[%lld.%06lld] curr timestamp:[%lld.%06lld]",
+	CAM_INFO(CAM_LRME, "Error req %lld %ld:%06ld %ld:%06ld",
 		dump_args->request_id,
 		req_ts.tv_sec,
 		req_ts.tv_nsec/NSEC_PER_USEC,
@@ -408,11 +405,6 @@ static int cam_lrme_hw_util_process_config_hw(struct cam_hw_info *lrme_hw,
 	}
 
 	mem_base = CAM_SOC_GET_REG_MAP_CAM_BASE(soc_info, CAM_LRME_BASE_IDX);
-	if (mem_base == -1) {
-		CAM_ERR(CAM_LRME, "failed to get mem_base, index: %d num_reg_map: %u",
-			CAM_LRME_BASE_IDX, soc_info->num_reg_map);
-		return -EINVAL;
-	}
 
 	hw_cdm_info->cdm_ops->cdm_write_changebase(cmd_buf_addr, mem_base);
 	cmd_buf_addr += size;
@@ -586,14 +578,13 @@ static int cam_lrme_hw_util_submit_req(struct cam_lrme_core *lrme_core,
 		cdm_cmd->userdata = NULL;
 		cdm_cmd->cookie = 0;
 		cdm_cmd->gen_irq_arb = false;
-		cdm_cmd->fast_complete = NULL;
 
 		for (i = 0; i <= frame_req->num_hw_update_entries; i++) {
 			cmd = (frame_req->hw_update_entries + i);
-			cdm_cmd->cmd_flex[i].bl_addr.mem_handle = cmd->handle;
-			cdm_cmd->cmd_flex[i].offset = cmd->offset;
-			cdm_cmd->cmd_flex[i].len = cmd->len;
-			cdm_cmd->cmd_flex[i].arbitrate = false;
+			cdm_cmd->cmd[i].bl_addr.mem_handle = cmd->handle;
+			cdm_cmd->cmd[i].offset = cmd->offset;
+			cdm_cmd->cmd[i].len = cmd->len;
+			cdm_cmd->cmd[i].arbitrate = false;
 		}
 
 		rc = cam_cdm_submit_bls(hw_cdm_info->cdm_handle, cdm_cmd);

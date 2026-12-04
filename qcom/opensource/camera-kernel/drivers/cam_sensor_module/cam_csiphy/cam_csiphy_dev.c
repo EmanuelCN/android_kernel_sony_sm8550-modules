@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include "cam_csiphy_dev.h"
@@ -17,7 +17,7 @@ static struct dentry *root_dentry;
 
 static inline void cam_csiphy_trigger_reg_dump(struct csiphy_device *csiphy_dev)
 {
-	cam_csiphy_common_status_reg_dump(csiphy_dev, true);
+	cam_csiphy_common_status_reg_dump(csiphy_dev);
 
 	if (csiphy_dev->en_full_phy_reg_dump)
 		cam_csiphy_reg_dump(&csiphy_dev->soc_info);
@@ -28,81 +28,59 @@ static inline void cam_csiphy_trigger_reg_dump(struct csiphy_device *csiphy_dev)
 	}
 }
 
-static void cam_csiphy_clk_dump(struct csiphy_device *csiphy_dev)
+int cam_csiphy_format_secure_phy_lane_info(
+	struct csiphy_device *csiphy_dev, int offset)
 {
-	int i = 0;
-	struct cam_hw_soc_info *soc_info;
-
-	soc_info = &csiphy_dev->soc_info;
-
-	if (csiphy_dev->curr_clk_vote_level >= CAM_MAX_VOTE)
-		return;
-
-	for (i = 0; i < soc_info->num_clk; i++) {
-		CAM_INFO(CAM_CSIPHY, "PHY[%d] Clock Name=%s Clock Rate=%d",
-			soc_info->index,
-			soc_info->clk_name[i],
-			soc_info->clk_rate[csiphy_dev->curr_clk_vote_level][i]);
-	}
-}
-
-static int cam_csiphy_format_secure_phy_lane_info(
-	struct csiphy_device *csiphy_dev, int offset, uint64_t *mask)
-{
+	struct cam_csiphy_tz_secure_info *tz_secure_info;
 	struct cam_csiphy_param *param;
-	uint64_t phy_lane_sel_mask = 0;
+
+	if (!csiphy_dev) {
+		CAM_ERR(CAM_CSIPHY, "Invalid param, csiphy_dev: %s",
+			CAM_IS_NULL_TO_STR(csiphy_dev));
+		return -EINVAL;
+	}
+
+	if (offset >= CSIPHY_MAX_INSTANCES_PER_PHY) {
+		CAM_ERR(CAM_CSIPHY, "Invalid CSIPHY param offset: %d",
+			offset);
+		return -EINVAL;
+	}
 
 	param = &csiphy_dev->csiphy_info[offset];
+	tz_secure_info = &param->secure_info;
 
 	if (param->csiphy_3phase) {
 		if (param->lane_enable & CPHY_LANE_0)
-			phy_lane_sel_mask |= LANE_0_SEL;
+			tz_secure_info->phy_lane_sel_mask |= LANE_0_SEL;
 		if (param->lane_enable & CPHY_LANE_1)
-			phy_lane_sel_mask |= LANE_1_SEL;
+			tz_secure_info->phy_lane_sel_mask |= LANE_1_SEL;
 		if (param->lane_enable & CPHY_LANE_2)
-			phy_lane_sel_mask |= LANE_2_SEL;
-		phy_lane_sel_mask <<= CPHY_LANE_SELECTION_SHIFT;
+			tz_secure_info->phy_lane_sel_mask |= LANE_2_SEL;
+		tz_secure_info->phy_lane_sel_mask <<= CPHY_LANE_SELECTION_SHIFT;
 	} else {
 		if (param->lane_enable & DPHY_LANE_0)
-			phy_lane_sel_mask |= LANE_0_SEL;
+			tz_secure_info->phy_lane_sel_mask |= LANE_0_SEL;
 		if (param->lane_enable & DPHY_LANE_1)
-			phy_lane_sel_mask |= LANE_1_SEL;
+			tz_secure_info->phy_lane_sel_mask |= LANE_1_SEL;
 		if (param->lane_enable & DPHY_LANE_2)
-			phy_lane_sel_mask |= LANE_2_SEL;
+			tz_secure_info->phy_lane_sel_mask |= LANE_2_SEL;
 		if (param->lane_enable & DPHY_LANE_3)
-			phy_lane_sel_mask |= LANE_3_SEL;
-		phy_lane_sel_mask <<= DPHY_LANE_SELECTION_SHIFT;
+			tz_secure_info->phy_lane_sel_mask |= LANE_3_SEL;
+		tz_secure_info->phy_lane_sel_mask <<= DPHY_LANE_SELECTION_SHIFT;
 	}
 	if (csiphy_dev->soc_info.index > MAX_SUPPORTED_PHY_IDX) {
 		CAM_ERR(CAM_CSIPHY, "Invalid PHY index: %u",
 			csiphy_dev->soc_info.index);
 			return -EINVAL;
 	}
-
-	phy_lane_sel_mask |= BIT(csiphy_dev->soc_info.index);
-	*mask = phy_lane_sel_mask;
+	tz_secure_info->phy_lane_sel_mask |= BIT(csiphy_dev->soc_info.index);
 
 	CAM_DBG(CAM_CSIPHY, "Formatted PHY[%u] phy_lane_sel_mask: 0x%llx",
-		csiphy_dev->soc_info.index, *mask);
+		csiphy_dev->soc_info.index,
+		tz_secure_info->phy_lane_sel_mask);
 
 	return 0;
 
-}
-
-static int cam_csiphy_get_session_index(struct csiphy_device *csiphy_dev,
-	uint32_t lane_assign)
-{
-	int i;
-	struct cam_csiphy_param *param;
-
-	for (i = 0; i < CSIPHY_MAX_INSTANCES_PER_PHY; i++) {
-		param = &csiphy_dev->csiphy_info[i];
-
-		if (param->lane_assign == lane_assign)
-			break;
-	}
-
-	return i;
 }
 
 static void cam_csiphy_populate_secure_info(
@@ -112,34 +90,35 @@ static void cam_csiphy_populate_secure_info(
 	struct cam_csiphy_secure_info *secure_info =
 		(struct cam_csiphy_secure_info *)data;
 	struct cam_csiphy_param *param;
+	struct cam_csiphy_tz_secure_info *tz_secure_info;
 
 	for (i = 0; i < CSIPHY_MAX_INSTANCES_PER_PHY; i++) {
 		param = &csiphy_dev->csiphy_info[i];
 
 		if (param->secure_mode &&
 			param->lane_assign == secure_info->lane_assign) {
+			tz_secure_info = &param->secure_info;
 
-			param->secure_info.cdm_hw_idx_mask = secure_info->cdm_hw_idx_mask;
-			param->secure_info.csid_hw_idx_mask = secure_info->csid_hw_idx_mask;
-			param->secure_info.vc_mask = secure_info->vc_mask;
-			param->secure_info.phy_lane_sel_mask = 0;
+			tz_secure_info->cdm_hw_idx_mask = secure_info->cdm_hw_idx_mask;
+			tz_secure_info->csid_hw_idx_mask = secure_info->csid_hw_idx_mask;
+			tz_secure_info->vc_mask = secure_info->vc_mask;
+			tz_secure_info->phy_lane_sel_mask = 0;
 
-			if (!cam_csiphy_format_secure_phy_lane_info(csiphy_dev, i,
-				&param->csiphy_phy_lane_sel_mask)) {
+			if (!cam_csiphy_format_secure_phy_lane_info(csiphy_dev, i)) {
 				param->secure_info_updated =  true;
 
 				CAM_DBG(CAM_CSIPHY,
 					"PHY[%d] secure info, phy_lane_mask: 0x%llx, ife: 0x%x, cdm: 0x%x, vc_mask: 0x%llx",
 					csiphy_dev->soc_info.index,
-					param->csiphy_phy_lane_sel_mask,
-					param->secure_info.csid_hw_idx_mask,
-					param->secure_info.cdm_hw_idx_mask,
-					param->secure_info.vc_mask);
+					tz_secure_info->phy_lane_sel_mask,
+					tz_secure_info->csid_hw_idx_mask,
+					tz_secure_info->cdm_hw_idx_mask,
+					tz_secure_info->vc_mask);
 			} else
 				CAM_ERR(CAM_CSIPHY,
 					"Error in formatting PHY[%u] phy_lane_sel_mask: 0x%llx",
 					csiphy_dev->soc_info.index,
-					param->csiphy_phy_lane_sel_mask);
+					tz_secure_info->phy_lane_sel_mask);
 
 			break;
 		}
@@ -150,61 +129,14 @@ static void cam_csiphy_populate_secure_info(
 
 }
 
-static inline int cam_csiphy_drv_ops_util(bool halt,
-	struct csiphy_device *csiphy_dev, struct cam_csiphy_param *param,
-	struct cam_subdev_msg_phy_halt_resume_info *halt_resume_info)
-{
-	int rc = 0, drv_idx = param->conn_csid_idx;
-	unsigned long clk_rate;
-
-	if (!csiphy_dev->soc_info.is_clk_drv_en || !param->use_hw_client_voting ||
-		!param->is_drv_config_en)
-		return rc;
-
-	CAM_DBG(CAM_CSIPHY,
-		"PHY: %d, CSID: %d DRV info : use hw client %d, enable drv config %d, op=%s",
-		csiphy_dev->soc_info.index, param->conn_csid_idx,
-		param->use_hw_client_voting, param->is_drv_config_en,
-		(halt_resume_info->csid_state == CAM_SUBDEV_PHY_CSID_HALT) ? "HALT" : "RESUME");
-
-	if (halt) {
-		clk_rate = csiphy_dev->soc_info.applied_src_clk_rates.hw_client[drv_idx].high;
-		rc = cam_soc_util_set_src_clk_rate(&csiphy_dev->soc_info,
-			CAM_CLK_SW_CLIENT_IDX, clk_rate, 0);
-		if (rc)
-			CAM_ERR(CAM_CSIPHY,
-				"PHY[%d] CSID HALT: csiphy set_rate %ld failed rc: %d",
-				csiphy_dev->soc_info.index, clk_rate, rc);
-	} else {
-		int32_t src_idx = csiphy_dev->soc_info.src_clk_idx;
-		uint32_t lowest_clk_level = csiphy_dev->soc_info.lowest_clk_level;
-
-		clk_rate = csiphy_dev->soc_info.clk_rate[lowest_clk_level][src_idx];
-		rc = cam_soc_util_set_src_clk_rate(&csiphy_dev->soc_info,
-			CAM_CLK_SW_CLIENT_IDX, clk_rate, 0);
-		if (rc)
-			CAM_ERR(CAM_CSIPHY,
-				"PHY[%d] CSID RESUME: csiphy _set_rate %ld failed rc: %d",
-				csiphy_dev->soc_info.index, clk_rate, rc);
-	}
-
-	return rc;
-}
-
 static void cam_csiphy_subdev_handle_message(struct v4l2_subdev *sd,
 	enum cam_subdev_message_type_t message_type, void *data)
 {
 	struct csiphy_device *csiphy_dev = v4l2_get_subdevdata(sd);
 	uint32_t phy_idx;
-	int rc = 0;
 
 	if (!data) {
 		CAM_ERR(CAM_CSIPHY, "Empty Payload");
-		return;
-	}
-
-	if (!csiphy_dev) {
-		CAM_ERR(CAM_CSIPHY, "csiphy_dev ptr is NULL");
 		return;
 	}
 
@@ -218,13 +150,10 @@ static void cam_csiphy_subdev_handle_message(struct v4l2_subdev *sd,
 	switch (message_type) {
 	case CAM_SUBDEV_MESSAGE_REG_DUMP: {
 		cam_csiphy_trigger_reg_dump(csiphy_dev);
-		cam_csiphy_clk_dump(csiphy_dev);
-
 		break;
 	}
 	case CAM_SUBDEV_MESSAGE_APPLY_CSIPHY_AUX: {
 		cam_csiphy_trigger_reg_dump(csiphy_dev);
-		cam_csiphy_clk_dump(csiphy_dev);
 
 		if (!csiphy_dev->skip_aux_settings) {
 			cam_csiphy_update_auxiliary_mask(csiphy_dev);
@@ -237,92 +166,6 @@ static void cam_csiphy_subdev_handle_message(struct v4l2_subdev *sd,
 	}
 	case CAM_SUBDEV_MESSAGE_DOMAIN_ID_SECURE_PARAMS: {
 		cam_csiphy_populate_secure_info(csiphy_dev, data);
-
-		break;
-	}
-	case CAM_SUBDEV_MESSAGE_CONN_CSID_INFO: {
-		struct cam_subdev_msg_phy_conn_csid_info *conn_csid_info =
-			(struct cam_subdev_msg_phy_conn_csid_info *) data;
-		int idx;
-		struct cam_csiphy_param *param;
-
-		idx = cam_csiphy_get_session_index(csiphy_dev, conn_csid_info->lane_cfg);
-		if (idx >= CSIPHY_MAX_INSTANCES_PER_PHY) {
-			CAM_ERR(CAM_CSIPHY, "Phy session not found %d %d",
-				csiphy_dev->soc_info.index, conn_csid_info->lane_cfg);
-			break;
-		}
-
-		param = &csiphy_dev->csiphy_info[idx];
-		param->conn_csid_idx = conn_csid_info->core_idx;
-
-		CAM_DBG(CAM_CSIPHY, "PHY: %d, CSID: %d connected", csiphy_dev->soc_info.index,
-			param->conn_csid_idx);
-		break;
-	}
-	case CAM_SUBDEV_MESSAGE_DRV_INFO: {
-		struct cam_subdev_msg_phy_drv_info *drv_info =
-			(struct cam_subdev_msg_phy_drv_info *) data;
-		int idx;
-		struct cam_csiphy_param *param;
-
-		idx = cam_csiphy_get_session_index(csiphy_dev, drv_info->lane_cfg);
-		if (idx >= CSIPHY_MAX_INSTANCES_PER_PHY) {
-			CAM_ERR(CAM_CSIPHY, "Phy session not found %d %d",
-				csiphy_dev->soc_info.index, drv_info->lane_cfg);
-			break;
-		}
-
-		param = &csiphy_dev->csiphy_info[idx];
-		param->is_drv_config_en = drv_info->is_drv_config_en;
-		param->use_hw_client_voting = drv_info->use_hw_client_voting;
-
-		CAM_DBG(CAM_CSIPHY,
-			"PHY: %d, CSID: %d DRV info : use hw client %d, enable drv config %d",
-			csiphy_dev->soc_info.index, param->conn_csid_idx,
-			param->use_hw_client_voting, param->is_drv_config_en);
-
-		break;
-	}
-	case CAM_SUBDEV_MESSAGE_NOTIFY_HALT_RESUME: {
-		struct cam_subdev_msg_phy_halt_resume_info *halt_resume_info =
-			(struct cam_subdev_msg_phy_halt_resume_info *) data;
-		int idx;
-		struct cam_csiphy_param *param;
-		struct cam_hw_soc_info *soc_info = &csiphy_dev->soc_info;
-
-		idx = cam_csiphy_get_session_index(csiphy_dev, halt_resume_info->lane_cfg);
-		if (idx >= CSIPHY_MAX_INSTANCES_PER_PHY) {
-			CAM_ERR(CAM_CSIPHY, "Phy session not found %d %d",
-				csiphy_dev->soc_info.index, halt_resume_info->lane_cfg);
-			break;
-		}
-
-		param = &csiphy_dev->csiphy_info[idx];
-		if (halt_resume_info->csid_state == CAM_SUBDEV_PHY_CSID_HALT) {
-			if (halt_resume_info->reset_resume_phy)
-				cam_csiphy_reset(csiphy_dev);
-
-			if (halt_resume_info->do_drv_ops)
-				rc = cam_csiphy_drv_ops_util(true, csiphy_dev, param,
-					halt_resume_info);
-		} else if (halt_resume_info->csid_state == CAM_SUBDEV_PHY_CSID_RESUME) {
-			if (halt_resume_info->reset_resume_phy)
-				rc = cam_csiphy_release_from_reset_state(csiphy_dev,
-					soc_info->reg_map[0].mem_base, idx);
-
-			if (halt_resume_info->do_drv_ops)
-				rc = cam_csiphy_drv_ops_util(false, csiphy_dev, param,
-					halt_resume_info);
-		} else {
-			CAM_ERR(CAM_CSIPHY,
-				"CSIPHY:%d Failed to handle CSID halt resume csid_state: %d",
-				phy_idx, halt_resume_info->csid_state);
-		}
-		break;
-	}
-	case CAM_SUBDEV_MESSAGE_CDR_SWEEP: {
-		cam_csiphy_update_qmargin_csid_vals(data, phy_idx);
 
 		break;
 	}
@@ -420,11 +263,6 @@ static long cam_csiphy_subdev_ioctl(struct v4l2_subdev *sd,
 	struct csiphy_device *csiphy_dev = v4l2_get_subdevdata(sd);
 	int rc = 0;
 
-	if (!csiphy_dev) {
-		CAM_ERR(CAM_CSIPHY, "csiphy_dev ptr is NULL");
-		return -EINVAL;
-	}
-
 	switch (cmd) {
 	case VIDIOC_CAM_CONTROL:
 		rc = cam_csiphy_core_cfg(csiphy_dev, arg);
@@ -513,14 +351,11 @@ static int cam_csiphy_component_bind(struct device *dev,
 {
 	struct cam_cpas_register_params cpas_parms;
 	struct csiphy_device *new_csiphy_dev;
-	int32_t rc = 0;
+	int32_t               rc = 0;
 	struct platform_device *pdev = to_platform_device(dev);
 	char wq_name[32];
 	int i;
-	struct timespec64 ts_start, ts_end;
-	long microsec = 0;
 
-	CAM_GET_TIMESTAMP(ts_start);
 	new_csiphy_dev = devm_kzalloc(&pdev->dev,
 		sizeof(struct csiphy_device), GFP_KERNEL);
 	if (!new_csiphy_dev)
@@ -534,7 +369,6 @@ static int cam_csiphy_component_bind(struct device *dev,
 	new_csiphy_dev->soc_info.dev_name = pdev->name;
 	new_csiphy_dev->ref_count = 0;
 	new_csiphy_dev->current_data_rate = 0;
-	new_csiphy_dev->curr_clk_vote_level = 0;
 
 	rc = cam_csiphy_parse_dt_info(pdev, new_csiphy_dev);
 	if (rc < 0) {
@@ -594,9 +428,6 @@ static int cam_csiphy_component_bind(struct device *dev,
 		new_csiphy_dev->csiphy_info[i].lane_assign = 0;
 		new_csiphy_dev->csiphy_info[i].lane_enable = 0;
 		new_csiphy_dev->csiphy_info[i].mipi_flags = 0;
-		new_csiphy_dev->csiphy_info[i].conn_csid_idx = -1;
-		new_csiphy_dev->csiphy_info[i].use_hw_client_voting = false;
-		new_csiphy_dev->csiphy_info[i].is_drv_config_en = false;
 	}
 
 	new_csiphy_dev->ops.get_dev_info = NULL;
@@ -612,7 +443,7 @@ static int cam_csiphy_component_bind(struct device *dev,
 	cpas_parms.dev = &pdev->dev;
 	cpas_parms.userdata = new_csiphy_dev;
 
-	strscpy(cpas_parms.identifier, "csiphy", CAM_HW_IDENTIFIER_LENGTH);
+	strlcpy(cpas_parms.identifier, "csiphy", CAM_HW_IDENTIFIER_LENGTH);
 
 	rc = cam_cpas_register_client(&cpas_parms);
 	if (rc) {
@@ -637,9 +468,6 @@ static int cam_csiphy_component_bind(struct device *dev,
 		pdev->name);
 
 	cam_csiphy_debug_register(new_csiphy_dev);
-	CAM_GET_TIMESTAMP(ts_end);
-	CAM_GET_TIMESTAMP_DIFF_IN_MICRO(ts_start, ts_end, microsec);
-	cam_record_bind_latency(pdev->name, microsec);
 
 	return rc;
 
@@ -658,27 +486,8 @@ static void cam_csiphy_component_unbind(struct device *dev,
 {
 	struct platform_device *pdev = to_platform_device(dev);
 
-	struct v4l2_subdev *subdev = NULL;
-	struct csiphy_device *csiphy_dev = NULL;
-
-	subdev = platform_get_drvdata(pdev);
-
-	if (!subdev) {
-		CAM_ERR(CAM_CSIPHY, "Error No data in subdev");
-		return;
-	}
-
-	csiphy_dev = v4l2_get_subdevdata(subdev);
-
-	if (!csiphy_dev) {
-		CAM_ERR(CAM_CSIPHY, "Error No data in csiphy_dev");
-		return;
-	}
-
-	if (!csiphy_dev) {
-		CAM_ERR(CAM_CSIPHY, "csiphy_dev ptr is NULL");
-		return;
-	}
+	struct v4l2_subdev *subdev = platform_get_drvdata(pdev);
+	struct csiphy_device *csiphy_dev = v4l2_get_subdevdata(subdev);
 
 	cam_csiphy_debug_unregister();
 	CAM_INFO(CAM_CSIPHY, "Unbind CSIPHY component");

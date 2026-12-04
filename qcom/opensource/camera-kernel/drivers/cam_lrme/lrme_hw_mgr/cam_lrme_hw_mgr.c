@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/module.h>
@@ -119,7 +119,7 @@ static int cam_lrme_mgr_util_packet_validate(struct cam_packet *packet,
 		return -EINVAL;
 	}
 
-	cmd_desc = (struct cam_cmd_buf_desc *)((uint8_t *)&packet->payload_flex +
+	cmd_desc = (struct cam_cmd_buf_desc *)((uint8_t *)&packet->payload +
 		packet->cmd_buf_offset);
 
 	for (i = 0; i < packet->num_cmd_buf; i++) {
@@ -150,8 +150,7 @@ static int cam_lrme_mgr_util_packet_validate(struct cam_packet *packet,
 static int cam_lrme_mgr_util_prepare_io_buffer(int32_t iommu_hdl,
 	struct cam_hw_prepare_update_args *prepare,
 	struct cam_lrme_hw_io_buffer *input_buf,
-	struct cam_lrme_hw_io_buffer *output_buf, uint32_t io_buf_size,
-	struct list_head *buf_tracker)
+	struct cam_lrme_hw_io_buffer *output_buf, uint32_t io_buf_size)
 {
 	int rc = -EINVAL;
 	uint32_t num_in_buf, num_out_buf, i, j, plane;
@@ -162,7 +161,7 @@ static int cam_lrme_mgr_util_prepare_io_buffer(int32_t iommu_hdl,
 	num_in_buf = 0;
 	num_out_buf = 0;
 	io_cfg = (struct cam_buf_io_cfg *)((uint8_t *)
-		 &prepare->packet->payload_flex +
+		 &prepare->packet->payload +
 		 prepare->packet->io_configs_offset);
 
 	for (i = 0; i < prepare->packet->num_io_configs; i++) {
@@ -178,7 +177,7 @@ static int cam_lrme_mgr_util_prepare_io_buffer(int32_t iommu_hdl,
 				break;
 
 			rc = cam_mem_get_io_buf(io_cfg[i].mem_handle[plane],
-				iommu_hdl, &io_addr[plane], &size, NULL, buf_tracker);
+				iommu_hdl, &io_addr[plane], &size, NULL);
 			if (rc) {
 				CAM_ERR(CAM_LRME, "Cannot get io buf for %d %d",
 					plane, rc);
@@ -325,7 +324,7 @@ static int cam_lrme_mgr_util_prepare_hw_update_entries(
 	}
 
 	cmd_desc = (struct cam_cmd_buf_desc *)((uint8_t *)
-		&prepare->packet->payload_flex + prepare->packet->cmd_buf_offset);
+		&prepare->packet->payload + prepare->packet->cmd_buf_offset);
 
 	for (i = 0; i < prepare->packet->num_cmd_buf; i++) {
 		rc = cam_packet_util_validate_cmd_desc(&cmd_desc[i]);
@@ -949,7 +948,7 @@ static int cam_lrme_mgr_hw_prepare_update(void *hw_mgr_priv,
 	rc = cam_lrme_mgr_util_prepare_io_buffer(
 		hw_mgr->device_iommu.non_secure, args,
 		config_args.input_buf, config_args.output_buf,
-		CAM_LRME_MAX_IO_BUFFER, args->buf_tracker);
+		CAM_LRME_MAX_IO_BUFFER);
 	if (rc) {
 		CAM_ERR(CAM_LRME, "Error in prepare IO Buf %d", rc);
 		goto error;

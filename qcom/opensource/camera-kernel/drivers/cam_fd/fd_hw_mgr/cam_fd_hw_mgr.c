@@ -75,7 +75,7 @@ static int cam_fd_mgr_util_packet_validate(struct cam_packet *packet,
 		return -EINVAL;
 	}
 
-	cmd_desc = (struct cam_cmd_buf_desc *) ((uint8_t *)&packet->payload_flex +
+	cmd_desc = (struct cam_cmd_buf_desc *) ((uint8_t *)&packet->payload +
 		packet->cmd_buf_offset);
 
 	for (i = 0; i < packet->num_cmd_buf; i++) {
@@ -476,7 +476,7 @@ static int cam_fd_mgr_util_parse_generic_cmd_buffer(
 	struct cam_cmd_buf_desc *cmd_desc = NULL;
 	int i, rc = 0;
 
-	cmd_desc = (struct cam_cmd_buf_desc *) ((uint8_t *)&packet->payload_flex +
+	cmd_desc = (struct cam_cmd_buf_desc *) ((uint8_t *)&packet->payload +
 		packet->cmd_buf_offset);
 
 	for (i = 0; i < packet->num_cmd_buf; i++) {
@@ -556,7 +556,7 @@ static int cam_fd_mgr_put_cpu_buf(struct cam_hw_prepare_update_args *prepare)
 	struct cam_buf_io_cfg *io_cfg;
 
 	io_cfg = (struct cam_buf_io_cfg *) ((uint8_t *)
-		&prepare->packet->payload_flex + prepare->packet->io_configs_offset);
+		&prepare->packet->payload + prepare->packet->io_configs_offset);
 
 	if (!io_cfg)
 		return -EINVAL;
@@ -593,7 +593,7 @@ static int cam_fd_mgr_util_prepare_io_buf_info(int32_t iommu_hdl,
 	num_out_buf = 0;
 	num_in_buf  = 0;
 	io_cfg = (struct cam_buf_io_cfg *) ((uint8_t *)
-		&prepare->packet->payload_flex + prepare->packet->io_configs_offset);
+		&prepare->packet->payload + prepare->packet->io_configs_offset);
 
 	for (i = 0; i < prepare->packet->num_io_configs; i++) {
 		CAM_DBG(CAM_FD,
@@ -630,8 +630,7 @@ static int cam_fd_mgr_util_prepare_io_buf_info(int32_t iommu_hdl,
 			if (need_io_map) {
 				rc = cam_mem_get_io_buf(
 					io_cfg[i].mem_handle[plane],
-					iommu_hdl, &io_addr[plane], &size, NULL,
-					prepare->buf_tracker);
+					iommu_hdl, &io_addr[plane], &size, NULL);
 				if (rc) {
 					CAM_ERR(CAM_FD,
 						"Failed to get io buf %u %u %u %d",
@@ -660,7 +659,6 @@ static int cam_fd_mgr_util_prepare_io_buf_info(int32_t iommu_hdl,
 					&cpu_addr[plane], &size);
 				if (rc || ((io_addr[plane] & 0xFFFFFFFF)
 					!= io_addr[plane])) {
-					rc = -ENOSPC;
 					CAM_ERR(CAM_FD,
 						"Invalid cpu buf %d %d %d %d",
 						io_cfg[i].direction,
@@ -810,7 +808,7 @@ static int cam_fd_mgr_util_prepare_hw_update_entries(
 	 * packet and update hw entries with CDM command buffers
 	 */
 	cmd_desc = (struct cam_cmd_buf_desc *)((uint8_t *)
-		&prepare->packet->payload_flex + prepare->packet->cmd_buf_offset);
+		&prepare->packet->payload + prepare->packet->cmd_buf_offset);
 
 	for (i = 0; i < prepare->packet->num_cmd_buf; i++) {
 		rc = cam_packet_util_validate_cmd_desc(&cmd_desc[i]);
@@ -1155,13 +1153,6 @@ static int cam_fd_mgr_hw_get_caps(void *hw_mgr_priv, void *hw_get_caps_args)
 	struct cam_fd_query_cap_cmd query_fd;
 	void __user *caps_handle =
 		u64_to_user_ptr(query->caps_handle);
-
-	if (sizeof(struct cam_fd_query_cap_cmd) != query->size) {
-		CAM_ERR(CAM_FD,
-			"Input query cap size:%u does not match expected query cap size: %u",
-			query->size, sizeof(struct cam_fd_query_cap_cmd));
-		return -EFAULT;
-	}
 
 	if (copy_from_user(&query_fd, caps_handle,
 		sizeof(struct cam_fd_query_cap_cmd))) {
@@ -1642,8 +1633,7 @@ hw_dump:
 	cur_ts = ktime_to_timespec64(cur_time);
 	req_ts = ktime_to_timespec64(frame_req->submit_timestamp);
 	if (diff < CAM_FD_RESPONSE_TIME_THRESHOLD) {
-		CAM_INFO(CAM_FD,
-			"No Error req %lld req timestamp:[%lld.%06lld] curr timestamp:[%lld.%06lld]",
+		CAM_INFO(CAM_FD, "No Error req %lld %ld:%06ld %ld:%06ld",
 			dump_args->request_id,
 			req_ts.tv_sec,
 			req_ts.tv_nsec/NSEC_PER_USEC,
@@ -1651,7 +1641,7 @@ hw_dump:
 			cur_ts.tv_nsec/NSEC_PER_USEC);
 		return 0;
 	}
-	CAM_INFO(CAM_FD, "Error req %lld req timestamp:[%lld.%06lld] curr timestamp:[%lld.%06lld]",
+	CAM_INFO(CAM_FD, "Error req %lld %ld:%06ld %ld:%06ld",
 		dump_args->request_id,
 		req_ts.tv_sec,
 		req_ts.tv_nsec/NSEC_PER_USEC,
@@ -1818,7 +1808,7 @@ static int cam_fd_mgr_hw_prepare_update(void *hw_mgr_priv,
 		kmd_buf.size, kmd_buf.used_bytes);
 
 	/* We do not expect any patching, but just do it anyway */
-	rc = cam_packet_util_process_patches(prepare->packet, prepare->buf_tracker,
+	rc = cam_packet_util_process_patches(prepare->packet,
 		hw_mgr->device_iommu.non_secure, -1, false);
 	if (rc) {
 		CAM_ERR(CAM_FD, "Patch FD packet failed, rc=%d", rc);
@@ -1841,13 +1831,9 @@ static int cam_fd_mgr_hw_prepare_update(void *hw_mgr_priv,
 		hw_mgr->device_iommu.non_secure, prepare,
 		prestart_args.input_buf, prestart_args.output_buf,
 		CAM_FD_MAX_IO_BUFFERS);
-
 	if (rc) {
 		CAM_ERR(CAM_FD, "Error in prepare IO Buf %d", rc);
-
-		if (rc == -ENOSPC)
-			goto error;
-		goto put_cpu_buf;
+		goto error;
 	}
 
 	rc = cam_fd_mgr_util_prepare_hw_update_entries(hw_mgr, prepare,
@@ -2158,7 +2144,7 @@ int cam_fd_hw_mgr_init(struct device_node *of_node,
 		goto detach_smmu;
 	}
 
-	g_fd_hw_mgr.work_data = CAM_MEM_ZALLOC_ARRAY(CAM_FD_WORKQ_NUM_TASK,
+	g_fd_hw_mgr.work_data = kcalloc(CAM_FD_WORKQ_NUM_TASK,
 		sizeof(struct cam_fd_mgr_work_data), GFP_KERNEL);
 
 	for (i = 0; i < CAM_FD_WORKQ_NUM_TASK; i++)

@@ -28,7 +28,6 @@
 #include "ope_dev_intf.h"
 #include "ope_bus_rd.h"
 #include "cam_common_util.h"
-#include "cam_mem_mgr_api.h"
 
 static struct ope_bus_rd *bus_rd;
 
@@ -173,7 +172,6 @@ static uint32_t *cam_ope_bus_rd_update(struct ope_hw *ope_hw_info,
 	struct ope_bus_rd_io_port_info *io_port_info;
 	size_t avaliable_size;
 	uint32_t size;
-	uint32_t write_len;
 
 	if (ctx_id < 0 || !prepare) {
 		CAM_ERR(CAM_OPE, "Invalid data: %d %x", ctx_id, prepare);
@@ -319,12 +317,7 @@ static uint32_t *cam_ope_bus_rd_update(struct ope_hw *ope_hw_info,
 					avaliable_size, size * 4);
 				return NULL;
 			}
-			write_len = (count + header_size) * sizeof(uint32_t);
-			if (cam_ope_validate_kmd_space(ope_request->ope_kmd_buf.size,
-						prepare->kmd_buf_offset, write_len)){
-				CAM_ERR(CAM_OPE, "KMD buffer validation failed");
-				return NULL;
-			}
+
 			next_buff_addr = cdm_ops->cdm_write_regrandom(
 				kmd_buf, count/2, temp_reg);
 			if (next_buff_addr > kmd_buf)
@@ -476,7 +469,6 @@ static int cam_ope_bus_rd_prepare(struct ope_hw *ope_hw_info,
 	int32_t num_stripes = 0;
 	size_t avaliable_size;
 	uint32_t size;
-	uint32_t write_len;
 
 	if (ctx_id < 0 || !data) {
 		CAM_ERR(CAM_OPE, "Invalid data: %d %x", ctx_id, data);
@@ -586,13 +578,6 @@ static int cam_ope_bus_rd_prepare(struct ope_hw *ope_hw_info,
 		return NULL;
 	}
 
-	write_len = (count + header_size) * sizeof(uint32_t);
-	rc = cam_ope_validate_kmd_space(ope_request->ope_kmd_buf.size,
-			prepare->kmd_buf_offset, write_len);
-	if (rc) {
-		CAM_ERR(CAM_OPE, "KMD buffer validation failed for go command: %d", rc);
-		goto end;
-	}
 	next_buff_addr = cdm_ops->cdm_write_regrandom(
 		kmd_buf, count/2, temp_reg);
 	if (next_buff_addr > kmd_buf)
@@ -782,7 +767,7 @@ static int cam_ope_bus_rd_probe(struct ope_hw *ope_hw_info,
 		CAM_ERR(CAM_OPE, "Invalid ope_hw_info");
 		return -EINVAL;
 	}
-	bus_rd = CAM_MEM_ZALLOC(sizeof(struct ope_bus_rd), GFP_KERNEL);
+	bus_rd = kzalloc(sizeof(struct ope_bus_rd), GFP_KERNEL);
 	if (!bus_rd) {
 		CAM_ERR(CAM_OPE, "Out of memory");
 		return -ENOMEM;

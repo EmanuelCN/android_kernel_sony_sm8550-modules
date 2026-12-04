@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/slab.h>
@@ -178,7 +178,7 @@ int cam_sfe_test_irq_line(void *hw_priv)
 {
 	struct cam_hw_info *sfe_hw = hw_priv;
 	struct cam_sfe_hw_core_info *core_info;
-	int rc = 0, local_ret;
+	int rc;
 
 	if (!hw_priv) {
 		CAM_ERR(CAM_SFE, "Invalid arguments");
@@ -187,24 +187,20 @@ int cam_sfe_test_irq_line(void *hw_priv)
 
 	core_info = sfe_hw->core_info;
 
-	local_ret = cam_sfe_init_hw(sfe_hw, NULL, 0);
-	if (local_ret) {
+	rc = cam_sfe_init_hw(sfe_hw, NULL, 0);
+	if (rc) {
 		CAM_ERR(CAM_SFE, "SFE:%d failed to init hw", sfe_hw->soc_info.index);
-		return local_ret;
+		return rc;
 	}
 
-	local_ret = cam_irq_controller_test_irq_line(core_info->sfe_irq_controller, "SFE:%d",
+	rc = cam_irq_controller_test_irq_line(core_info->sfe_irq_controller, "SFE:%d",
 		sfe_hw->soc_info.index);
-	if (local_ret) {
+	if (rc)
 		CAM_ERR(CAM_SFE, "failed to test SFE:%d", sfe_hw->soc_info.index);
-		rc = local_ret;
-	}
 
-	local_ret = cam_sfe_deinit_hw(sfe_hw, NULL, 0);
-	if (local_ret) {
+	rc = cam_sfe_deinit_hw(sfe_hw, NULL, 0);
+	if (rc)
 		CAM_ERR(CAM_SFE, "SFE:%d failed to deinit hw", sfe_hw->soc_info.index);
-		return local_ret;
-	}
 
 	return rc;
 }
@@ -294,6 +290,7 @@ int cam_sfe_start(void *hw_priv, void *start_args, uint32_t arg_size)
 	struct cam_sfe_hw_core_info       *core_info = NULL;
 	struct cam_hw_info                *sfe_hw  = hw_priv;
 	struct cam_isp_resource_node      *sfe_res;
+	struct cam_hw_soc_info            *soc_info = NULL;
 	int                                rc;
 
 	if (!hw_priv || !start_args ||
@@ -302,6 +299,7 @@ int cam_sfe_start(void *hw_priv, void *start_args, uint32_t arg_size)
 		return -EINVAL;
 	}
 
+	soc_info = &sfe_hw->soc_info;
 	core_info = (struct cam_sfe_hw_core_info *)sfe_hw->core_info;
 	sfe_res = (struct cam_isp_resource_node  *)start_args;
 	core_info->tasklet_info = sfe_res->tasklet_info;
@@ -381,6 +379,7 @@ int cam_sfe_process_cmd(void *hw_priv, uint32_t cmd_type,
 	struct cam_hw_info                *sfe_hw = hw_priv;
 	struct cam_hw_soc_info            *soc_info = NULL;
 	struct cam_sfe_hw_core_info       *core_info = NULL;
+	struct cam_sfe_hw_info            *hw_info = NULL;
 	int rc = 0;
 
 	if (!hw_priv) {
@@ -390,6 +389,7 @@ int cam_sfe_process_cmd(void *hw_priv, uint32_t cmd_type,
 
 	soc_info = &sfe_hw->soc_info;
 	core_info = (struct cam_sfe_hw_core_info *)sfe_hw->core_info;
+	hw_info = core_info->sfe_hw_info;
 
 	switch (cmd_type) {
 	case CAM_ISP_HW_CMD_GET_CHANGE_BASE:
@@ -399,7 +399,6 @@ int cam_sfe_process_cmd(void *hw_priv, uint32_t cmd_type,
 	case CAM_ISP_HW_CMD_CORE_CONFIG:
 	case CAM_ISP_HW_NOTIFY_OVERFLOW:
 	case CAM_ISP_HW_CMD_APPLY_CLK_BW_UPDATE:
-	case CAM_ISP_HW_CMD_FCG_CONFIG:
 		rc = core_info->sfe_top->hw_ops.process_cmd(
 			core_info->sfe_top->top_priv, cmd_type,
 			cmd_args, arg_size);
@@ -412,10 +411,7 @@ int cam_sfe_process_cmd(void *hw_priv, uint32_t cmd_type,
 	case CAM_ISP_HW_CMD_GET_WM_SECURE_MODE:
 	case CAM_ISP_HW_SFE_SYS_CACHE_WM_CONFIG:
 	case CAM_ISP_HW_CMD_WM_BW_LIMIT_CONFIG:
-	case CAM_ISP_HW_SFE_BUS_MINI_DUMP:
 	case CAM_ISP_HW_USER_DUMP:
-	case CAM_ISP_HW_CMD_GET_LAST_CONSUMED_ADDR:
-	case CAM_ISP_HW_CMD_READ_RST_PERF_CNTRS:
 		rc = core_info->sfe_bus_wr->hw_ops.process_cmd(
 			core_info->sfe_bus_wr->bus_priv, cmd_type,
 			cmd_args, arg_size);
@@ -442,8 +438,6 @@ int cam_sfe_process_cmd(void *hw_priv, uint32_t cmd_type,
 		fallthrough;
 	case CAM_ISP_HW_CMD_GET_RES_FOR_MID:
 	case CAM_ISP_HW_CMD_DUMP_BUS_INFO:
-	case CAM_ISP_HW_CMD_IRQ_INJECTION:
-	case CAM_ISP_HW_CMD_DUMP_IRQ_DESCRIPTION:
 		/* propagate to SFE bus wr */
 		core_info->sfe_bus_wr->hw_ops.process_cmd(
 			core_info->sfe_bus_wr->bus_priv, cmd_type,

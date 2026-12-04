@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/slab.h>
@@ -19,7 +19,6 @@
 #include "cam_debug_util.h"
 #include "cam_cdm_util.h"
 #include "cam_cpas_api.h"
-#include "cam_mem_mgr_api.h"
 
 struct cam_vfe_mux_camif_lite_data {
 	void __iomem                                *mem_base;
@@ -85,9 +84,9 @@ static int cam_vfe_camif_lite_put_evt_payload(
 		return -EINVAL;
 	}
 
-	CAM_COMMON_SANITIZE_LIST_ENTRY((*evt_payload), struct cam_vfe_top_irq_evt_payload);
 	spin_lock_irqsave(&camif_lite_priv->spin_lock, flags);
-	list_add_tail(&(*evt_payload)->list, &camif_lite_priv->free_payload_list);
+	list_add_tail(&(*evt_payload)->list,
+		&camif_lite_priv->free_payload_list);
 	*evt_payload = NULL;
 	spin_unlock_irqrestore(&camif_lite_priv->spin_lock, flags);
 
@@ -1174,16 +1173,16 @@ static int cam_vfe_camif_lite_handle_irq_bottom_half(
 		evt_info.event_data = (void *)&err_evt_info;
 		ktime_get_boottime_ts64(&ts);
 		CAM_INFO(CAM_ISP,
-			"current monotonic timestamp:[%lld.%09lld]",
+			"current monotonic time stamp seconds %lld:%lld",
 			ts.tv_sec, ts.tv_nsec);
 		CAM_INFO(CAM_ISP,
-			"ERROR timestamp:[%lld.%09lld]",
+			"ERROR time %lld:%lld",
 			camif_lite_priv->error_ts.tv_sec,
 			camif_lite_priv->error_ts.tv_nsec);
 
 		if (camif_lite_node->is_rdi_primary_res)
 			CAM_INFO(CAM_ISP,
-				"SOF timestamp:[%lld.%09lld] EPOCH timestamp:[%lld.%09lld] EOF timestamp:[%lld.%09lld]",
+				"SOF %lld:%lld EPOCH %lld:%lld EOF %lld:%lld",
 				camif_lite_priv->sof_ts.tv_sec,
 				camif_lite_priv->sof_ts.tv_nsec,
 				camif_lite_priv->epoch_ts.tv_sec,
@@ -1261,7 +1260,7 @@ int cam_vfe_camif_lite_ver3_init(
 		camif_lite_node->res_id, camif_lite_node->res_id,
 		camif_lite_node->res_name);
 
-	camif_lite_priv = CAM_MEM_ZALLOC(sizeof(*camif_lite_priv),
+	camif_lite_priv = kzalloc(sizeof(*camif_lite_priv),
 		GFP_KERNEL);
 	if (!camif_lite_priv)
 		return -ENOMEM;
@@ -1305,11 +1304,6 @@ int cam_vfe_camif_lite_ver3_deinit(
 		camif_lite_node->res_priv;
 	int                                 i = 0;
 
-	if (!camif_lite_priv) {
-		CAM_ERR(CAM_ISP, "Error! camif_priv is NULL");
-		return -ENODEV;
-	}
-
 	CAM_DBG(CAM_ISP, "VFE:%d CAMIF LITE:%d %s Deinit",
 		camif_lite_node->hw_intf->hw_idx, camif_lite_node->res_id,
 		camif_lite_node->res_name);
@@ -1326,7 +1320,12 @@ int cam_vfe_camif_lite_ver3_deinit(
 
 	camif_lite_node->res_priv = NULL;
 
-	CAM_MEM_FREE(camif_lite_priv);
+	if (!camif_lite_priv) {
+		CAM_ERR(CAM_ISP, "Error. camif_priv is NULL");
+		return -ENODEV;
+	}
+
+	kfree(camif_lite_priv);
 
 	return 0;
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include "cam_tpg_core.h"
@@ -39,9 +39,9 @@ int cam_tpg_publish_dev_info(
 	}
 
 	info->dev_id = CAM_REQ_MGR_DEVICE_TPG;
-	strscpy(info->name, CAM_TPG_NAME, sizeof(info->name));
+	strlcpy(info->name, CAM_TPG_NAME, sizeof(info->name));
 	/* Hard code for now */
-	info->p_delay = 1;
+	info->p_delay = 2;
 	info->trigger = CAM_TRIGGER_POINT_SOF;
 
 	return rc;
@@ -79,91 +79,26 @@ int cam_tpg_setup_link(
 static int cam_tpg_notify_frame_skip(
 	struct cam_req_mgr_apply_request *apply)
 {
-	struct cam_tpg_device *tpg_dev = NULL;
-
-	if (apply == NULL) {
-		CAM_ERR(CAM_TPG, "invalid parameters");
-		return -EINVAL;
-	}
-	tpg_dev = (struct cam_tpg_device *)cam_get_device_priv(apply->dev_hdl);
-	if (tpg_dev == NULL) {
-		CAM_ERR(CAM_TPG, "Device data is NULL");
-		return -EINVAL;
-	}
-
-	CAM_DBG(CAM_TPG, "TPG[%d] Got Skip frame from crm for request %lld",
-		tpg_dev->soc_info.index,
-		apply->request_id);
+	CAM_DBG(CAM_TPG, "Got Skip frame from crm");
 	return 0;
 }
 
 static int cam_tpg_apply_req(
 	struct cam_req_mgr_apply_request *apply)
 {
-	struct cam_tpg_device *tpg_dev = NULL;
-
 	if (!apply) {
 		CAM_ERR(CAM_TPG, "invalid parameters");
 		return -EINVAL;
 	}
-	tpg_dev = (struct cam_tpg_device *)
-		cam_get_device_priv(apply->dev_hdl);
-
-	if (tpg_dev == NULL) {
-		CAM_ERR(CAM_TPG, "Device data is NULL");
-		return -EINVAL;
-	}
-
-	CAM_DBG(CAM_TPG, "TPG[%d] Got Apply request from crm %lld",
-		tpg_dev->soc_info.index,
-		apply->request_id);
-	mutex_lock(&tpg_dev->mutex);
-	tpg_hw_apply(&tpg_dev->tpg_hw,
-		apply->request_id);
-	mutex_unlock(&tpg_dev->mutex);
-
+	CAM_DBG(CAM_TPG, "Got Apply request from crm %lld", apply->request_id);
 	return 0;
 }
 
 static int cam_tpg_flush_req(
-	struct cam_req_mgr_flush_request *flush_req)
+	struct cam_req_mgr_flush_request *flush)
 {
-	int rc = 0;
-	struct cam_tpg_device *tpg_dev = NULL;
-
-	if (!flush_req) {
-		CAM_ERR(CAM_TPG, "Invalid flush request handle encountered");
-		return -EINVAL;
-	}
-
-	tpg_dev = (struct cam_tpg_device *)
-		cam_get_device_priv(flush_req->dev_hdl);
-	if (!tpg_dev) {
-		CAM_ERR(CAM_TPG, "Invalid TPG handle encountered during flush req");
-		return -EINVAL;
-	}
-	CAM_DBG(CAM_TPG, "Got flush request from crm. Flush Type: %d Req: %lld",
-		flush_req->type, flush_req->req_id);
-
-	mutex_lock(&tpg_dev->mutex);
-	switch (flush_req->type) {
-	case CAM_REQ_MGR_FLUSH_TYPE_ALL:
-		rc = tpg_hw_flush_requests(&tpg_dev->tpg_hw, flush_req->req_id, true);
-		break;
-
-	case CAM_REQ_MGR_FLUSH_TYPE_CANCEL_REQ:
-		rc = tpg_hw_flush_requests(&tpg_dev->tpg_hw, flush_req->req_id, false);
-		break;
-
-	default:
-		CAM_ERR(CAM_TPG, "Invalid TPG flush type [%d] rcvd", flush_req->type);
-		rc = -EINVAL;
-	}
-	if (rc != 0)
-		CAM_ERR(CAM_TPG, "Flushing active/waiting queue failed");
-
-	mutex_unlock(&tpg_dev->mutex);
-	return rc;
+	CAM_DBG(CAM_TPG, "Got Flush request from crm");
+	return 0;
 }
 
 static int cam_tpg_process_crm_evt(
@@ -189,6 +124,7 @@ static int cam_tpg_process_crm_evt(
 				tpg_dev->soc_info.index, tpg_dev->hw_no_ops);
 		} else
 			tpg_hw_dump_status(&tpg_dev->tpg_hw);
+
 		break;
 	default:
 		CAM_DBG(CAM_TPG, "Got crm event notification: %d", event->evt_type);
@@ -373,7 +309,6 @@ static int __cam_tpg_handle_start_dev(
 	}
 	if (!tpg_dev->hw_no_ops)
 		rc = tpg_hw_start(&tpg_dev->tpg_hw);
-
 	if (rc) {
 		CAM_ERR(CAM_TPG, "TPG[%d] START_DEV failed hw_no_ops: %d",
 				tpg_dev->soc_info.index, tpg_dev->hw_no_ops);
@@ -404,23 +339,23 @@ static int __cam_tpg_handle_stop_dev(
 		return -EINVAL;
 	}
 	if (tpg_dev->state != CAM_TPG_STATE_START) {
-		CAM_ERR(CAM_TPG, "TPG[%d] not in right state[%d] to stop",
+		CAM_WARN(CAM_TPG, "TPG[%d] not in right state[%d] to stop",
 				tpg_dev->soc_info.index, tpg_dev->state);
-		rc = -EINVAL;
 	}
-
-	if ((!rc) && (!tpg_dev->hw_no_ops))
+	if (!tpg_dev->hw_no_ops)
 		rc = tpg_hw_stop(&tpg_dev->tpg_hw);
-
-
 	if (rc) {
-		CAM_ERR(CAM_TPG, "TPG[%d] STOP_DEV failed  hw_no_ops: %d",
+		CAM_ERR(CAM_TPG, "TPG[%d] STOP_DEV failed hw_no_ops: %d",
 				tpg_dev->soc_info.index, tpg_dev->hw_no_ops);
 	} else {
+		/* Free all allocated streams during stop dev */
+		if (!tpg_dev->hw_no_ops)
+			tpg_hw_free_streams(&tpg_dev->tpg_hw);
 		tpg_dev->state = CAM_TPG_STATE_ACQUIRE;
 		CAM_INFO(CAM_TPG, "TPG[%d] STOP_DEV done hw_no_ops: %d.",
 				tpg_dev->soc_info.index, tpg_dev->hw_no_ops);
 	}
+
 	return rc;
 }
 
@@ -449,7 +384,7 @@ static int cam_tpg_validate_cmd_descriptor(
 	}
 
 	if (cmd_desc->offset >= len_of_buff) {
-		CAM_ERR(CAM_TPG, "Buffer Offset: %d past length of buffer %zu",
+		CAM_ERR(CAM_TPG,"Buffer Offset: %d past length of buffer %zu",
 			cmd_desc->offset,
 			len_of_buff);
 		rc = -EINVAL;
@@ -459,7 +394,8 @@ static int cam_tpg_validate_cmd_descriptor(
 
 	if ((cmd_desc->size > remain_len) ||
 		(cmd_desc->length > cmd_desc->size)) {
-		CAM_ERR(CAM_TPG, "Invalid cmd desc, size: %zu remainlen: %zu length: %zu",
+		CAM_ERR(CAM_TPG,"Got Invalid command descriptor"
+			"cmd desc size: %zu remain len: %zu cmd desc length: %zu",
 			cmd_desc->size,
 			remain_len,
 			cmd_desc->length);
@@ -468,7 +404,8 @@ static int cam_tpg_validate_cmd_descriptor(
 	}
 
 	if (remain_len < sizeof(struct tpg_command_header_t)) {
-		CAM_ERR(CAM_TPG, "Invalid buf size, remain len: %zu cmd header size: %zu",
+		CAM_ERR(CAM_TPG, "Got invalid cmd descriptor buffer size"
+			"remain len: %zu TPG command header size: %zu",
 			remain_len,
 			sizeof(struct tpg_command_header_t));
 		rc = -EINVAL;
@@ -484,7 +421,8 @@ static int cam_tpg_validate_cmd_descriptor(
 	/* Check for cmd_header_size overflow or underflow condition */
 	if ((cmd_header_size < 0) ||
 		((SIZE_MAX - cmd_header_size) < cmd_desc->offset)) {
-		CAM_ERR(CAM_TPG, "Invalid cmd header size: %zu, offset: %d",
+		CAM_ERR(CAM_TPG, "Got invalid cmd header size"
+			"cmd header size: %zu,cmd desc offset: %d",
 			cmd_header_size,
 			cmd_desc->offset);
 		rc = -EINVAL;
@@ -492,7 +430,8 @@ static int cam_tpg_validate_cmd_descriptor(
 	}
 
 	if ((cmd_desc->offset + (size_t)cmd_header_size) > len_of_buff) {
-		CAM_ERR(CAM_TPG, "Cmd header offset mismatch, offset: %d size: %zu len: %zu",
+		CAM_ERR(CAM_TPG, "Cmd header offset mismatch"
+			"cmd desc offset: %d cmd header size: %zu len of buff: %zu",
 			cmd_desc->offset,
 			cmd_header_size,
 			len_of_buff);
@@ -522,31 +461,15 @@ static int cam_tpg_validate_cmd_descriptor(
 		break;
 	}
 	case TPG_CMD_TYPE_STREAM_CONFIG: {
-		if (cmd_header->cmd_version == 3 &&
-			cmd_header->size != sizeof(struct tpg_stream_config_v3_t)) {
+		if (cmd_header->size != sizeof(struct tpg_stream_config_t)) {
 			CAM_ERR(CAM_TPG, "Got invalid stream config command recv: %d exp: %d",
-				cmd_header->size,
-				sizeof(struct tpg_stream_config_v3_t));
-
-			rc = -EINVAL;
-			goto end;
-		} else if (cmd_header->cmd_version == 2 &&
-			cmd_header->size != sizeof(struct tpg_stream_config_t)) {
-			CAM_ERR(CAM_TPG, "Got invalid stream config cmd recv: %d exp: %d",
-				cmd_header->size,
-				sizeof(struct tpg_stream_config_t));
-
-			rc = -EINVAL;
-			goto end;
-		} else if (cmd_header->cmd_version == 1 &&
-			cmd_header->size != sizeof(struct tpg_old_stream_config_t)) {
-			CAM_ERR(CAM_TPG, "Got invalid stream config cmd recv: %d exp: %d",
-				cmd_header->size,
-				sizeof(struct tpg_old_stream_config_t));
+					cmd_header->size,
+					sizeof(struct tpg_stream_config_t));
 
 			rc = -EINVAL;
 			goto end;
 		}
+		CAM_INFO(CAM_TPG, "Got stream config cmd");
 		*cmd_type = TPG_CMD_TYPE_STREAM_CONFIG;
 		break;
 	}
@@ -559,39 +482,14 @@ static int cam_tpg_validate_cmd_descriptor(
 		*cmd_type = TPG_CMD_TYPE_ILLUMINATION_CONFIG;
 		break;
 	}
-	case TPG_CMD_TYPE_SETTINGS_CONFIG: {
-		struct tpg_settings_config_t *settings;
-
-		if (cmd_header->size != sizeof(struct tpg_settings_config_t)) {
-			CAM_ERR(CAM_TPG, "Got invalid settings config command recv: %d exp: %d",
-					cmd_header->size,
-					sizeof(struct tpg_settings_config_t));
-			rc = -EINVAL;
-			goto end;
-		}
-
-		settings = (struct tpg_settings_config_t *)cmd_header;
-		if ((cmd_desc->offset + settings->settings_array_offset) >
-			(len_of_buff -
-			settings->settings_array_size * sizeof(struct tpg_reg_settings))) {
-			CAM_ERR(CAM_TPG,
-				"Got invalid setting config, cmd offset: %u, setting array offset: %u, num reg settings: %u, size of reg setting: %zu, len of buf: %zu",
-				cmd_desc->offset, settings->settings_array_offset,
-				settings->settings_array_size, sizeof(struct tpg_reg_settings),
-				len_of_buff);
-			rc = -EINVAL;
-			goto end;
-		}
-
-		CAM_INFO(CAM_TPG, "Got settings config command");
-		*cmd_type = TPG_CMD_TYPE_SETTINGS_CONFIG;
-		break;
-	}
-
 	default:
 		rc = -EINVAL;
 		CAM_ERR(CAM_TPG, "invalid config command");
 		goto end;
+	}
+	if ((ssize_t)cmd_desc->offset > (len_of_buff - cmd_header->size)) {
+		CAM_ERR(CAM_TPG, "cmd header offset mismatch");
+		rc = -EINVAL;
 	}
 
 	*cmd_addr = (uintptr_t)cmd_header;
@@ -606,78 +504,41 @@ static int cam_tpg_cmd_buf_parse(
 {
 	int rc = 0, i = 0;
 	struct cam_cmd_buf_desc *cmd_desc = NULL;
-	struct tpg_hw_request *req = NULL;
-	uintptr_t cmd_addr = 0;
 
 	if (!tpg_dev || !packet)
 		return -EINVAL;
 
-	/* Allocate space for TPG requests */
-	req = tpg_hw_create_request(&tpg_dev->tpg_hw,
-			packet->header.request_id);
-	if (req == NULL) {
-		CAM_ERR(CAM_TPG, "TPG[%d] Unable to create hw request ",
-			tpg_dev->soc_info.index);
+	if (!packet->num_cmd_buf) {
+		CAM_ERR(CAM_TPG, "Invalid num_cmd_buffer = %d",
+			packet->num_cmd_buf);
 		return -EINVAL;
 	}
 
-	rc = tpg_hw_request_set_opcode(req,
-			packet->header.op_code & 0xFF);
-	if (rc < 0)
-		goto free_request;
-
-	CAM_DBG(CAM_TPG, "Queue TPG requests for request id %lld", req->request_id);
-
 	for (i = 0; i < packet->num_cmd_buf; i++) {
 		uint32_t cmd_type = TPG_CMD_TYPE_INVALID;
-		struct tpg_command_header_t *cmd_header = NULL;
+		uintptr_t cmd_addr;
 
 		cmd_desc = (struct cam_cmd_buf_desc *)
-			((uint32_t *)&packet->payload_flex +
+			((uint32_t *)&packet->payload +
 			(packet->cmd_buf_offset / 4) +
 			(i * (sizeof(struct cam_cmd_buf_desc)/4)));
 
 		rc = cam_tpg_validate_cmd_descriptor(cmd_desc,
 				&cmd_type, &cmd_addr);
 		if (rc < 0)
-			goto free_request;
-
-		cmd_header = (struct tpg_command_header_t *)cmd_addr;
+			goto end;
 
 		switch (cmd_type) {
 		case TPG_CMD_TYPE_GLOBAL_CONFIG:
-			/* Copy the global config to request */
-			memcpy(&req->global_config,
-				(struct tpg_global_config_t *)cmd_addr,
-				sizeof(struct tpg_global_config_t));
-			tpg_dev->tpg_hw.tpg_clock = req->global_config.tpg_clock;
+			if (!tpg_dev->hw_no_ops)
+				rc = tpg_hw_copy_global_config(
+					&tpg_dev->tpg_hw,
+				(struct tpg_global_config_t *)cmd_addr);
 			break;
 		case TPG_CMD_TYPE_STREAM_CONFIG: {
-			if ((cmd_header->cmd_version == 3) &&
-						(!tpg_dev->hw_no_ops)) {
-				rc = tpg_hw_add_stream_v3(&tpg_dev->tpg_hw,
-					req,
-					(struct tpg_stream_config_v3_t *)cmd_addr);
-				CAM_DBG(CAM_TPG, "Stream config v3");
-			} else if ((cmd_header->cmd_version == 1 ||
-				cmd_header->cmd_version == 2) &&
-						(!tpg_dev->hw_no_ops)) {
-				rc = tpg_hw_add_stream(&tpg_dev->tpg_hw,
-					req,
-					(struct tpg_stream_config_t *)cmd_addr);
-				CAM_DBG(CAM_TPG, "Stream config");
-			}
-			if (rc < 0)
-				goto free_request;
-			break;
-		}
-		case TPG_CMD_TYPE_SETTINGS_CONFIG: {
-			CAM_DBG(CAM_TPG, "TPG[%d] Got TPG Settings Config",
-							tpg_dev->soc_info.index);
 			if (!tpg_dev->hw_no_ops)
-				rc = tpg_hw_copy_settings_config(
-				&tpg_dev->tpg_hw,
-				(struct tpg_settings_config_t *)cmd_addr);
+				rc = tpg_hw_add_stream(&tpg_dev->tpg_hw,
+				(struct tpg_stream_config_t *)cmd_addr);
 			break;
 		}
 		case TPG_CMD_TYPE_ILLUMINATION_CONFIG:
@@ -689,22 +550,11 @@ static int cam_tpg_cmd_buf_parse(
 				tpg_dev->soc_info.index,
 				cmd_type);
 			rc = -EINVAL;
-			goto free_request;
 			break;
 		}
-		CAM_MEM_FREE((void *)cmd_addr);
-		cmd_addr = 0;
+		kfree((void *)cmd_addr);
 	}
-	if (!tpg_dev->hw_no_ops)
-		tpg_hw_add_request(&tpg_dev->tpg_hw, req);
-	return rc;
-free_request:
-	if (cmd_addr != 0) {
-		CAM_MEM_FREE((void *)cmd_addr);
-		cmd_addr = 0;
-	}
-	/* free the request and return the failure */
-	tpg_hw_free_request(&tpg_dev->tpg_hw, req);
+end:
 	return rc;
 }
 
@@ -715,8 +565,8 @@ static int cam_tpg_packet_parse(
 	int rc = 0;
 	uintptr_t generic_ptr;
 	size_t len_of_buff = 0, remain_len = 0;
-	struct cam_packet *csl_packet_u = NULL;
 	struct cam_packet *csl_packet = NULL;
+	struct cam_packet *csl_packet_u = NULL;
 
 	rc = cam_mem_get_cpu_buf(config->packet_handle,
 		&generic_ptr, &len_of_buff);
@@ -751,6 +601,7 @@ static int cam_tpg_packet_parse(
 			csl_packet->num_cmd_buf,
 			csl_packet->num_io_configs,
 			csl_packet->num_patches);
+
 	switch ((csl_packet->header.op_code & 0xFF)) {
 	case CAM_TPG_PACKET_OPCODE_INITIAL_CONFIG: {
 		if (csl_packet->num_cmd_buf <= 0) {
@@ -764,21 +615,13 @@ static int cam_tpg_packet_parse(
 			goto free_kdup;
 		}
 		if (!tpg_dev->hw_no_ops)
-			tpg_hw_config(&tpg_dev->tpg_hw,
-				TPG_HW_CMD_INIT_CONFIG, NULL);
+			tpg_hw_config(&tpg_dev->tpg_hw, TPG_HW_CMD_INIT_CONFIG, NULL);
 		break;
 	}
-	case CAM_TPG_PACKET_OPCODE_NOP:
-	case CAM_TPG_PACKET_OPCODE_UPDATE:
-	{
+	case CAM_TPG_PACKET_OPCODE_NOP: {
 		struct cam_req_mgr_add_request add_req = {0};
-		rc = cam_tpg_cmd_buf_parse(tpg_dev, csl_packet);
-		if (rc < 0) {
-			CAM_ERR(CAM_TPG, "CMD buffer parse failed");
-			goto free_kdup;
-		}
 
-		CAM_DBG(CAM_TPG, "TPG[%d] packet request id : %llu",
+		CAM_DBG(CAM_TPG, "TPG[%d] NOP packet request id : %llu",
 				tpg_dev->soc_info.index,
 				csl_packet->header.request_id);
 		if ((tpg_dev->crm_intf.link_hdl != -1) &&
@@ -789,7 +632,7 @@ static int cam_tpg_packet_parse(
 			add_req.req_id = csl_packet->header.request_id;
 			tpg_dev->crm_intf.crm_cb->add_req(&add_req);
 		} else {
-			CAM_ERR(CAM_TPG, "TPG[%d] add request %d failed",
+			CAM_ERR(CAM_TPG, "TPG[%d] invalid link req: %llu",
 					tpg_dev->soc_info.index,
 					csl_packet->header.request_id);
 		}
@@ -802,7 +645,6 @@ static int cam_tpg_packet_parse(
 		rc = -EINVAL;
 		break;
 	}
-
 free_kdup:
 	cam_common_mem_free(csl_packet);
 end:

@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include "cam_req_mgr_workq.h"
 #include "cam_debug_util.h"
 #include "cam_common_util.h"
-#include "cam_mem_mgr_api.h"
 
 #define WORKQ_ACQUIRE_LOCK(workq, flags) {\
 	if ((workq)->in_irq) \
@@ -84,9 +83,12 @@ void cam_req_mgr_workq_flush(struct cam_req_mgr_core_workq *workq)
  */
 static int cam_req_mgr_process_task(struct crm_workq_task *task)
 {
+	struct cam_req_mgr_core_workq *workq = NULL;
+
 	if (!task)
 		return -EINVAL;
 
+	workq = (struct cam_req_mgr_core_workq *)task->parent;
 	if (task->process_cb)
 		task->process_cb(task->priv, task->payload);
 	else
@@ -158,7 +160,7 @@ int cam_req_mgr_workq_enqueue_task(struct crm_workq_task *task,
 	}
 	workq = (struct cam_req_mgr_core_workq *)task->parent;
 	if (!workq) {
-		CAM_DBG(CAM_CRM, "NULL workq pointer suspect mem corruption");
+		CAM_WARN_RATE_LIMIT(CAM_CRM, "NULL workq pointer suspect mem corruption");
 		return -EINVAL;
 	}
 
@@ -206,7 +208,7 @@ int cam_req_mgr_workq_create(char *name, int32_t num_tasks,
 	char buf[128] = "crm_workq-";
 
 	if (!*workq) {
-		crm_workq = CAM_MEM_ZALLOC(sizeof(struct cam_req_mgr_core_workq),
+		crm_workq = kzalloc(sizeof(struct cam_req_mgr_core_workq),
 			GFP_KERNEL);
 		if (crm_workq == NULL)
 			return -ENOMEM;
@@ -223,12 +225,12 @@ int cam_req_mgr_workq_create(char *name, int32_t num_tasks,
 		crm_workq->job = alloc_workqueue(buf,
 			wq_flags, max_active_tasks, NULL);
 		if (!crm_workq->job) {
-			CAM_MEM_FREE(crm_workq);
+			kfree(crm_workq);
 			return -ENOMEM;
 		}
 
 		/* Workq attributes initialization */
-		strscpy(crm_workq->workq_name, buf, sizeof(crm_workq->workq_name));
+		strlcpy(crm_workq->workq_name, buf, sizeof(crm_workq->workq_name));
 		INIT_WORK(&crm_workq->work, func);
 		spin_lock_init(&crm_workq->lock_bh);
 		CAM_DBG(CAM_CRM, "LOCK_DBG workq %s lock %pK",
@@ -243,13 +245,13 @@ int cam_req_mgr_workq_create(char *name, int32_t num_tasks,
 		atomic_set(&crm_workq->flush, 0);
 		crm_workq->in_irq = in_irq;
 		crm_workq->task.num_task = num_tasks;
-		crm_workq->task.pool = CAM_MEM_ZALLOC_ARRAY(crm_workq->task.num_task,
+		crm_workq->task.pool = kcalloc(crm_workq->task.num_task,
 				sizeof(struct crm_workq_task), GFP_KERNEL);
 		if (!crm_workq->task.pool) {
 			CAM_WARN(CAM_CRM, "Insufficient memory %zu",
 				sizeof(struct crm_workq_task) *
 				crm_workq->task.num_task);
-			CAM_MEM_FREE(crm_workq);
+			kfree(crm_workq);
 			return -ENOMEM;
 		}
 
@@ -289,15 +291,16 @@ void cam_req_mgr_workq_destroy(struct cam_req_mgr_core_workq **crm_workq)
 			WORKQ_ACQUIRE_LOCK(workq, flags);
 		}
 		/* Destroy workq payload data */
-		CAM_MEM_FREE(workq->task.pool[0].payload);
-		CAM_MEM_FREE(workq->task.pool);
+		kfree(workq->task.pool[0].payload);
+		workq->task.pool[0].payload = NULL;
+		kfree(workq->task.pool);
 
 		/* Leave lists in stable state after freeing pool */
 		INIT_LIST_HEAD(&workq->task.empty_head);
 		for (i = 0; i < CRM_TASK_PRIORITY_MAX; i++)
 			INIT_LIST_HEAD(&workq->task.process_head[i]);
-		*crm_workq = NULL;
 		WORKQ_RELEASE_LOCK(workq, flags);
-		CAM_MEM_FREE(workq);
+		kfree(workq);
+		*crm_workq = NULL;
 	}
 }

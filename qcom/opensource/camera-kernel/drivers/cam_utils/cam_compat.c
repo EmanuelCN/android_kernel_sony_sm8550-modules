@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2014-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/dma-mapping.h>
@@ -9,17 +9,18 @@
 #include <linux/of_address.h>
 #include <linux/slab.h>
 
-#include <soc/qcom/socinfo.h>
+#include <soc/qcom/rpmh.h>
+
 #include "cam_compat.h"
 #include "cam_debug_util.h"
 #include "cam_cpas_api.h"
 #include "camera_main.h"
-#include "cam_eeprom_dev.h"
-#include "cam_eeprom_core.h"
 
-#if IS_ENABLED(CONFIG_SPECTRA_USE_RPMH_DRV_API)
-#include <soc/qcom/rpmh.h>
+#if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
+#include <soc/qcom/socinfo.h>
+#endif
 
+#if IS_ENABLED(CONFIG_USE_RPMH_DRV_API)
 #define CAM_RSC_DRV_IDENTIFIER "cam_rsc"
 
 const struct device *cam_cpas_get_rsc_dev_for_drv(uint32_t index)
@@ -112,51 +113,6 @@ int cam_cpas_drv_channel_switch_for_dev(const struct device *dev)
 }
 #endif
 
-int cam_smmu_fetch_csf_version(struct cam_csf_version *csf_version)
-{
-#ifdef CONFIG_ARCH_QTI_VM
-	csf_version->arch_ver = 3;
-	csf_version->max_ver = 0;
-	csf_version->min_ver = 0;
-#elif defined CONFIG_SECURE_CAMERA_25
-	struct csf_version csf_ver;
-	int rc;
-
-	/* Fetch CSF version from SMMU proxy driver */
-	rc = smmu_proxy_get_csf_version(&csf_ver);
-	if (rc) {
-		CAM_ERR(CAM_SMMU,
-			"Failed to get CSF version from SMMU proxy: %d", rc);
-		return rc;
-	}
-
-	csf_version->arch_ver = csf_ver.arch_ver;
-	csf_version->max_ver = csf_ver.max_ver;
-	csf_version->min_ver = csf_ver.min_ver;
-#else
-	/* This defaults to the legacy version */
-	csf_version->arch_ver = 2;
-	csf_version->max_ver = 0;
-	csf_version->min_ver = 0;
-#endif
-	return 0;
-}
-
-unsigned long cam_update_dma_map_attributes(unsigned long attrs)
-{
-#ifdef CONFIG_SECURE_CAMERA_25
-	attrs |= DMA_ATTR_QTI_SMMU_PROXY_MAP;
-#endif
-	return attrs;
-}
-
-size_t cam_align_dma_buf_size(size_t len)
-{
-#ifdef CONFIG_SECURE_CAMERA_25
-	len = ALIGN(len, SMMU_PROXY_MEM_ALIGNMENT);
-#endif
-	return len;
-}
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
 int cam_reserve_icp_fw(struct cam_fw_alloc_info *icp_fw, size_t fw_length)
@@ -167,29 +123,27 @@ int cam_reserve_icp_fw(struct cam_fw_alloc_info *icp_fw, size_t fw_length)
 	struct resource     res;
 
 	of_node = (icp_fw->fw_dev)->of_node;
-	mem_node = of_parse_phandle(of_node, "memory-region", icp_fw->fw_id);
+	mem_node = of_parse_phandle(of_node, "memory-region", 0);
 	if (!mem_node) {
 		rc = -ENOMEM;
-		CAM_ERR(CAM_SMMU, "FW memory carveout of ICP%d not found", icp_fw->fw_id);
+		CAM_ERR(CAM_SMMU, "FW memory carveout not found");
 		goto end;
 	}
-
 	rc = of_address_to_resource(mem_node, 0, &res);
 	of_node_put(mem_node);
 	if (rc < 0) {
-		CAM_ERR(CAM_SMMU, "Unable to get start of FW mem carveout of ICP%u", icp_fw->fw_id);
+		CAM_ERR(CAM_SMMU, "Unable to get start of FW mem carveout");
 		goto end;
 	}
-
 	icp_fw->fw_hdl = res.start;
 	icp_fw->fw_kva = ioremap_wc(icp_fw->fw_hdl, fw_length);
 	if (!icp_fw->fw_kva) {
-		CAM_ERR(CAM_SMMU, "Failed to map the FW of ICP%d", icp_fw->fw_id);
+		CAM_ERR(CAM_SMMU, "Failed to map the FW.");
 		rc = -ENOMEM;
 		goto end;
 	}
-
 	memset_io(icp_fw->fw_kva, 0, fw_length);
+
 end:
 	return rc;
 }
@@ -205,19 +159,34 @@ int cam_ife_notify_safe_lut_scm(bool safe_trigger)
 	uint32_t camera_hw_version, rc = 0;
 
 	rc = cam_cpas_get_cpas_hw_version(&camera_hw_version);
-	if (!rc) {
+	if (!rc && qcom_scm_smmu_notify_secure_lut(smmu_se_ife, safe_trigger)) {
 		switch (camera_hw_version) {
 		case CAM_CPAS_TITAN_170_V100:
 		case CAM_CPAS_TITAN_170_V110:
 		case CAM_CPAS_TITAN_175_V100:
-			if (qcom_scm_smmu_notify_secure_lut(smmu_se_ife, safe_trigger)) {
-				CAM_ERR(CAM_ISP, "scm call to enable safe failed");
-				rc = -EINVAL;
-			}
+			CAM_ERR(CAM_ISP, "scm call to enable safe failed");
+			rc = -EINVAL;
 			break;
 		default:
 			break;
 		}
+	}
+
+	return rc;
+}
+
+int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
+	bool protect, int32_t offset)
+{
+	int rc = 0;
+
+	if (offset >= CSIPHY_MAX_INSTANCES_PER_PHY) {
+		CAM_ERR(CAM_CSIPHY, "Invalid CSIPHY offset");
+		rc = -EINVAL;
+	} else if (qcom_scm_camera_protect_phy_lanes(protect,
+			csiphy_dev->csiphy_info[offset].csiphy_cpas_cp_reg_mask)) {
+		CAM_ERR(CAM_CSIPHY, "SCM call to hypervisor failed");
+		rc = -EINVAL;
 	}
 
 	return rc;
@@ -250,7 +219,7 @@ int cam_reserve_icp_fw(struct cam_fw_alloc_info *icp_fw, size_t fw_length)
 		&icp_fw->fw_hdl, GFP_KERNEL);
 
 	if (!icp_fw->fw_kva) {
-		CAM_ERR(CAM_SMMU, "FW memory of ICP%u alloc failed", icp_fw->fw_id);
+		CAM_ERR(CAM_SMMU, "FW memory alloc failed");
 		rc = -ENOMEM;
 	}
 
@@ -274,19 +243,39 @@ int cam_ife_notify_safe_lut_scm(bool safe_trigger)
 	};
 
 	rc = cam_cpas_get_cpas_hw_version(&camera_hw_version);
-	if (!rc) {
+	if (!rc && scm_call2(SCM_SIP_FNID(0x15, 0x3), &description)) {
 		switch (camera_hw_version) {
 		case CAM_CPAS_TITAN_170_V100:
 		case CAM_CPAS_TITAN_170_V110:
 		case CAM_CPAS_TITAN_175_V100:
-			if (scm_call2(SCM_SIP_FNID(0x15, 0x3), &description)) {
-				CAM_ERR(CAM_ISP, "scm call to enable safe failed");
-				rc = -EINVAL;
-			}
+			CAM_ERR(CAM_ISP, "scm call to enable safe failed");
+			rc = -EINVAL;
 			break;
 		default:
 			break;
 		}
+	}
+
+	return rc;
+}
+
+int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
+	bool protect, int32_t offset)
+{
+	int rc = 0;
+	struct scm_desc description = {
+		.arginfo = SCM_ARGS(2, SCM_VAL, SCM_VAL),
+		.args[0] = protect,
+		.args[1] = csiphy_dev->csiphy_info[offset]
+			.csiphy_cpas_cp_reg_mask,
+	};
+
+	if (offset >= CSIPHY_MAX_INSTANCES_PER_PHY) {
+		CAM_ERR(CAM_CSIPHY, "Invalid CSIPHY offset");
+		rc = -EINVAL;
+	} else if (scm_call2(SCM_SIP_FNID(0x18, 0x7), &description)) {
+		CAM_ERR(CAM_CSIPHY, "SCM call to hypervisor failed");
+		rc = -EINVAL;
 	}
 
 	return rc;
@@ -321,155 +310,6 @@ void cam_free_clear(const void * ptr)
 void cam_free_clear(const void * ptr)
 {
 	kzfree(ptr);
-}
-#endif
-
-#ifdef CONFIG_DOMAIN_ID_SECURE_CAMERA
-int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
-	bool protect, int32_t offset, bool __maybe_unused is_shutdown)
-{
-	int rc = 0;
-	struct Object client_env, sc_object;
-	ITCDriverSensorInfo params = {0};
-	struct cam_csiphy_secure_info *secure_info;
-
-	if (offset >= CSIPHY_MAX_INSTANCES_PER_PHY) {
-		CAM_ERR(CAM_CSIPHY, "Invalid CSIPHY offset");
-		return -EINVAL;
-	}
-
-#if !IS_ENABLED(CONFIG_QCOM_SI_CORE)
-	if (!is_shutdown) {
-#endif
-		rc = get_client_env_object(&client_env);
-		if (rc) {
-			CAM_ERR(CAM_CSIPHY, "Failed getting mink env object, rc: %d", rc);
-			return rc;
-		}
-
-		rc = IClientEnv_open(client_env, CTrustedCameraDriver_UID, &sc_object);
-		if (rc) {
-			CAM_ERR(CAM_CSIPHY, "Failed getting mink sc_object, rc: %d", rc);
-			return rc;
-		}
-
-		secure_info = &csiphy_dev->csiphy_info[offset].secure_info;
-		params.csid_hw_idx_mask = secure_info->csid_hw_idx_mask;
-		params.cdm_hw_idx_mask = secure_info->cdm_hw_idx_mask;
-		params.vc_mask = secure_info->vc_mask;
-		params.phy_lane_sel_mask =
-			csiphy_dev->csiphy_info[offset].csiphy_phy_lane_sel_mask;
-		params.protect = protect ? 1 : 0;
-
-		rc = ITrustedCameraDriver_dynamicProtectSensor(sc_object, &params);
-		if (rc) {
-			CAM_ERR(CAM_CSIPHY, "Mink secure call failed, rc: %d", rc);
-			return rc;
-		}
-
-		rc = Object_release(sc_object);
-		if (rc) {
-			CAM_ERR(CAM_CSIPHY, "Failed releasing secure camera object, rc: %d", rc);
-			return rc;
-		}
-
-		rc = Object_release(client_env);
-		if (rc) {
-			CAM_ERR(CAM_CSIPHY, "Failed releasing mink env object, rc: %d", rc);
-			return rc;
-		}
-#if !IS_ENABLED(CONFIG_QCOM_SI_CORE)
-	} else {
-		/* This is a temporary work around until the SMC Invoke driver is
-		 * refactored to avoid the dependency on FDs, which was causing issues
-		 * during process shutdown.
-		 */
-		rc = qcom_scm_camera_protect_phy_lanes(protect, 0);
-		if (rc) {
-			CAM_ERR(CAM_CSIPHY, "SCM call to hypervisor failed");
-			return rc;
-		}
-	}
-#endif
-
-	return 0;
-}
-#elif KERNEL_VERSION(5, 4, 0) <= LINUX_VERSION_CODE
-int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
-	bool protect, int32_t offset, bool __always_unused is_shutdown)
-{
-	int rc = 0;
-
-	/**
-	 * A check here is made if the target is using
-	 * an older version of the kernel driver (< 6.0)
-	 * with domain id feature present. In this case,
-	 * we are to fail this call, as the new mink call
-	 * is only supported on kernel driver versions 6.0
-	 * and above, and the new domain id scheme is not
-	 * backwards compatible with the older scheme.
-	 */
-	if (csiphy_dev->domain_id_security) {
-		CAM_ERR(CAM_CSIPHY,
-			"Domain id support not present on current kernel driver: %d",
-			LINUX_VERSION_CODE);
-		return -EINVAL;
-	}
-
-	if (offset >= CSIPHY_MAX_INSTANCES_PER_PHY) {
-		CAM_ERR(CAM_CSIPHY, "Invalid CSIPHY offset");
-		rc = -EINVAL;
-	} else if (qcom_scm_camera_protect_phy_lanes(protect,
-			csiphy_dev->csiphy_info[offset].csiphy_cpas_cp_reg_mask)) {
-		CAM_ERR(CAM_CSIPHY, "SCM call to hypervisor failed");
-		rc = -EINVAL;
-	}
-
-	return rc;
-}
-#else
-int cam_csiphy_notify_secure_mode(struct csiphy_device *csiphy_dev,
-	bool protect, int32_t offset, bool __always_unused is_shutdown)
-{
-	int rc = 0;
-	struct scm_desc description = {
-		.arginfo = SCM_ARGS(2, SCM_VAL, SCM_VAL),
-		.args[0] = protect,
-		.args[1] = csiphy_dev->csiphy_info[offset]
-			.csiphy_cpas_cp_reg_mask,
-	};
-
-	if (offset >= CSIPHY_MAX_INSTANCES_PER_PHY) {
-		CAM_ERR(CAM_CSIPHY, "Invalid CSIPHY offset");
-		rc = -EINVAL;
-	} else if (scm_call2(SCM_SIP_FNID(0x18, 0x7), &description)) {
-		CAM_ERR(CAM_CSIPHY, "SCM call to hypervisor failed");
-		rc = -EINVAL;
-	}
-
-	return rc;
-}
-#endif
-
-#ifdef CONFIG_SPECTRA_SECURE_CAMNOC_REG_UPDATE
-int cam_update_camnoc_qos_settings(uint32_t use_case_id,
-	uint32_t qos_cnt, struct qcom_scm_camera_qos *scm_buf)
-{
-	int rc = 0;
-
-	rc = qcom_scm_camera_update_camnoc_qos(use_case_id, qos_cnt, scm_buf);
-	if (rc)
-		CAM_ERR(CAM_CPAS, "scm call to update QoS failed: %d, use_case_id: %d",
-			rc, use_case_id);
-
-	return rc;
-}
-#else
-int cam_update_camnoc_qos_settings(uint32_t use_case_id,
-	uint32_t qos_cnt, struct qcom_scm_camera_qos *scm_buf)
-{
-	CAM_ERR(CAM_CPAS, "scm call to update QoS is not supported under this kernel");
-	return -EOPNOTSUPP;
 }
 #endif
 
@@ -587,41 +427,20 @@ static int inline cam_subdev_list_cmp(struct cam_subdev *entry_1, struct cam_sub
 		return 0;
 }
 
-#if (KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE)
-int cam_compat_util_get_dmabuf_va(struct dma_buf *dmabuf, uintptr_t *vaddr)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+void cam_smmu_util_iommu_custom(struct device *dev,
+	dma_addr_t discard_start, size_t discard_length)
 {
-	struct iosys_map mapping = {0};
-#if (KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE)
-	int error_code = dma_buf_vmap_unlocked(dmabuf, &mapping);
-#else
-	int error_code = dma_buf_vmap(dmabuf, &mapping);
-#endif
-
-	if (error_code) {
-		*vaddr = 0;
-	} else {
-		*vaddr = (mapping.is_iomem) ?
-			(uintptr_t)mapping.vaddr_iomem : (uintptr_t)mapping.vaddr;
-		CAM_DBG(CAM_MEM,
-			"dmabuf=%p, *vaddr=%p, is_iomem=%d, vaddr_iomem=%p, vaddr=%p",
-			dmabuf, *vaddr, mapping.is_iomem, mapping.vaddr_iomem, mapping.vaddr);
-	}
-
-	return error_code;
+	return;
 }
 
-void cam_compat_util_put_dmabuf_va(struct dma_buf *dmabuf, void *vaddr)
+int cam_req_mgr_ordered_list_cmp(void *priv,
+	const struct list_head *head_1, const struct list_head *head_2)
 {
-	struct iosys_map mapping = IOSYS_MAP_INIT_VADDR(vaddr);
-
-#if (KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE)
-	dma_buf_vunmap_unlocked(dmabuf, &mapping);
-#else
-	dma_buf_vunmap(dmabuf, &mapping);
-#endif
+	return cam_subdev_list_cmp(list_entry(head_1, struct cam_subdev, list),
+		list_entry(head_2, struct cam_subdev, list));
 }
 
-#elif (KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE)
 int cam_compat_util_get_dmabuf_va(struct dma_buf *dmabuf, uintptr_t *vaddr)
 {
 	struct dma_buf_map mapping;
@@ -647,7 +466,31 @@ void cam_compat_util_put_dmabuf_va(struct dma_buf *dmabuf, void *vaddr)
 	dma_buf_vunmap(dmabuf, &mapping);
 }
 
+void cam_i3c_driver_remove(struct i3c_device *client)
+{
+	CAM_DBG(CAM_SENSOR, "I3C remove invoked for %s",
+		(client ? dev_name(&client->dev) : "none"));
+}
+
 #else
+void cam_smmu_util_iommu_custom(struct device *dev,
+	dma_addr_t discard_start, size_t discard_length)
+{
+	iommu_dma_enable_best_fit_algo(dev);
+
+	if (discard_start)
+		iommu_dma_reserve_iova(dev, discard_start, discard_length);
+
+	return;
+}
+
+int cam_req_mgr_ordered_list_cmp(void *priv,
+	struct list_head *head_1, struct list_head *head_2)
+{
+	return cam_subdev_list_cmp(list_entry(head_1, struct cam_subdev, list),
+		list_entry(head_2, struct cam_subdev, list));
+}
+
 int cam_compat_util_get_dmabuf_va(struct dma_buf *dmabuf, uintptr_t *vaddr)
 {
 	int error_code = 0;
@@ -667,62 +510,16 @@ void cam_compat_util_put_dmabuf_va(struct dma_buf *dmabuf, void *vaddr)
 {
 	dma_buf_vunmap(dmabuf, vaddr);
 }
-#endif
 
-struct sg_table *cam_compat_dmabuf_map_attach(struct dma_buf_attachment *attach,
-	enum dma_data_direction dma_dir)
+int cam_i3c_driver_remove(struct i3c_device *client)
 {
-#if (KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE)
-	return dma_buf_map_attachment_unlocked(attach, dma_dir);
-#else
-	return dma_buf_map_attachment(attach, dma_dir);
-#endif
-}
-
-void cam_compat_dmabuf_unmap_attach(struct dma_buf_attachment *attach,
-	struct sg_table *table, enum dma_data_direction dma_dir)
-{
-#if (KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE)
-	dma_buf_unmap_attachment_unlocked(attach, table, dma_dir);
-#else
-	dma_buf_unmap_attachment(attach, table, dma_dir);
-#endif
-}
-
-#if (KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE)
-void cam_smmu_util_iommu_custom(struct device *dev,
-	dma_addr_t discard_start, size_t discard_length)
-{
-
-}
-
-int cam_req_mgr_ordered_list_cmp(void *priv,
-	const struct list_head *head_1, const struct list_head *head_2)
-{
-	return cam_subdev_list_cmp(list_entry(head_1, struct cam_subdev, list),
-		list_entry(head_2, struct cam_subdev, list));
-}
-#else
-void cam_smmu_util_iommu_custom(struct device *dev,
-	dma_addr_t discard_start, size_t discard_length)
-{
-	iommu_dma_enable_best_fit_algo(dev);
-
-	if (discard_start)
-		iommu_dma_reserve_iova(dev, discard_start, discard_length);
-
-	return;
-}
-
-int cam_req_mgr_ordered_list_cmp(void *priv,
-	struct list_head *head_1, struct list_head *head_2)
-{
-	return cam_subdev_list_cmp(list_entry(head_1, struct cam_subdev, list),
-		list_entry(head_2, struct cam_subdev, list));
+	CAM_DBG(CAM_SENSOR, "I3C remove invoked for %s",
+		(client ? dev_name(&client->dev) : "none"));
+	return 0;
 }
 #endif
 
-#if (KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE)
+#if KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE
 long cam_dma_buf_set_name(struct dma_buf *dmabuf, const char *name)
 {
 	long ret = 0;
@@ -738,168 +535,19 @@ long cam_dma_buf_set_name(struct dma_buf *dmabuf, const char *name)
 }
 #endif
 
-#if KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE
-void cam_eeprom_spi_driver_remove(struct spi_device *sdev)
-{
-	struct v4l2_subdev             *sd = spi_get_drvdata(sdev);
-	struct cam_eeprom_ctrl_t       *e_ctrl;
-	struct cam_eeprom_soc_private  *soc_private;
-
-	if (!sd) {
-		CAM_ERR(CAM_EEPROM, "Subdevice is NULL");
-		return;
-	}
-
-	e_ctrl = (struct cam_eeprom_ctrl_t *)v4l2_get_subdevdata(sd);
-	if (!e_ctrl) {
-		CAM_ERR(CAM_EEPROM, "eeprom device is NULL");
-		return;
-	}
-
-	mutex_lock(&(e_ctrl->eeprom_mutex));
-	cam_eeprom_shutdown(e_ctrl);
-	mutex_unlock(&(e_ctrl->eeprom_mutex));
-	mutex_destroy(&(e_ctrl->eeprom_mutex));
-	cam_unregister_subdev(&(e_ctrl->v4l2_dev_str));
-	CAM_MEM_FREE(e_ctrl->io_master_info.spi_client);
-	e_ctrl->io_master_info.spi_client = NULL;
-	soc_private =
-		(struct cam_eeprom_soc_private *)e_ctrl->soc_info.soc_private;
-	if (soc_private) {
-		CAM_MEM_FREE(soc_private->power_info.gpio_num_info);
-		soc_private->power_info.gpio_num_info = NULL;
-		CAM_MEM_FREE(soc_private);
-		soc_private = NULL;
-	}
-	v4l2_set_subdevdata(&e_ctrl->v4l2_dev_str.sd, NULL);
-	CAM_MEM_FREE(e_ctrl);
-}
-
-int cam_compat_util_get_irq(struct cam_hw_soc_info *soc_info)
-{
-	int rc = 0, i;
-	struct device_node *of_node = NULL;
-
-	of_node = soc_info->dev->of_node;
-
-	for (i = 0; i < soc_info->irq_count; i++) {
-		rc = of_property_read_string_index(of_node, "interrupt-names",
-			i, &soc_info->irq_name[i]);
-		if (rc) {
-			CAM_ERR(CAM_UTIL, "Failed to get irq names at i = %d rc = %d",
-				i, rc);
-			return -EINVAL;
-		}
-
-		soc_info->irq_num[i] = platform_get_irq(soc_info->pdev, i);
-		if (soc_info->irq_num[i] < 0) {
-			rc = soc_info->irq_num[i];
-			CAM_ERR(CAM_UTIL, "Failed to get irq resource at i = %d rc = %d",
-				i, rc);
-			return rc;
-		}
-	}
-
-	return rc;
-}
-#else
-int cam_eeprom_spi_driver_remove(struct spi_device *sdev)
-{
-	struct v4l2_subdev             *sd = spi_get_drvdata(sdev);
-	struct cam_eeprom_ctrl_t       *e_ctrl;
-	struct cam_eeprom_soc_private  *soc_private;
-	struct cam_hw_soc_info         *soc_info;
-
-	if (!sd) {
-		CAM_ERR(CAM_EEPROM, "Subdevice is NULL");
-		return -EINVAL;
-	}
-
-	e_ctrl = (struct cam_eeprom_ctrl_t *)v4l2_get_subdevdata(sd);
-	if (!e_ctrl) {
-		CAM_ERR(CAM_EEPROM, "eeprom device is NULL");
-		return -EINVAL;
-	}
-
-	soc_info = &e_ctrl->soc_info;
-	mutex_lock(&(e_ctrl->eeprom_mutex));
-	cam_eeprom_shutdown(e_ctrl);
-	mutex_unlock(&(e_ctrl->eeprom_mutex));
-	mutex_destroy(&(e_ctrl->eeprom_mutex));
-	cam_unregister_subdev(&(e_ctrl->v4l2_dev_str));
-	CAM_MEM_FREE(e_ctrl->io_master_info.spi_client);
-	e_ctrl->io_master_info.spi_client = NULL;
-	soc_private =
-		(struct cam_eeprom_soc_private *)e_ctrl->soc_info.soc_private;
-	if (soc_private) {
-		CAM_MEM_FREE(soc_private->power_info.gpio_num_info);
-		soc_private->power_info.gpio_num_info = NULL;
-		CAM_MEM_FREE(soc_private);
-		soc_private = NULL;
-	}
-	v4l2_set_subdevdata(&e_ctrl->v4l2_dev_str.sd, NULL);
-	CAM_MEM_FREE(e_ctrl);
-
-	return 0;
-}
-
-int cam_compat_util_get_irq(struct cam_hw_soc_info *soc_info)
-{
-	int rc = 0, i;
-	struct device_node *of_node = NULL;
-
-	of_node = soc_info->dev->of_node;
-
-	for (i = 0; i < soc_info->irq_count; i++) {
-		rc = of_property_read_string_index(of_node, "interrupt-names",
-			i, &soc_info->irq_name[i]);
-		if (rc) {
-			CAM_ERR(CAM_UTIL, "Failed to get irq names at i = %d rc = %d",
-				i, rc);
-			return -EINVAL;
-		}
-
-		soc_info->irq_line[i] = platform_get_resource_byname(soc_info->pdev,
-			IORESOURCE_IRQ, soc_info->irq_name[i]);
-		if (!soc_info->irq_line[i]) {
-			CAM_ERR(CAM_UTIL, "Failed to get IRQ line for irq: %s of %s",
-				soc_info->irq_name[i], soc_info->dev_name);
-			rc = -ENODEV;
-			return rc;
-		}
-		soc_info->irq_num[i] = soc_info->irq_line[i]->start;
-	}
-
-	return rc;
-}
-#endif
-
-bool cam_secure_get_vfe_fd_port_config(void)
-{
-#if KERNEL_VERSION(6, 0, 0) <= LINUX_VERSION_CODE
-	return false;
-#else
-	return true;
-#endif
-}
-
 #if KERNEL_VERSION(5, 10, 0) <= LINUX_VERSION_CODE
-int cam_get_subpart_info(uint32_t *part_info, uint32_t max_num_cam)
+int cam_get_subpart_info(uint32_t *part_info, int *num_cam)
 {
 	int rc = 0;
-	int num_cam;
 
-	num_cam = socinfo_get_part_count(PART_CAMERA);
-	if (num_cam != max_num_cam) {
-		CAM_ERR(CAM_CPAS, "Unsupported number of parts: %d", num_cam);
-		return -EINVAL;
-	}
+	*num_cam = socinfo_get_part_count(PART_CAMERA);
+	CAM_DBG(CAM_CPAS, "number of cameras: %d", *num_cam);
 
 	/*
 	 * If bit value in part_info is "0" then HW is available.
 	 * If bit value in part_info is "1" then HW is unavailable.
 	 */
-	rc = socinfo_get_subpart_info(PART_CAMERA, part_info, num_cam);
+	rc = socinfo_get_subpart_info(PART_CAMERA, part_info, *num_cam);
 	if (rc) {
 		CAM_ERR(CAM_CPAS, "Failed while getting subpart_info, rc = %d.", rc);
 		return rc;
@@ -908,146 +556,8 @@ int cam_get_subpart_info(uint32_t *part_info, uint32_t max_num_cam)
 	return 0;
 }
 #else
-int cam_get_subpart_info(uint32_t *part_info, uint32_t max_num_cam)
+int cam_get_subpart_info(uint32_t *part_info, int *num_cam)
 {
 	return 0;
 }
-#endif
-
-#if KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE
-int cam_iommu_map(struct iommu_domain *domain,
-	size_t firmware_start, phys_addr_t fw_hdl,
-	size_t firmware_len, int prot)
-{
-	int rc = 0;
-
-	rc = iommu_map(domain, firmware_start,
-			fw_hdl,	firmware_len,
-			prot, GFP_ATOMIC);
-	return rc;
-}
-#else
-int cam_iommu_map(struct iommu_domain *domain,
-	size_t firmware_start, phys_addr_t fw_hdl,
-	size_t firmware_len, int prot)
-{
-	int rc = 0;
-
-	rc = iommu_map(domain, firmware_start,
-			fw_hdl,	firmware_len,
-			prot);
-	return rc;
-}
-#endif
-
-#if KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE
-ssize_t cam_iommu_map_sg(struct iommu_domain *domain,
-	dma_addr_t iova_start, struct scatterlist *sgl,
-	uint64_t orig_nents, int prot)
-{
-	ssize_t size = 0;
-
-	size = iommu_map_sg(domain,
-			iova_start,
-			sgl, orig_nents,
-			prot, GFP_ATOMIC);
-	return size;
-}
-#else
-ssize_t cam_iommu_map_sg(struct iommu_domain *domain,
-	dma_addr_t iova_start, struct scatterlist *sgl,
-	uint64_t orig_nents, int prot)
-{
-	ssize_t size = 0;
-
-	size = iommu_map_sg(domain, iova_start,
-			sgl, orig_nents,
-			prot);
-	return size;
-}
-#endif
-
-int16_t cam_get_gpio_counts(struct cam_hw_soc_info *soc_info)
-{
-	struct device_node *of_node = NULL;
-	int16_t gpio_array_size = 0;
-
-	of_node = soc_info->dev->of_node;
-#if KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE
-	gpio_array_size = of_count_phandle_with_args(
-		of_node, "gpios", "#gpio-cells");
-#else
-	gpio_array_size = of_gpio_count(of_node);
-#endif
-
-	return gpio_array_size;
-}
-
-uint16_t cam_get_named_gpio(struct cam_hw_soc_info *soc_info,
-	int index)
-{
-	struct device_node *of_node = NULL;
-	uint16_t gpio_pin = 0;
-
-	of_node = soc_info->dev->of_node;
-#if KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE
-	gpio_pin = of_get_named_gpio(of_node, "gpios", index);
-#else
-	gpio_pin = of_get_gpio(of_node, index);
-#endif
-
-	return gpio_pin;
-}
-
-inline struct icc_path *cam_icc_get_path(struct device *dev,
-		const int src_id, const int dst_id, const char *path_name, bool use_path_name)
-{
-	CAM_DBG(CAM_UTIL, "Get icc path name: %s src_id:%d dst_id:%d use_path_name:%s", path_name,
-		src_id, dst_id, CAM_BOOL_TO_YESNO(use_path_name));
-
-#if KERNEL_VERSION(6, 5, 0) <= LINUX_VERSION_CODE
-	if (!use_path_name) {
-		CAM_ERR(CAM_UTIL, "Must use path names to get icc path handle");
-		return NULL;
-	}
-
-	return of_icc_get(dev, path_name);
-#else
-	if (use_path_name)
-		return of_icc_get(dev, path_name);
-	else
-		return icc_get(dev, src_id, dst_id);
-#endif
-}
-
-#if IS_REACHABLE(CONFIG_DMABUF_HEAPS)
-#ifdef CONFIG_ARCH_QTI_VM
-#if KERNEL_VERSION(6, 5, 0) <= LINUX_VERSION_CODE
-void *cam_mem_heap_add_kernel_pool(struct dma_heap *heap, size_t size)
-{
-	/* Comment out logic that depends on memory team's change temporary */
-	// return qcom_tvm_heap_add_kernel_pool(heap, size);
-	return NULL;
-}
-
-void cam_mem_heap_remove_kernel_pool(void *handle)
-{
-	/* Comment out logic that depends on memory team's change temporary */
-	// qcom_tvm_heap_remove_kernel_pool(handle);
-}
-#else
-void *cam_mem_heap_add_kernel_pool(struct dma_heap *heap, size_t size)
-{
-	/* Comment out logic that depends on memory team's change temporary */
-	// return qcom_tui_heap_add_kernel_pool(heap, size);
-	return NULL;
-}
-
-void cam_mem_heap_remove_kernel_pool(void *handle)
-{
-	/* Comment out logic that depends on memory team's change temporary */
-	// qcom_tui_heap_remove_kernel_pool(handle);
-}
-#endif
-#endif
 #endif

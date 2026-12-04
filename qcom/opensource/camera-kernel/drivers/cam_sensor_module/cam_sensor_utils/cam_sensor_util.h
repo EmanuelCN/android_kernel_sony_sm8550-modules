@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_SENSOR_UTIL_H_
@@ -52,46 +52,6 @@ int32_t cam_sensor_util_get_current_qtimer_ns(uint64_t *qtime_ns);
 int32_t cam_sensor_util_write_qtimer_to_io_buffer(
 	uint64_t qtime_ns, struct cam_buf_io_cfg *io_cfg);
 
-int32_t cam_sensor_handle_random_write(
-	struct cam_cmd_i2c_random_wr *cam_cmd_i2c_random_wr,
-	struct i2c_settings_array *i2c_reg_settings,
-	uint32_t *cmd_length_in_bytes, int32_t *offset,
-	struct list_head **list, uint32_t payload_count);
-
-int32_t cam_sensor_handle_continuous_write(
-	struct cam_cmd_i2c_continuous_wr *cam_cmd_i2c_continuous_wr,
-	struct i2c_settings_array *i2c_reg_settings,
-	uint32_t *cmd_length_in_bytes, int32_t *offset,
-	struct list_head **list, uint32_t payload_count);
-
-int32_t cam_sensor_handle_delay(
-	uint32_t **cmd_buf,
-	uint16_t generic_op_code,
-	struct i2c_settings_array *i2c_reg_settings,
-	uint32_t offset, uint32_t *byte_cnt,
-	struct list_head *list_ptr);
-
-int32_t cam_sensor_handle_poll(
-	uint32_t **cmd_buf,
-	struct i2c_settings_array *i2c_reg_settings,
-	uint32_t *byte_cnt, int32_t *offset,
-	struct list_head **list_ptr);
-
-int32_t cam_sensor_handle_random_read(
-	struct cam_cmd_i2c_random_rd *cmd_i2c_random_rd,
-	struct i2c_settings_array *i2c_reg_settings,
-	uint16_t *cmd_length_in_bytes,
-	int32_t *offset,
-	struct list_head **list,
-	struct cam_buf_io_cfg *io_cfg, uint32_t payload_count);
-
-int32_t cam_sensor_handle_continuous_read(
-	struct cam_cmd_i2c_continuous_rd *cmd_i2c_continuous_rd,
-	struct i2c_settings_array *i2c_reg_settings,
-	uint16_t *cmd_length_in_bytes, int32_t *offset,
-	struct list_head **list,
-	struct cam_buf_io_cfg *io_cfg);
-
 int cam_sensor_i2c_command_parser(struct camera_io_master *io_master,
 	struct i2c_settings_array *i2c_reg_settings,
 	struct cam_cmd_buf_desc *cmd_desc, int32_t num_cmd_buffers,
@@ -136,18 +96,10 @@ static inline int cam_sensor_util_aon_ops(bool get_access, uint32_t phy_idx)
 	return cam_csiphy_util_update_aon_ops(get_access, phy_idx);
 }
 
-static inline int cam_sensor_util_aon_registration(uint32_t phy_idx, uint32_t aon_camera_id)
+static inline int cam_sensor_util_aon_registration(uint32_t phy_idx, uint8_t aon_camera_id)
 {
 	CAM_DBG(CAM_SENSOR, "Register phy_idx: %u for AON_Camera_ID: %d", phy_idx, aon_camera_id);
 	return cam_csiphy_util_update_aon_registration(phy_idx, aon_camera_id);
 }
-
-void cam_sensor_utils_parse_pm_ctrl_flag(struct device_node *of_node,
-	struct camera_io_master *io_master_info);
-
-int cam_sensor_util_add_read_buf_to_list(struct list_head *read_buf_list,
-	int32_t read_buffer_handle);
-
-void cam_sensor_util_release_read_buf(struct list_head *read_buf_list);
 
 #endif /* _CAM_SENSOR_UTIL_H_ */

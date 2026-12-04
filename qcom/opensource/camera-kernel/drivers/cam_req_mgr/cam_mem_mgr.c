@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/module.h>
@@ -24,15 +24,12 @@
 #include "cam_trace.h"
 #include "cam_common_util.h"
 #include "cam_presil_hw_access.h"
-#include "cam_mem_mgr_api.h"
+#include "cam_compat.h"
 
 #define CAM_MEM_SHARED_BUFFER_PAD_4K (4 * 1024)
 
 static struct cam_mem_table tbl;
 static atomic_t cam_mem_mgr_state = ATOMIC_INIT(CAM_MEM_MGR_UNINITIALIZED);
-
-/* Number of words for dumping req state info */
-#define CAM_MEM_MGR_DUMP_BUF_NUM_WORDS  29
 
 /* cam_mem_mgr_debug - global struct to keep track of debug settings for mem mgr
  *
@@ -64,8 +61,7 @@ static inline void cam_mem_mgr_reset_presil_params(int idx)
 }
 #endif
 
-static unsigned long cam_mem_mgr_mini_dump_cb(void *dst, unsigned long len,
-	void *priv_data)
+static unsigned long cam_mem_mgr_mini_dump_cb(void *dst, unsigned long len)
 {
 	struct cam_mem_table_mini_dump      *md;
 
@@ -108,30 +104,6 @@ static void cam_mem_mgr_print_tbl(void)
 			tbl.bufq[i].buf_name);
 	}
 
-}
-/**
- * For faster lookups, maintaining same indexing as SMMU
- * for saving iova for a given buffer for a given context
- * bank
- *
- * Buffer X : [iova_1, 0x0, iova_3, ...]
- * Here iova_1 is for device_1, no iova available for device_2,
- * iova_3 for device_3 and so on
- */
-static inline bool cam_mem_mgr_get_hwva_entry_idx(
-	int32_t mem_handle, int32_t *entry_idx)
-{
-	int entry;
-
-	entry = GET_SMMU_TABLE_IDX(mem_handle);
-	if (unlikely((entry < 0) || (entry >= tbl.max_hdls_supported))) {
-		CAM_ERR(CAM_MEM,
-			"Invalid mem_hdl: 0x%x, failed to lookup", mem_handle);
-		return false;
-	}
-
-	*entry_idx = entry;
-	return true;
 }
 
 static int cam_mem_util_get_dma_dir(uint32_t flags)
@@ -231,93 +203,6 @@ end:
 	return rc;
 }
 
-#if IS_REACHABLE(CONFIG_DMABUF_HEAPS)
-#ifdef CONFIG_ARCH_QTI_VM
-void cam_mem_mgr_set_svm_heap_sizes(uint32_t device_heap_size,
-	uint32_t session_heap_size)
-{
-	tbl.device_heap_size = device_heap_size;
-	tbl.session_heap_size = session_heap_size;
-
-	CAM_DBG(CAM_MEM, "Set device_heap_size: 0x%x, session_heap_size: 0x%x",
-		tbl.device_heap_size, tbl.session_heap_size);
-}
-
-int cam_mem_mgr_transfer_from_pvm_heap(struct dma_heap *heap,
-	size_t size, enum cam_dma_heap_type heap_type)
-{
-	void *handle;
-
-	if (size <= 0) {
-		CAM_ERR(CAM_MEM, "Invalid size: 0x%x to create SVM heap", size);
-		return -EINVAL;
-	}
-
-	if (((heap_type == CAM_SVM_HEAP_DEVICE) && (tbl.cam_device_mem_pool_handle)) ||
-		((heap_type == CAM_SVM_HEAP_SESSION) && (tbl.cam_session_mem_pool_handle))) {
-		CAM_ERR(CAM_MEM, "Multi create happens, heap_type: %d unreleased handle: 0x%x",
-			heap_type, (heap_type == CAM_SVM_HEAP_DEVICE) ?
-			tbl.cam_device_mem_pool_handle : tbl.cam_session_mem_pool_handle);
-		return -EINVAL;
-	}
-
-	CAM_DBG(CAM_MEM, "heap: 0x%x size: %zu heap_type: %d", heap, size, heap_type);
-
-	handle = cam_mem_heap_add_kernel_pool(heap, size);
-	if (IS_ERR_OR_NULL(handle)) {
-		CAM_ERR(CAM_MEM, "Failed to create the SVM heap with heap_type: %d",
-			heap_type);
-		return -EINVAL;
-	}
-
-	if (heap_type == CAM_SVM_HEAP_DEVICE)
-		tbl.cam_device_mem_pool_handle = handle;
-	else
-		tbl.cam_session_mem_pool_handle = handle;
-
-	CAM_DBG(CAM_MEM, "SVM heap: 0x%x size: 0x%x heap_type: %d is successfully created",
-		handle, size, heap_type);
-
-	return 0;
-}
-
-int cam_mem_mgr_release_to_pvm_heap(enum cam_dma_heap_type heap_type)
-{
-	CAM_DBG(CAM_MEM, "heap_type: %d", heap_type);
-
-	if (heap_type == CAM_SVM_HEAP_DEVICE) {
-		cam_mem_heap_remove_kernel_pool(tbl.cam_device_mem_pool_handle);
-		tbl.cam_device_mem_pool_handle = NULL;
-	} else {
-		cam_mem_heap_remove_kernel_pool(tbl.cam_session_mem_pool_handle);
-		tbl.cam_session_mem_pool_handle = NULL;
-	}
-
-	return 0;
-}
-
-static bool cam_mem_util_heap_mem_available(
-	enum cam_dma_heap_type heap_type)
-{
-	bool rc = false;
-
-	if (heap_type == CAM_SVM_HEAP_SESSION) {
-		if (tbl.cam_session_mem_pool_handle)
-			rc = true;
-		else
-			rc = false;
-	} else {
-		if (tbl.cam_device_mem_pool_handle)
-			rc = true;
-		else
-			rc = false;
-	}
-
-	return rc;
-}
-#endif
-#endif
-
 int cam_mem_mgr_init(void)
 {
 	int i;
@@ -342,32 +227,19 @@ int cam_mem_mgr_init(void)
 		CAM_ERR(CAM_MEM, "Failed in getting dma heaps rc=%d", rc);
 		return rc;
 	}
-
-#ifdef CONFIG_ARCH_QTI_VM
-	tbl.session_heap_alloc_cnt = 0;
-	tbl.device_heap_alloc_cnt = 0;
-
-	rc = cam_mem_mgr_transfer_from_pvm_heap(tbl.cam_device_heap,
-		tbl.device_heap_size, CAM_SVM_HEAP_DEVICE);
-	if (rc) {
-		CAM_ERR(CAM_MEM, "Failed to create SVM device mem pool rc=%d", rc);
-		goto put_heaps;
-	}
 #endif
-#endif
-
 	bitmap_size = BITS_TO_LONGS(CAM_MEM_BUFQ_MAX) * sizeof(long);
 /* sony extension begin */
 #if 1
 	if (!tbl.bitmap) {
-		tbl.bitmap = CAM_MEM_ZALLOC(bitmap_size, GFP_KERNEL);
+		tbl.bitmap = kzalloc(bitmap_size, GFP_KERNEL);
 		if (!tbl.bitmap) {
 			rc = -ENOMEM;
 			goto put_heaps;
 		}
 	}
 #else
-	tbl.bitmap = CAM_MEM_ZALLOC(bitmap_size, GFP_KERNEL);
+	tbl.bitmap = kzalloc(bitmap_size, GFP_KERNEL);
 	if (!tbl.bitmap) {
 		rc = -ENOMEM;
 		goto put_heaps;
@@ -393,52 +265,12 @@ int cam_mem_mgr_init(void)
 
 	cam_mem_mgr_create_debug_fs();
 	cam_common_register_mini_dump_cb(cam_mem_mgr_mini_dump_cb,
-		"cam_mem", NULL);
-
-	rc = cam_smmu_driver_init(&tbl.csf_version, &tbl.max_hdls_supported);
-	if (rc)
-		goto clean_bitmap_and_mutex;
-
-	if (!tbl.max_hdls_supported) {
-		CAM_ERR(CAM_MEM, "Invalid number of supported handles");
-		rc = -EINVAL;
-		goto clean_bitmap_and_mutex;
-	}
-
-	tbl.max_hdls_info_size = sizeof(struct cam_mem_buf_hw_hdl_info) *
-		tbl.max_hdls_supported;
-
-	/* Index 0 is reserved as invalid slot */
-	for (i = 1; i < CAM_MEM_BUFQ_MAX; i++) {
-		tbl.bufq[i].hdls_info = CAM_MEM_ZALLOC(tbl.max_hdls_info_size, GFP_KERNEL);
-
-		if (!tbl.bufq[i].hdls_info) {
-			CAM_ERR(CAM_MEM, "Failed to allocate hdls array queue idx: %d", i);
-			rc = -ENOMEM;
-			goto free_hdls_info;
-		}
-	}
+		"cam_mem");
 
 	return 0;
 
-free_hdls_info:
-	for (--i; i > 0; i--) {
-		CAM_MEM_FREE(tbl.bufq[i].hdls_info);
-		tbl.bufq[i].hdls_info = NULL;
-	}
-
-clean_bitmap_and_mutex:
-	CAM_MEM_FREE(tbl.bitmap);
-	tbl.bitmap = NULL;
-	for (i = 1; i < CAM_MEM_BUFQ_MAX; i++)
-		mutex_destroy(&tbl.bufq[i].q_lock);
-	mutex_destroy(&tbl.m_lock);
-	atomic_set(&cam_mem_mgr_state, CAM_MEM_MGR_UNINITIALIZED);
 put_heaps:
 #if IS_REACHABLE(CONFIG_DMABUF_HEAPS)
-#ifdef CONFIG_ARCH_QTI_VM
-	cam_mem_mgr_release_to_pvm_heap(CAM_SVM_HEAP_DEVICE);
-#endif
 	cam_mem_mgr_put_dma_heaps();
 #endif
 	return rc;
@@ -463,7 +295,6 @@ static int32_t cam_mem_get_slot(void)
 	_SPIN_UNLOCK_PROCESS_TO_BH(&tbl.bufq[idx].idx_lock);
 	tbl.bufq[idx].release_deferred = false;
 	CAM_GET_TIMESTAMP((tbl.bufq[idx].timestamp));
-	tbl.bufq[idx].dma_heap_type = CAM_HEAP_MAX;
 	mutex_unlock(&tbl.bufq[idx].q_lock);
 
 	return idx;
@@ -487,87 +318,10 @@ static void cam_mem_put_slot(int32_t idx)
 	mutex_unlock(&tbl.m_lock);
 }
 
-static bool cam_mem_mgr_is_iova_info_updated_locked(
-	struct cam_mem_buf_hw_hdl_info *hw_vaddr_info_arr,
-	int32_t mmu_hdl)
-{
-	int entry, iommu_hdl;
-	struct cam_mem_buf_hw_hdl_info *vaddr_entry;
-
-	iommu_hdl = CAM_SMMU_GET_BASE_HDL(mmu_hdl);
-
-	/* validate hdl for entry idx */
-	if (!cam_mem_mgr_get_hwva_entry_idx(iommu_hdl, &entry))
-		return false;
-
-	vaddr_entry = &hw_vaddr_info_arr[entry];
-	if (vaddr_entry->valid_mapping &&
-		vaddr_entry->iommu_hdl == iommu_hdl)
-		return true;
-
-	return false;
-}
-
-static void cam_mem_mgr_update_iova_info_locked(
-	struct cam_mem_buf_hw_hdl_info *hw_vaddr_info_arr,
-	dma_addr_t vaddr, int32_t mmu_hdl, size_t len,
-	bool valid_mapping, struct kref *ref_count)
-{
-	int entry, iommu_hdl;
-	struct cam_mem_buf_hw_hdl_info *vaddr_entry;
-
-	iommu_hdl = CAM_SMMU_GET_BASE_HDL(mmu_hdl);
-
-	/* validate hdl for entry idx */
-	if (!cam_mem_mgr_get_hwva_entry_idx(iommu_hdl, &entry))
-		return;
-
-	vaddr_entry = &hw_vaddr_info_arr[entry];
-
-	vaddr_entry->vaddr = vaddr;
-	vaddr_entry->iommu_hdl = iommu_hdl;
-	vaddr_entry->addr_updated = true;
-	vaddr_entry->valid_mapping = valid_mapping;
-	vaddr_entry->len = len;
-	vaddr_entry->ref_count = ref_count;
-}
-
-/* Utility to be invoked with bufq entry lock held */
-static int cam_mem_mgr_try_retrieving_hwva_locked(
-	int idx, int32_t mmu_handle, dma_addr_t *iova_ptr, size_t *len_ptr,
-	struct list_head *buf_tracker)
-{
-	int32_t rc = -EINVAL, entry, iommu_hdl;
-	struct cam_mem_buf_hw_hdl_info *hdl_info = NULL;
-
-	iommu_hdl = CAM_SMMU_GET_BASE_HDL(mmu_handle);
-
-	/* Check for valid entry */
-	if (cam_mem_mgr_get_hwva_entry_idx(iommu_hdl, &entry)) {
-		hdl_info =  &tbl.bufq[idx].hdls_info[entry];
-
-		/* Ensure we are picking a valid entry */
-		if ((hdl_info->iommu_hdl == iommu_hdl) && (hdl_info->addr_updated)) {
-			*iova_ptr = hdl_info->vaddr;
-			*len_ptr = hdl_info->len;
-			if (buf_tracker)
-				cam_smmu_add_buf_to_track_list(tbl.bufq[idx].fd,
-					tbl.bufq[idx].i_ino, &hdl_info->ref_count, buf_tracker,
-					GET_SMMU_TABLE_IDX(iommu_hdl));
-			rc = 0;
-		}
-	}
-
-	return rc;
-}
-
 int cam_mem_get_io_buf(int32_t buf_handle, int32_t mmu_handle,
-	dma_addr_t *iova_ptr, size_t *len_ptr, uint32_t *flags,
-	struct list_head *buf_tracker)
+	dma_addr_t *iova_ptr, size_t *len_ptr, uint32_t *flags)
 {
 	int rc = 0, idx;
-	bool retrieved_iova = false;
-	struct kref *ref_count;
 
 	*len_ptr = 0;
 
@@ -585,49 +339,34 @@ int cam_mem_get_io_buf(int32_t buf_handle, int32_t mmu_handle,
 		CAM_ERR(CAM_MEM, "Buffer at idx=%d is already unmapped,",
 			idx);
 		rc = -EAGAIN;
-		goto err;
+		goto handle_mismatch;
 	}
 
 	if (buf_handle != tbl.bufq[idx].buf_handle) {
 		rc = -EINVAL;
-		goto err;
+		goto handle_mismatch;
+	}
+
+	if (CAM_MEM_MGR_IS_SECURE_HDL(buf_handle))
+		rc = cam_smmu_get_stage2_iova(mmu_handle, tbl.bufq[idx].fd, tbl.bufq[idx].dma_buf,
+			iova_ptr, len_ptr);
+	else
+		rc = cam_smmu_get_iova(mmu_handle, tbl.bufq[idx].fd, tbl.bufq[idx].dma_buf,
+			iova_ptr, len_ptr);
+	if (rc) {
+		CAM_ERR(CAM_MEM,
+			"fail to map buf_hdl:0x%x, mmu_hdl: 0x%x for fd:%d i_ino:%lu",
+			buf_handle, mmu_handle, tbl.bufq[idx].fd, tbl.bufq[idx].i_ino);
+		goto handle_mismatch;
 	}
 
 	if (flags)
 		*flags = tbl.bufq[idx].flags;
 
-	/* Try retrieving iova if saved previously */
-	rc = cam_mem_mgr_try_retrieving_hwva_locked(idx, mmu_handle, iova_ptr, len_ptr,
-		buf_tracker);
-	if (!rc) {
-		retrieved_iova = true;
-		goto end;
-	}
-
-	if (CAM_MEM_MGR_IS_SECURE_HDL(buf_handle))
-		rc = cam_smmu_get_stage2_iova(mmu_handle, tbl.bufq[idx].fd, tbl.bufq[idx].dma_buf,
-			iova_ptr, len_ptr, buf_tracker, &ref_count);
-	else
-		rc = cam_smmu_get_iova(mmu_handle, tbl.bufq[idx].fd, tbl.bufq[idx].dma_buf,
-			iova_ptr, len_ptr, buf_tracker, &ref_count);
-
-	if (rc) {
-		CAM_ERR(CAM_MEM,
-			"failed to find buf_hdl:0x%x, mmu_hdl: 0x%x for fd:%d i_ino:%lu",
-			buf_handle, mmu_handle, tbl.bufq[idx].fd, tbl.bufq[idx].i_ino);
-		goto err;
-	}
-
-	/* Save iova in bufq for future use */
-	cam_mem_mgr_update_iova_info_locked(tbl.bufq[idx].hdls_info,
-		*iova_ptr, mmu_handle, *len_ptr, false, ref_count);
-
-end:
 	CAM_DBG(CAM_MEM,
-		"handle:0x%x fd:%d i_ino:%lu iova_ptr:0x%lx len_ptr:%lu retrieved from bufq: %s",
-		mmu_handle, tbl.bufq[idx].fd, tbl.bufq[idx].i_ino, *iova_ptr, *len_ptr,
-		CAM_BOOL_TO_YESNO(retrieved_iova));
-err:
+		"handle:0x%x fd:%d i_ino:%lu iova_ptr:0x%lx len_ptr:%lu",
+		mmu_handle, tbl.bufq[idx].fd, tbl.bufq[idx].i_ino, *iova_ptr, *len_ptr);
+handle_mismatch:
 	mutex_unlock(&tbl.bufq[idx].q_lock);
 	return rc;
 }
@@ -636,7 +375,6 @@ EXPORT_SYMBOL(cam_mem_get_io_buf);
 int cam_mem_get_cpu_buf(int32_t buf_handle, uintptr_t *vaddr_ptr, size_t *len)
 {
 	int idx, rc = 0;
-
 	/* Check to avoid kernel panic - cannot call mutex in softirq/atomic context */
 	if (!in_task()) {
 		CAM_ERR(CAM_MEM, "Calling from softirq/atomic context");
@@ -880,15 +618,12 @@ static int cam_mem_mgr_get_dma_heaps(void)
 {
 	int rc = 0;
 
-#ifndef CONFIG_ARCH_QTI_VM
 	tbl.system_heap = NULL;
-	tbl.system_movable_heap = NULL;
 	tbl.system_uncached_heap = NULL;
 	tbl.camera_heap = NULL;
 	tbl.camera_uncached_heap = NULL;
 	tbl.secure_display_heap = NULL;
 	tbl.ubwc_p_heap = NULL;
-	tbl.ubwc_p_movable_heap = NULL;
 
 	tbl.system_heap = dma_heap_find("qcom,system");
 	if (IS_ERR_OR_NULL(tbl.system_heap)) {
@@ -896,14 +631,6 @@ static int cam_mem_mgr_get_dma_heaps(void)
 		CAM_ERR(CAM_MEM, "qcom system heap not found, rc=%d", rc);
 		tbl.system_heap = NULL;
 		goto put_heaps;
-	}
-
-	tbl.system_movable_heap = dma_heap_find("qcom,system-movable");
-	if (IS_ERR_OR_NULL(tbl.system_movable_heap)) {
-		rc = PTR_ERR(tbl.system_movable_heap);
-		CAM_DBG(CAM_MEM, "qcom system heap not found, rc=%d", rc);
-		tbl.system_movable_heap = NULL;
-		/* not fatal error, we can fallback to system heap */
 	}
 
 	tbl.system_uncached_heap = dma_heap_find("qcom,system-uncached");
@@ -929,13 +656,6 @@ static int cam_mem_mgr_get_dma_heaps(void)
 	if (IS_ERR_OR_NULL(tbl.ubwc_p_heap)) {
 		CAM_DBG(CAM_MEM, "qcom ubwcp heap not found, err=%d", PTR_ERR(tbl.ubwc_p_heap));
 		tbl.ubwc_p_heap = NULL;
-	}
-
-	tbl.ubwc_p_movable_heap = dma_heap_find("qcom,ubwcp-movable");
-	if (IS_ERR_OR_NULL(tbl.ubwc_p_movable_heap)) {
-		CAM_DBG(CAM_MEM, "qcom ubwcp movable heap not found, err=%d",
-			PTR_ERR(tbl.ubwc_p_movable_heap));
-		tbl.ubwc_p_movable_heap = NULL;
 	}
 
 	tbl.secure_display_heap = dma_heap_find("qcom,display");
@@ -964,33 +684,10 @@ static int cam_mem_mgr_get_dma_heaps(void)
 	}
 
 	CAM_INFO(CAM_MEM,
-		"Heaps : system=%pK %pK, system_uncached=%pK, camera=%pK, camera-uncached=%pK, secure_display=%pK, ubwc_p=%pK %pK",
-		tbl.system_heap, tbl.system_movable_heap, tbl.system_uncached_heap,
+		"Heaps : system=%pK, system_uncached=%pK, camera=%pK, camera-uncached=%pK, secure_display=%pK, ubwc_p_heap=%pK",
+		tbl.system_heap, tbl.system_uncached_heap,
 		tbl.camera_heap, tbl.camera_uncached_heap,
-		tbl.secure_display_heap, tbl.ubwc_p_heap,  tbl.ubwc_p_movable_heap);
-#else
-	tbl.cam_session_heap = NULL;
-	tbl.cam_device_heap = NULL;
-
-	tbl.cam_device_heap = dma_heap_find("qcom,cam-svm-device");
-	if (IS_ERR_OR_NULL(tbl.cam_device_heap)) {
-		rc = PTR_ERR(tbl.cam_device_heap);
-		CAM_ERR(CAM_MEM, "qcom,cam-svm-device heap not found, rc=%d", rc);
-		tbl.cam_device_heap = NULL;
-		goto put_heaps;
-	}
-
-	tbl.cam_session_heap = dma_heap_find("qcom,cam-svm-session");
-	if (IS_ERR_OR_NULL(tbl.cam_session_heap)) {
-		rc = PTR_ERR(tbl.cam_session_heap);
-		CAM_ERR(CAM_MEM, "qcom,cam-svm-session heap not found, rc=%d", rc);
-		tbl.cam_session_heap = NULL;
-		goto put_heaps;
-	}
-
-	CAM_INFO(CAM_MEM, "Heaps : cam-svm-session=0x%x, cam-svm-device=0x%x",
-		tbl.cam_session_heap, tbl.cam_device_heap);
-#endif
+		tbl.secure_display_heap, tbl.ubwc_p_heap);
 
 	return 0;
 put_heaps:
@@ -998,37 +695,25 @@ put_heaps:
 	return rc;
 }
 
-int cam_mem_mgr_check_for_supported_heaps(uint64_t *heap_mask)
+bool cam_mem_mgr_ubwc_p_heap_supported(void)
 {
-	uint64_t heap_caps = 0;
-
-	if (!heap_mask)
-		return -EINVAL;
-
 	if (tbl.ubwc_p_heap)
-		heap_caps |= CAM_REQ_MGR_MEM_UBWC_P_HEAP_SUPPORTED;
+		return true;
 
-	if ((tbl.camera_heap) || (tbl.camera_uncached_heap))
-		heap_caps |= CAM_REQ_MGR_MEM_CAMERA_HEAP_SUPPORTED;
-
-	*heap_mask = heap_caps;
-	return 0;
+	return false;
 }
 
 static int cam_mem_util_get_dma_buf(size_t len,
 	unsigned int cam_flags,
-	enum cam_mem_mgr_allocator alloc_type,
 	struct dma_buf **buf,
-	unsigned long *i_ino,
-	enum cam_dma_heap_type *heap_type)
+	unsigned long *i_ino)
 {
 	int rc = 0;
-	struct dma_heap *heap = NULL, *try_heap = NULL;
+	struct dma_heap *heap;
+	struct dma_heap *try_heap = NULL;
 	struct timespec64 ts1, ts2;
 	long microsec = 0;
-#ifndef CONFIG_ARCH_QTI_VM
 	bool use_cached_heap = false;
-#endif
 	struct mem_buf_lend_kernel_arg arg;
 	int vmids[CAM_MAX_VMIDS];
 	int perms[CAM_MAX_VMIDS];
@@ -1042,7 +727,6 @@ static int cam_mem_util_get_dma_buf(size_t len,
 	if (g_cam_mem_mgr_debug.alloc_profile_enable)
 		CAM_GET_TIMESTAMP(ts1);
 
-#ifndef CONFIG_ARCH_QTI_VM
 	if ((cam_flags & CAM_MEM_FLAG_CACHE) ||
 		(tbl.force_cache_allocs &&
 		(!(cam_flags & CAM_MEM_FLAG_PROTECTED_MODE)))) {
@@ -1057,7 +741,7 @@ static int cam_mem_util_get_dma_buf(size_t len,
 			cam_flags, tbl.force_cache_allocs);
 	} else {
 		use_cached_heap = false;
-		if (!tbl.system_uncached_heap && !tbl.camera_uncached_heap) {
+		if (!tbl.system_uncached_heap) {
 			CAM_ERR(CAM_MEM,
 				"Using UNCACHED heap not supported, cam_flags=0x%x, force_cache_allocs=%d",
 				cam_flags, tbl.force_cache_allocs);
@@ -1066,15 +750,11 @@ static int cam_mem_util_get_dma_buf(size_t len,
 	}
 
 	if (cam_flags & CAM_MEM_FLAG_PROTECTED_MODE) {
-		if (IS_CSF25(tbl.csf_version.arch_ver, tbl.csf_version.max_ver)) {
-			heap = tbl.system_heap;
-			len = cam_align_dma_buf_size(len);
-		} else {
-			heap = tbl.secure_display_heap;
-			vmids[num_vmids] = VMID_CP_CAMERA;
-			perms[num_vmids] = PERM_READ | PERM_WRITE;
-			num_vmids++;
-		}
+		heap = tbl.secure_display_heap;
+
+		vmids[num_vmids] = VMID_CP_CAMERA;
+		perms[num_vmids] = PERM_READ | PERM_WRITE;
+		num_vmids++;
 
 		if (cam_flags & CAM_MEM_FLAG_CDSP_OUTPUT) {
 			CAM_DBG(CAM_MEM, "Secure mode CDSP flags");
@@ -1094,86 +774,25 @@ static int cam_mem_util_get_dma_buf(size_t len,
 			return -EINVAL;
 		}
 
-		if (tbl.ubwc_p_movable_heap && (alloc_type == CAM_MEMMGR_ALLOC_USER))
-			heap = tbl.ubwc_p_movable_heap;
-		else
-			heap = tbl.ubwc_p_heap;
-		CAM_DBG(CAM_MEM, "Allocating from ubwc-p heap %pK, size=%d, flags=0x%x",
-			heap, len, cam_flags);
+		heap = tbl.ubwc_p_heap;
+		CAM_DBG(CAM_MEM, "Allocating from ubwc-p heap, size=%d, flags=0x%x",
+			len, cam_flags);
 	} else if (use_cached_heap) {
-
-		/*
-		 * The default scheme is to try allocating from the camera heap
-		 * if available; if not, try for the system heap. Userland can also select
-		 * to pick a specific heap for allocation; this will deviate from the
-		 * default selection scheme.
-		 *
-		 */
-		if (!(cam_flags & CAM_MEM_FLAG_USE_SYS_HEAP_ONLY))
-			try_heap = tbl.camera_heap;
-
-		if (!(cam_flags & CAM_MEM_FLAG_USE_CAMERA_HEAP_ONLY)) {
-			if (tbl.system_movable_heap && (alloc_type == CAM_MEMMGR_ALLOC_USER))
-				heap = tbl.system_movable_heap;
-			else
-				heap = tbl.system_heap;
-		}
+		try_heap = tbl.camera_heap;
+		heap = tbl.system_heap;
 	} else {
-		if (!(cam_flags & CAM_MEM_FLAG_USE_SYS_HEAP_ONLY))
-			try_heap = tbl.camera_uncached_heap;
-
-		if (!(cam_flags & CAM_MEM_FLAG_USE_CAMERA_HEAP_ONLY))
-			heap = tbl.system_uncached_heap;
-	}
-#else
-	/*
-	 * Device heap is created at boot up time, session heap is created
-	 * and destroyed align with session start and stop boundary.
-	 */
-	mutex_lock(&tbl.m_lock);
-	CAM_DBG(CAM_MEM, "Allocating with alloc_type: %d size: %d flags: 0x%x",
-		alloc_type, len, cam_flags);
-	if (alloc_type == CAM_MEMMGR_ALLOC_USER) {
-		if (!cam_mem_util_heap_mem_available(CAM_SVM_HEAP_SESSION)) {
-			rc = cam_mem_mgr_transfer_from_pvm_heap(tbl.cam_session_heap,
-				tbl.session_heap_size, CAM_SVM_HEAP_SESSION);
-			if (rc) {
-				CAM_ERR(CAM_MEM, "Failed to create SVM session mem pool rc: %d",
-					rc);
-				return rc;
-			}
-		}
-
-		heap = tbl.cam_session_heap;
-		tbl.session_heap_alloc_cnt++;
-		*heap_type = CAM_SVM_HEAP_SESSION;
-	} else {
-		if (!cam_mem_util_heap_mem_available(CAM_SVM_HEAP_DEVICE)) {
-			CAM_ERR(CAM_MEM, "Device heap unavailable, handle: 0x%x count: %d",
-				tbl.cam_device_mem_pool_handle, tbl.device_heap_alloc_cnt);
-			return -EINVAL;
-		}
-
-		heap = tbl.cam_device_heap;
-		tbl.device_heap_alloc_cnt++;
-		*heap_type = CAM_SVM_HEAP_DEVICE;
+		try_heap = tbl.camera_uncached_heap;
+		heap = tbl.system_uncached_heap;
 	}
 
-	CAM_DBG(CAM_MEM,
-		"Get buffer from heap: %pK session_heap_alloc_cnt: %d device_heap_alloc_cnt: %d",
-		heap, tbl.session_heap_alloc_cnt, tbl.device_heap_alloc_cnt);
-	mutex_unlock(&tbl.m_lock);
-#endif
 	CAM_DBG(CAM_MEM, "Using heaps : try=%pK, heap=%pK", try_heap, heap);
 
 	*buf = NULL;
 
 	if (!try_heap && !heap) {
 		CAM_ERR(CAM_MEM,
-			"No heap available for allocation, can't allocate flag: 0x%x",
-			cam_flags);
-		rc = -EINVAL;
-		goto release_heap;
+			"No heap available for allocation, cant allocate");
+		return -EINVAL;
 	}
 
 	if (try_heap) {
@@ -1187,30 +806,20 @@ static int cam_mem_util_get_dma_buf(size_t len,
 	}
 
 	if (*buf == NULL) {
-		if (!heap) {
-			CAM_ERR(CAM_MEM,
-				"No default heap selected, flags = 0x%x", cam_flags);
-			rc = -ENOMEM;
-			goto release_heap;
-		}
-
-		if (heap)
-			*buf = dma_heap_buffer_alloc(heap, len, O_RDWR, 0);
-
+		*buf = dma_heap_buffer_alloc(heap, len, O_RDWR, 0);
 		if (IS_ERR(*buf)) {
 			rc = PTR_ERR(*buf);
 			CAM_ERR(CAM_MEM,
 				"Failed in allocating from heap, heap=%pK, len=%zu, err=%d",
 				heap, len, rc);
 			*buf = NULL;
-			goto release_heap;
+			return rc;
 		}
 	}
 
 	*i_ino = file_inode((*buf)->file)->i_ino;
 
-	if (((cam_flags & CAM_MEM_FLAG_PROTECTED_MODE) &&
-		!IS_CSF25(tbl.csf_version.arch_ver, tbl.csf_version.max_ver)) ||
+	if ((cam_flags & CAM_MEM_FLAG_PROTECTED_MODE) ||
 		(cam_flags & CAM_MEM_FLAG_EVA_NOPIXEL)) {
 		if (num_vmids >= CAM_MAX_VMIDS) {
 			CAM_ERR(CAM_MEM, "Insufficient array size for vmids %d", num_vmids);
@@ -1243,22 +852,6 @@ static int cam_mem_util_get_dma_buf(size_t len,
 	return rc;
 end:
 	dma_buf_put(*buf);
-release_heap:
-#ifdef CONFIG_ARCH_QTI_VM
-	mutex_lock(&tbl.m_lock);
-	if (alloc_type == CAM_MEMMGR_ALLOC_USER) {
-		tbl.session_heap_alloc_cnt--;
-
-		if ((!tbl.session_heap_alloc_cnt) && tbl.cam_session_mem_pool_handle) {
-			if (cam_mem_mgr_release_to_pvm_heap(CAM_SVM_HEAP_SESSION))
-				CAM_ERR(CAM_MEM, "Failed to destroy SVM session heap");
-		}
-	} else {
-		tbl.device_heap_alloc_cnt--;
-	}
-
-	mutex_unlock(&tbl.m_lock);
-#endif
 	return rc;
 }
 #else
@@ -1270,10 +863,8 @@ bool cam_mem_mgr_ubwc_p_heap_supported(void)
 
 static int cam_mem_util_get_dma_buf(size_t len,
 	unsigned int cam_flags,
-	enum cam_mem_mgr_allocator alloc_type,
 	struct dma_buf **buf,
-	unsigned long *i_ino,
-	enum cam_dma_heap_type *heap_type)
+	unsigned long *i_ino)
 {
 	int rc = 0;
 	unsigned int heap_id;
@@ -1335,13 +926,11 @@ static int cam_mem_util_get_dma_buf(size_t len,
 static int cam_mem_util_buffer_alloc(size_t len, uint32_t flags,
 	struct dma_buf **dmabuf,
 	int *fd,
-	unsigned long *i_ino,
-	enum cam_dma_heap_type *heap_type)
+	unsigned long *i_ino)
 {
 	int rc;
 
-	rc = cam_mem_util_get_dma_buf(len, flags, CAM_MEMMGR_ALLOC_USER,
-		dmabuf, i_ino, heap_type);
+	rc = cam_mem_util_get_dma_buf(len, flags, dmabuf, i_ino);
 	if (rc) {
 		CAM_ERR(CAM_MEM,
 			"Error allocating dma buf : len=%llu, flags=0x%x",
@@ -1446,7 +1035,7 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 	int32_t num_hdls,
 	int fd,
 	struct dma_buf *dmabuf,
-	struct cam_mem_buf_hw_hdl_info *hw_vaddr_info_arr,
+	dma_addr_t *hw_vaddr,
 	size_t *len,
 	enum cam_smmu_region_id region,
 	bool is_internal)
@@ -1455,9 +1044,6 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 	int rc = -1;
 	int dir = cam_mem_util_get_dma_dir(flags);
 	bool dis_delayed_unmap = false;
-	dma_addr_t hw_vaddr;
-	struct kref *ref_count;
-	struct cam_mem_buf_hw_hdl_info *hdl_info = NULL;
 
 	if (dir < 0) {
 		CAM_ERR(CAM_MEM, "fail to map DMA direction, dir=%d", dir);
@@ -1472,9 +1058,6 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 		fd, flags, dir, num_hdls);
 
 	for (i = 0; i < num_hdls; i++) {
-		if (cam_mem_mgr_is_iova_info_updated_locked(hw_vaddr_info_arr, mmu_hdls[i]))
-			continue;
-
 		/* If 36-bit enabled, check for ICP cmd buffers and map them within the shared region */
 		if (cam_smmu_is_expanded_memory() &&
 			cam_smmu_supports_shared_region(mmu_hdls[i]) &&
@@ -1483,11 +1066,10 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 			region = CAM_SMMU_REGION_SHARED;
 
 		if (flags & CAM_MEM_FLAG_PROTECTED_MODE)
-			rc = cam_smmu_map_stage2_iova(mmu_hdls[i], fd, dmabuf, dir, &hw_vaddr, len,
-				&ref_count);
+			rc = cam_smmu_map_stage2_iova(mmu_hdls[i], fd, dmabuf, dir, hw_vaddr, len);
 		else
 			rc = cam_smmu_map_user_iova(mmu_hdls[i], fd, dmabuf, dis_delayed_unmap, dir,
-				&hw_vaddr, len, region, is_internal, &ref_count);
+				hw_vaddr, len, region, is_internal);
 		if (rc) {
 			CAM_ERR(CAM_MEM,
 					"Failed %s map to smmu, i=%d, fd=%d, dir=%d, mmu_hdl=%d, rc=%d",
@@ -1495,42 +1077,31 @@ static int cam_mem_util_map_hw_va(uint32_t flags,
 					i, fd, dir, mmu_hdls[i], rc);
 			goto multi_map_fail;
 		}
-
-		/* cache hw va */
-		cam_mem_mgr_update_iova_info_locked(hw_vaddr_info_arr,
-			hw_vaddr, mmu_hdls[i], *len, true, ref_count);
 	}
 
 	return rc;
 multi_map_fail:
-	for (i = 0; i < tbl.max_hdls_supported; i++) {
-		if (!hw_vaddr_info_arr[i].valid_mapping)
-			continue;
-
-		hdl_info = &hw_vaddr_info_arr[i];
-
+	for (--i; i>= 0; i--) {
 		if (flags & CAM_MEM_FLAG_PROTECTED_MODE)
-			cam_smmu_unmap_stage2_iova(hdl_info->iommu_hdl, fd, dmabuf,
-				false);
+			cam_smmu_unmap_stage2_iova(mmu_hdls[i], fd, dmabuf);
 		else
-			cam_smmu_unmap_user_iova(hdl_info->iommu_hdl, fd, dmabuf,
-				CAM_SMMU_REGION_IO, false);
+			cam_smmu_unmap_user_iova(mmu_hdls[i], fd, dmabuf, CAM_SMMU_REGION_IO);
 	}
-	/* reset any updated entries */
-	memset(hw_vaddr_info_arr, 0x0, tbl.max_hdls_info_size);
+
 	return rc;
 }
 
 int cam_mem_mgr_alloc_and_map(struct cam_mem_mgr_alloc_cmd_v2 *cmd)
 {
-	int rc, idx;
+	int rc;
+	int32_t idx;
 	struct dma_buf *dmabuf = NULL;
 	int fd = -1;
+	dma_addr_t hw_vaddr = 0;
 	size_t len;
 	uintptr_t kvaddr = 0;
 	size_t klen;
 	unsigned long i_ino = 0;
-	enum cam_dma_heap_type heap_type;
 
 	if (!atomic_read(&cam_mem_mgr_state)) {
 		CAM_ERR(CAM_MEM, "failed. mem_mgr not initialized");
@@ -1539,12 +1110,6 @@ int cam_mem_mgr_alloc_and_map(struct cam_mem_mgr_alloc_cmd_v2 *cmd)
 
 	if (!cmd) {
 		CAM_ERR(CAM_MEM, " Invalid argument");
-		return -EINVAL;
-	}
-
-	if (cmd->num_hdl > tbl.max_hdls_supported) {
-		CAM_ERR(CAM_MEM, "Num of mmu hdl %d exceeded maximum(%d)",
-			cmd->num_hdl, tbl.max_hdls_supported);
 		return -EINVAL;
 	}
 
@@ -1557,10 +1122,6 @@ int cam_mem_mgr_alloc_and_map(struct cam_mem_mgr_alloc_cmd_v2 *cmd)
 			cmd->len, len);
 	}
 
-	if (cam_presil_mode_enabled()) {
-		cmd->flags |= CAM_MEM_FLAG_KMD_ACCESS;
-		CAM_DBG(CAM_MEM, "PRESIL BUF add KMD_ACCESS, need for bufcopy 0x%08x", cmd->flags);
-	}
 	rc = cam_mem_util_check_alloc_flags(cmd);
 	if (rc) {
 		CAM_ERR(CAM_MEM, "Invalid flags: flags = 0x%X, rc=%d",
@@ -1568,8 +1129,7 @@ int cam_mem_mgr_alloc_and_map(struct cam_mem_mgr_alloc_cmd_v2 *cmd)
 		return rc;
 	}
 
-	rc = cam_mem_util_buffer_alloc(len, cmd->flags, &dmabuf, &fd,
-		&i_ino, &heap_type);
+	rc = cam_mem_util_buffer_alloc(len, cmd->flags, &dmabuf, &fd, &i_ino);
 	if (rc) {
 		CAM_ERR(CAM_MEM,
 			"Ion Alloc failed, len=%llu, align=%llu, flags=0x%x, num_hdl=%d",
@@ -1616,7 +1176,7 @@ int cam_mem_mgr_alloc_and_map(struct cam_mem_mgr_alloc_cmd_v2 *cmd)
 			cmd->num_hdl,
 			fd,
 			dmabuf,
-			tbl.bufq[idx].hdls_info,
+			&hw_vaddr,
 			&len,
 			region,
 			true);
@@ -1658,10 +1218,13 @@ int cam_mem_mgr_alloc_and_map(struct cam_mem_mgr_alloc_cmd_v2 *cmd)
 		tbl.dbg_buf_idx = idx;
 
 	tbl.bufq[idx].kmdvaddr = kvaddr;
+	tbl.bufq[idx].vaddr = hw_vaddr;
 	tbl.bufq[idx].dma_buf = dmabuf;
 	tbl.bufq[idx].len = len;
-	tbl.bufq[idx].num_hdls = cmd->num_hdl;
+	tbl.bufq[idx].num_hdl = cmd->num_hdl;
 	cam_mem_mgr_reset_presil_params(idx);
+	memcpy(tbl.bufq[idx].hdls, cmd->mmu_hdls,
+		sizeof(int32_t) * cmd->num_hdl);
 	tbl.bufq[idx].is_imported = false;
 
 	if (cmd->flags & CAM_MEM_FLAG_KMD_ACCESS)
@@ -1671,7 +1234,6 @@ int cam_mem_mgr_alloc_and_map(struct cam_mem_mgr_alloc_cmd_v2 *cmd)
 
 	tbl.bufq[idx].smmu_mapping_client = CAM_SMMU_MAPPING_USER;
 	strscpy(tbl.bufq[idx].buf_name, cmd->buf_name, sizeof(tbl.bufq[idx].buf_name));
-	tbl.bufq[idx].dma_heap_type = heap_type;
 	mutex_unlock(&tbl.bufq[idx].q_lock);
 
 	cmd->out.buf_handle = tbl.bufq[idx].buf_handle;
@@ -1692,58 +1254,6 @@ map_hw_fail:
 slot_fail:
 	dma_buf_put(dmabuf);
 	return rc;
-}
-
-int cam_mem_mgr_alloc_presil_copy_buf(uint32_t presil_copy_buffer_len,
-	struct dma_buf **p_retrieve_buffer_dma_buf,
-	uint32_t *p_buf_handle,
-	uintptr_t *p_kvaddr)
-{
-	int rc;
-	struct dma_buf *dmabuf = NULL;
-	int fd = -1;
-	uintptr_t kvaddr = 0;
-	size_t klen;
-	unsigned long i_ino = 0;
-	enum cam_dma_heap_type heap_type;
-
-	if (!p_buf_handle || !p_retrieve_buffer_dma_buf || !p_kvaddr) {
-		CAM_ERR(CAM_MEM, "Invalid argument %pK %pK %pK",
-				p_buf_handle, p_retrieve_buffer_dma_buf, p_kvaddr);
-		return -EINVAL;
-	}
-
-	rc = cam_mem_util_buffer_alloc(presil_copy_buffer_len,
-			CAM_MEM_FLAG_UMD_ACCESS|CAM_MEM_FLAG_KMD_ACCESS,
-			&dmabuf,
-			&fd,
-			&i_ino,
-			&heap_type);
-	if (rc) {
-		CAM_ERR(CAM_MEM,
-			"Ion Alloc failed len=%llu flags=0x%x dmabuf=0x%x fd=%d i_no=%d heap_type=0x%x",
-			presil_copy_buffer_len, CAM_MEM_FLAG_UMD_ACCESS|CAM_MEM_FLAG_KMD_ACCESS,
-			dmabuf, fd, i_ino, heap_type);
-		return rc;
-	}
-
-	rc = cam_mem_util_map_cpu_va(dmabuf, &kvaddr, &klen);
-	if (rc) {
-		CAM_ERR(CAM_MEM, "dmabuf: %pK mapping failed: %d", dmabuf, rc);
-		dma_buf_put(dmabuf);
-		return rc;
-	}
-
-	CAM_DBG(CAM_MEM,
-		"Success len=%llu flags=0x%x dmabuf 0x%x fd=%d i_no=%d heap_type=0x%x kvaddr %pK klen %d",
-		presil_copy_buffer_len, CAM_MEM_FLAG_UMD_ACCESS|CAM_MEM_FLAG_KMD_ACCESS,
-		dmabuf, fd, i_ino, heap_type, kvaddr, klen);
-
-	*p_retrieve_buffer_dma_buf = dmabuf;
-	*p_kvaddr = kvaddr;
-	*p_buf_handle = GET_MEM_HANDLE(-1, fd);
-
-	return 0;
 }
 
 static bool cam_mem_util_is_map_internal(int32_t fd, unsigned i_ino)
@@ -1768,11 +1278,10 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd_v2 *cmd)
 	int32_t idx;
 	int rc;
 	struct dma_buf *dmabuf;
+	dma_addr_t hw_vaddr = 0;
 	size_t len = 0;
 	bool is_internal = false;
 	unsigned long i_ino;
-	uintptr_t kvaddr = 0;
-	size_t klen;
 
 	if (!atomic_read(&cam_mem_mgr_state)) {
 		CAM_ERR(CAM_MEM, "failed. mem_mgr not initialized");
@@ -1784,15 +1293,10 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd_v2 *cmd)
 		return -EINVAL;
 	}
 
-	if (cmd->num_hdl > tbl.max_hdls_supported) {
+	if (cmd->num_hdl > CAM_MEM_MMU_MAX_HANDLE) {
 		CAM_ERR(CAM_MEM, "Num of mmu hdl %d exceeded maximum(%d)",
-			cmd->num_hdl, tbl.max_hdls_supported);
+			cmd->num_hdl, CAM_MEM_MMU_MAX_HANDLE);
 		return -EINVAL;
-	}
-
-	if (cam_presil_mode_enabled()) {
-		cmd->flags |= CAM_MEM_FLAG_KMD_ACCESS;
-		CAM_DBG(CAM_MEM, "presil kmd access 0x%08x", cmd->flags);
 	}
 
 	rc = cam_mem_util_check_map_flags(cmd);
@@ -1830,7 +1334,7 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd_v2 *cmd)
 			cmd->num_hdl,
 			cmd->fd,
 			dmabuf,
-			tbl.bufq[idx].hdls_info,
+			&hw_vaddr,
 			&len,
 			CAM_SMMU_REGION_IO,
 			is_internal);
@@ -1860,27 +1364,18 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd_v2 *cmd)
 
 	if (cmd->flags & CAM_MEM_FLAG_PROTECTED_MODE)
 		CAM_MEM_MGR_SET_SECURE_HDL(tbl.bufq[idx].buf_handle, true);
+	tbl.bufq[idx].kmdvaddr = 0;
 
-	if (cam_presil_mode_enabled()) {
-		if (cmd->flags & CAM_MEM_FLAG_KMD_ACCESS) {
-			rc = cam_mem_util_map_cpu_va(dmabuf, &kvaddr, &klen);
-			if (rc) {
-				CAM_ERR(CAM_MEM, "dmabuf: %pK mapping failed: %d",
-						dmabuf, rc);
-				goto map_kernel_fail;
-			}
-		}
-		tbl.bufq[idx].kmdvaddr = kvaddr;
-		CAM_DBG(CAM_MEM,
-			"mapped presil fd=%dflags=0x%x idx=%d len=%zu klen=%zu i_ino=%lu name:%s",
-			cmd->fd, cmd->flags, idx, len, klen, tbl.bufq[idx].i_ino, cmd->buf_name);
-	} else {
-		tbl.bufq[idx].kmdvaddr = 0;
-	}
+	if (cmd->num_hdl > 0)
+		tbl.bufq[idx].vaddr = hw_vaddr;
+	else
+		tbl.bufq[idx].vaddr = 0;
 
 	tbl.bufq[idx].dma_buf = dmabuf;
 	tbl.bufq[idx].len = len;
-	tbl.bufq[idx].num_hdls = cmd->num_hdl;
+	tbl.bufq[idx].num_hdl = cmd->num_hdl;
+	memcpy(tbl.bufq[idx].hdls, cmd->mmu_hdls,
+		sizeof(int32_t) * cmd->num_hdl);
 	tbl.bufq[idx].is_imported = true;
 	tbl.bufq[idx].is_internal = is_internal;
 	if (cmd->flags & CAM_MEM_FLAG_KMD_ACCESS)
@@ -1899,9 +1394,6 @@ int cam_mem_mgr_map(struct cam_mem_mgr_map_cmd_v2 *cmd)
 		tbl.bufq[idx].len, tbl.bufq[idx].i_ino, cmd->buf_name);
 
 	return rc;
-
-map_kernel_fail:
-	mutex_unlock(&tbl.bufq[idx].q_lock);
 map_fail:
 	cam_mem_put_slot(idx);
 slot_fail:
@@ -1911,11 +1403,13 @@ slot_fail:
 
 static int cam_mem_util_unmap_hw_va(int32_t idx,
 	enum cam_smmu_region_id region,
-	enum cam_smmu_mapping_client client, bool force_unmap)
+	enum cam_smmu_mapping_client client)
 {
-	int i, fd, num_hdls;
+	int i;
 	uint32_t flags;
-	struct cam_mem_buf_hw_hdl_info *hdl_info = NULL;
+	int32_t *mmu_hdls;
+	int num_hdls;
+	int fd;
 	struct dma_buf *dma_buf;
 	unsigned long i_ino;
 	int rc = 0;
@@ -1926,60 +1420,53 @@ static int cam_mem_util_unmap_hw_va(int32_t idx,
 	}
 
 	flags = tbl.bufq[idx].flags;
-	num_hdls = tbl.bufq[idx].num_hdls;
+	mmu_hdls = tbl.bufq[idx].hdls;
+	num_hdls = tbl.bufq[idx].num_hdl;
 	fd = tbl.bufq[idx].fd;
 	dma_buf = tbl.bufq[idx].dma_buf;
 	i_ino = tbl.bufq[idx].i_ino;
 
-	if (unlikely(!num_hdls)) {
-		CAM_DBG(CAM_MEM, "No valid handles to unmap");
-		return 0;
-	}
-
 	CAM_DBG(CAM_MEM,
 		"unmap_hw_va : idx=%d, fd=%x, i_ino=%lu flags=0x%x, num_hdls=%d, client=%d",
-		idx, fd, i_ino, flags, tbl.bufq[idx].num_hdls, client);
+		idx, fd, i_ino, flags, num_hdls, client);
 
-	for (i = 0; i < tbl.max_hdls_supported; i++) {
-		if (!tbl.bufq[idx].hdls_info[i].valid_mapping)
-			continue;
-
-		hdl_info = &tbl.bufq[idx].hdls_info[i];
-
-		if (flags & CAM_MEM_FLAG_PROTECTED_MODE)
-			rc = cam_smmu_unmap_stage2_iova(hdl_info->iommu_hdl, fd, dma_buf,
-				force_unmap);
-		else if (client == CAM_SMMU_MAPPING_USER)
-			rc = cam_smmu_unmap_user_iova(hdl_info->iommu_hdl, fd, dma_buf, region,
-				force_unmap);
-		else if (client == CAM_SMMU_MAPPING_KERNEL)
-			rc = cam_smmu_unmap_kernel_iova(hdl_info->iommu_hdl,
-				tbl.bufq[idx].dma_buf, region);
-		else {
-			CAM_ERR(CAM_MEM, "invalid caller for unmapping : %d", client);
-			rc = -EINVAL;
-			goto end;
+	if (flags & CAM_MEM_FLAG_PROTECTED_MODE) {
+		for (i = 0; i < num_hdls; i++) {
+			rc = cam_smmu_unmap_stage2_iova(mmu_hdls[i], fd, dma_buf);
+			if (rc < 0) {
+				CAM_ERR(CAM_MEM,
+					"Failed in secure unmap, i=%d, fd=%d, i_ino=%lu, mmu_hdl=%d, rc=%d",
+					i, fd, i_ino, mmu_hdls[i], rc);
+				goto unmap_end;
+			}
 		}
-
-		if (rc < 0) {
-			CAM_ERR(CAM_MEM,
-				"Failed in %s unmap, i=%d, fd=%d, i_ino=%lu, mmu_hdl=%d, rc=%d",
-				((flags & CAM_MEM_FLAG_PROTECTED_MODE) ? "secure" : "non-secure"),
-				i, fd, i_ino, hdl_info->iommu_hdl, rc);
-			goto end;
+	} else {
+		for (i = 0; i < num_hdls; i++) {
+			if (client == CAM_SMMU_MAPPING_USER) {
+				rc = cam_smmu_unmap_user_iova(mmu_hdls[i],
+					fd, dma_buf, region);
+			} else if (client == CAM_SMMU_MAPPING_KERNEL) {
+				rc = cam_smmu_unmap_kernel_iova(mmu_hdls[i],
+					tbl.bufq[idx].dma_buf, region);
+			} else {
+				CAM_ERR(CAM_MEM,
+					"invalid caller for unmapping : %d",
+					client);
+				rc = -EINVAL;
+			}
+			if (rc < 0) {
+				CAM_ERR(CAM_MEM,
+					"Failed in unmap, i=%d, fd=%d, i_ino=%lu, mmu_hdl=%d, region=%d, rc=%d",
+					i, fd, i_ino, mmu_hdls[i], region, rc);
+				goto unmap_end;
+			}
 		}
-
-		CAM_DBG(CAM_MEM,
-			"i: %d unmap_hw_va : idx=%d, fd=%x, i_ino=%lu flags=0x%x, num_hdls=%d, client=%d hdl: %d",
-			i, idx, fd, i_ino, flags, tbl.bufq[idx].num_hdls,
-			client, hdl_info->iommu_hdl);
-
-		/* exit loop if all handles for this buffer have been unmapped */
-		if (!(--num_hdls))
-			break;
 	}
 
-end:
+	return rc;
+
+unmap_end:
+	CAM_ERR(CAM_MEM, "unmapping failed");
 	return rc;
 }
 
@@ -1992,7 +1479,7 @@ static void cam_mem_mgr_unmap_active_buf(int idx)
 	else if (tbl.bufq[idx].flags & CAM_MEM_FLAG_HW_READ_WRITE)
 		region = CAM_SMMU_REGION_IO;
 
-	cam_mem_util_unmap_hw_va(idx, region, CAM_SMMU_MAPPING_USER, true);
+	cam_mem_util_unmap_hw_va(idx, region, CAM_SMMU_MAPPING_USER);
 
 	if (tbl.bufq[idx].flags & CAM_MEM_FLAG_KMD_ACCESS)
 		cam_mem_util_unmap_cpu_va(tbl.bufq[idx].dma_buf,
@@ -2002,11 +1489,6 @@ static void cam_mem_mgr_unmap_active_buf(int idx)
 static int cam_mem_mgr_cleanup_table(void)
 {
 	int i;
-
-	if (cam_presil_mode_enabled()) {
-		CAM_INFO(CAM_MEM, "PRESIL-HACK  not cleaning up table, HFI not free/alloc hack");
-		return 0;
-	}
 
 	for (i = 1; i < CAM_MEM_BUFQ_MAX; i++) {
 		mutex_lock(&tbl.bufq[i].q_lock);
@@ -2020,8 +1502,8 @@ static int cam_mem_mgr_cleanup_table(void)
 			continue;
 		} else {
 			CAM_DBG(CAM_MEM,
-			"Buffer active at idx=%d fd=0x%x handle:0x%x kref:%d name: %s",
-			i, tbl.bufq[i].fd, tbl.bufq[i].buf_handle, tbl.bufq[i].krefcount, tbl.bufq[i].buf_name);
+			"Active buffer at idx=%d, possible leak needs unmapping",
+			i);
 			_SPIN_UNLOCK_PROCESS_TO_BH(&tbl.bufq[i].idx_lock);
 			cam_mem_mgr_unmap_active_buf(i);
 		}
@@ -2029,31 +1511,20 @@ static int cam_mem_mgr_cleanup_table(void)
 		if (tbl.bufq[i].dma_buf) {
 			dma_buf_put(tbl.bufq[i].dma_buf);
 			tbl.bufq[i].dma_buf = NULL;
-
-#if IS_REACHABLE(CONFIG_DMABUF_HEAPS)
-#ifdef CONFIG_ARCH_QTI_VM
-			mutex_lock(&tbl.m_lock);
-			if (!tbl.bufq[i].is_imported) {
-				if (tbl.bufq[i].dma_heap_type == CAM_SVM_HEAP_DEVICE)
-					tbl.device_heap_alloc_cnt--;
-				else if (tbl.bufq[i].dma_heap_type == CAM_SVM_HEAP_SESSION)
-					tbl.session_heap_alloc_cnt--;
-			}
-			mutex_unlock(&tbl.m_lock);
-#endif
-#endif
 		}
 		tbl.bufq[i].fd = -1;
 		tbl.bufq[i].i_ino = 0;
 		tbl.bufq[i].flags = 0;
 		tbl.bufq[i].buf_handle = -1;
+		tbl.bufq[i].vaddr = 0;
 		tbl.bufq[i].len = 0;
-		tbl.bufq[i].num_hdls = 0;
+		memset(tbl.bufq[i].hdls, 0,
+			sizeof(int32_t) * tbl.bufq[i].num_hdl);
+		tbl.bufq[i].num_hdl = 0;
 		tbl.bufq[i].dma_buf = NULL;
 		tbl.bufq[i].active = false;
 		tbl.bufq[i].release_deferred = false;
 		tbl.bufq[i].is_internal = false;
-		memset(tbl.bufq[i].hdls_info, 0x0, tbl.max_hdls_info_size);
 		cam_mem_mgr_reset_presil_params(i);
 		kref_init(&tbl.bufq[i].krefcount);
 		kref_init(&tbl.bufq[i].urefcount);
@@ -2061,35 +1532,6 @@ static int cam_mem_mgr_cleanup_table(void)
 		mutex_destroy(&tbl.bufq[i].q_lock);
 	}
 	mutex_lock(&tbl.m_lock);
-#if IS_REACHABLE(CONFIG_DMABUF_HEAPS)
-#ifdef CONFIG_ARCH_QTI_VM
-	{
-		int rc;
-
-		if ((!tbl.device_heap_alloc_cnt) && tbl.cam_device_mem_pool_handle) {
-			rc = cam_mem_mgr_release_to_pvm_heap(CAM_SVM_HEAP_DEVICE);
-			if (rc)
-				CAM_ERR(CAM_MEM, "Failed to destroy SVM device heap rc: %d", rc);
-		} else {
-			CAM_ERR(CAM_MEM, "Invalid device buffer cnt: %d handle: 0x%x",
-				tbl.device_heap_alloc_cnt, tbl.cam_device_mem_pool_handle);
-		}
-
-		if ((!tbl.session_heap_alloc_cnt) && tbl.cam_session_mem_pool_handle) {
-			CAM_DBG(CAM_MEM, "Session buffer cnt: %d handle: 0x%x",
-				tbl.session_heap_alloc_cnt, tbl.cam_session_mem_pool_handle);
-
-			rc = cam_mem_mgr_release_to_pvm_heap(CAM_SVM_HEAP_SESSION);
-			if (rc)
-				CAM_ERR(CAM_MEM, "Failed to destroy SVM session heap rc=%d", rc);
-		} else {
-			CAM_DBG(CAM_MEM, "Cleanup with session buffer cnt: %d handle: 0x%x",
-				tbl.session_heap_alloc_cnt, tbl.cam_session_mem_pool_handle);
-		}
-	}
-#endif
-#endif
-
 	bitmap_zero(tbl.bitmap, tbl.bits);
 	/* We need to reserve slot 0 because 0 is invalid */
 	set_bit(0, tbl.bitmap);
@@ -2100,35 +1542,25 @@ static int cam_mem_mgr_cleanup_table(void)
 
 void cam_mem_mgr_deinit(void)
 {
-	int i;
-
 	if (!atomic_read(&cam_mem_mgr_state))
 		return;
 
 	atomic_set(&cam_mem_mgr_state, CAM_MEM_MGR_UNINITIALIZED);
 	cam_mem_mgr_cleanup_table();
-	cam_smmu_driver_deinit();
 	mutex_lock(&tbl.m_lock);
 	bitmap_zero(tbl.bitmap, tbl.bits);
 /* sony extension begin */
 #if 1
 	if (tbl.bitmap) {
-		CAM_MEM_FREE(tbl.bitmap);
+		kfree(tbl.bitmap);
 		tbl.bitmap = NULL;
 	}
 #else
-	CAM_MEM_FREE(tbl.bitmap);
+	kfree(tbl.bitmap);
 	tbl.bitmap = NULL;
 #endif
 /* sony extension end */
 	tbl.dbg_buf_idx = -1;
-
-	/* index 0 is reserved */
-	for (i = 1; i < CAM_MEM_BUFQ_MAX; i++) {
-		CAM_MEM_FREE(tbl.bufq[i].hdls_info);
-		tbl.bufq[i].hdls_info = NULL;
-	}
-
 	mutex_unlock(&tbl.m_lock);
 	mutex_destroy(&tbl.m_lock);
 }
@@ -2153,14 +1585,17 @@ static void cam_mem_util_unmap(int32_t idx)
 
 	CAM_DBG(CAM_MEM, "Flags = %X idx %d", tbl.bufq[idx].flags, idx);
 
-	if (!tbl.bufq[idx].active) {
-		CAM_WARN(CAM_MEM, "Buffer at idx=%d is already unmapped", idx);
+	if ((!tbl.bufq[idx].active) &&
+		(tbl.bufq[idx].vaddr) == 0) {
+		CAM_WARN(CAM_MEM, "Buffer at idx=%d is already unmapped,",
+			idx);
 		return;
 	}
 
 	/* Deactivate the buffer queue to prevent multiple unmap */
 	_SPIN_LOCK_PROCESS_TO_BH(&tbl.bufq[idx].idx_lock);
 	tbl.bufq[idx].active = false;
+	tbl.bufq[idx].vaddr = 0;
 	tbl.bufq[idx].buf_handle = -1;
 	_SPIN_UNLOCK_PROCESS_TO_BH(&tbl.bufq[idx].idx_lock);
 	tbl.bufq[idx].release_deferred = false;
@@ -2188,13 +1623,14 @@ static void cam_mem_util_unmap(int32_t idx)
 	if ((tbl.bufq[idx].flags & CAM_MEM_FLAG_HW_READ_WRITE) ||
 		(tbl.bufq[idx].flags & CAM_MEM_FLAG_HW_SHARED_ACCESS) ||
 		(tbl.bufq[idx].flags & CAM_MEM_FLAG_PROTECTED_MODE)) {
-		rc = cam_mem_util_unmap_hw_va(idx, region, client, false);
-		if (rc)
+		if (cam_mem_util_unmap_hw_va(idx, region, client))
 			CAM_ERR(CAM_MEM, "Failed, dmabuf=%pK",
 				tbl.bufq[idx].dma_buf);
 	}
 
 	tbl.bufq[idx].flags = 0;
+	memset(tbl.bufq[idx].hdls, 0,
+		sizeof(int32_t) * tbl.bufq[idx].num_hdl);
 
 	CAM_DBG(CAM_MEM,
 		"Ion buf at idx = %d freeing fd = %d, imported %d, dma_buf %pK, i_ino %lu",
@@ -2204,36 +1640,13 @@ static void cam_mem_util_unmap(int32_t idx)
 	if (tbl.bufq[idx].dma_buf)
 		dma_buf_put(tbl.bufq[idx].dma_buf);
 
-#if IS_REACHABLE(CONFIG_DMABUF_HEAPS)
-#ifdef CONFIG_ARCH_QTI_VM
-	mutex_lock(&tbl.m_lock);
-	if (!tbl.bufq[idx].is_imported) {
-		if (tbl.bufq[idx].dma_heap_type == CAM_SVM_HEAP_DEVICE)
-			tbl.device_heap_alloc_cnt--;
-		else if (tbl.bufq[idx].dma_heap_type == CAM_SVM_HEAP_SESSION)
-			tbl.session_heap_alloc_cnt--;
-	}
-
-	CAM_DBG(CAM_MEM, "Unmap with session_heap_alloc_cnt: %d device_heap_alloc_cnt: %d",
-		tbl.session_heap_alloc_cnt, tbl.device_heap_alloc_cnt);
-
-	if ((!tbl.session_heap_alloc_cnt) && tbl.cam_session_mem_pool_handle) {
-		rc = cam_mem_mgr_release_to_pvm_heap(CAM_SVM_HEAP_SESSION);
-		if (rc)
-			CAM_ERR(CAM_MEM, "Failed to destroy SVM session pool rc: %d", rc);
-	}
-	mutex_unlock(&tbl.m_lock);
-#endif
-#endif
-
 	tbl.bufq[idx].fd = -1;
 	tbl.bufq[idx].i_ino = 0;
 	tbl.bufq[idx].dma_buf = NULL;
 	tbl.bufq[idx].is_imported = false;
 	tbl.bufq[idx].is_internal = false;
 	tbl.bufq[idx].len = 0;
-	tbl.bufq[idx].num_hdls = 0;
-	memset(tbl.bufq[idx].hdls_info, 0x0, tbl.max_hdls_info_size);
+	tbl.bufq[idx].num_hdl = 0;
 	cam_mem_mgr_reset_presil_params(idx);
 	memset(&tbl.bufq[idx].timestamp, 0, sizeof(struct timespec64));
 	memset(&tbl.bufq[idx].krefcount, 0, sizeof(struct kref));
@@ -2465,15 +1878,16 @@ int cam_mem_mgr_request_mem(struct cam_mem_mgr_request_desc *inp,
 	struct cam_mem_mgr_memory_desc *out)
 {
 	struct dma_buf *buf = NULL;
-	int ion_fd = -1, rc = 0;
+	int ion_fd = -1;
+	int rc = 0;
 	uintptr_t kvaddr;
 	dma_addr_t iova = 0;
 	size_t request_len = 0;
 	uint32_t mem_handle;
 	int32_t idx;
 	int32_t smmu_hdl = 0;
+	int32_t num_hdl = 0;
 	unsigned long i_ino = 0;
-	enum cam_dma_heap_type heap_type;
 
 	enum cam_smmu_region_id region = CAM_SMMU_REGION_SHARED;
 
@@ -2494,8 +1908,7 @@ int cam_mem_mgr_request_mem(struct cam_mem_mgr_request_desc *inp,
 		return -EINVAL;
 	}
 
-	rc = cam_mem_util_get_dma_buf(inp->size, inp->flags, CAM_MEMMGR_ALLOC_KERNEL,
-		&buf, &i_ino, &heap_type);
+	rc = cam_mem_util_get_dma_buf(inp->size, inp->flags, &buf, &i_ino);
 
 	if (rc) {
 		CAM_ERR(CAM_MEM, "ION alloc failed for shared buffer");
@@ -2545,6 +1958,7 @@ int cam_mem_mgr_request_mem(struct cam_mem_mgr_request_desc *inp,
 	}
 
 	smmu_hdl = inp->smmu_hdl;
+	num_hdl = 1;
 
 	idx = cam_mem_get_slot();
 	if (idx < 0) {
@@ -2565,15 +1979,15 @@ int cam_mem_mgr_request_mem(struct cam_mem_mgr_request_desc *inp,
 	_SPIN_UNLOCK_PROCESS_TO_BH(&tbl.bufq[idx].idx_lock);
 	tbl.bufq[idx].kmdvaddr = kvaddr;
 
-	cam_mem_mgr_update_iova_info_locked(tbl.bufq[idx].hdls_info,
-		iova, inp->smmu_hdl, inp->size, true, NULL);
+	tbl.bufq[idx].vaddr = iova;
 
 	tbl.bufq[idx].len = inp->size;
-	tbl.bufq[idx].num_hdls = 1;
+	tbl.bufq[idx].num_hdl = num_hdl;
+	memcpy(tbl.bufq[idx].hdls, &smmu_hdl,
+		sizeof(int32_t));
 	tbl.bufq[idx].is_imported = false;
 	kref_init(&tbl.bufq[idx].krefcount);
 	tbl.bufq[idx].smmu_mapping_client = CAM_SMMU_MAPPING_KERNEL;
-	tbl.bufq[idx].dma_heap_type = heap_type;
 	mutex_unlock(&tbl.bufq[idx].q_lock);
 
 	out->kva = kvaddr;
@@ -2621,6 +2035,10 @@ int cam_mem_mgr_release_mem(struct cam_mem_mgr_memory_desc *inp)
 	}
 	mutex_lock(&tbl.bufq[idx].q_lock);
 	if (!tbl.bufq[idx].active) {
+		if (tbl.bufq[idx].vaddr == 0) {
+			CAM_ERR(CAM_MEM, "buffer is released already");
+			return 0;
+		}
 		CAM_ERR(CAM_MEM, "Released buffer state should be active");
 		rc = -EINVAL;
 		goto end;
@@ -2638,12 +2056,9 @@ int cam_mem_mgr_release_mem(struct cam_mem_mgr_memory_desc *inp)
 		CAM_DBG(CAM_MEM,
 			"Called unmap from here, buf_handle: %u, idx: %d",
 			tbl.bufq[idx].buf_handle, idx);
-	else {
-		CAM_ERR(CAM_MEM,
-			"Unbalanced release Called buf_handle: %u, idx: %d",
-			tbl.bufq[idx].buf_handle, idx);
+	else
 		rc = -EINVAL;
-	}
+
 end:
 	mutex_unlock(&tbl.bufq[idx].q_lock);
 	return rc;
@@ -2655,15 +2070,16 @@ int cam_mem_mgr_reserve_memory_region(struct cam_mem_mgr_request_desc *inp,
 	struct cam_mem_mgr_memory_desc *out)
 {
 	struct dma_buf *buf = NULL;
-	int rc = 0, ion_fd = -1;
+	int rc = 0;
+	int ion_fd = -1;
 	dma_addr_t iova = 0;
 	size_t request_len = 0;
 	uint32_t mem_handle;
 	int32_t idx;
 	int32_t smmu_hdl = 0;
+	int32_t num_hdl = 0;
 	uintptr_t kvaddr = 0;
 	unsigned long i_ino = 0;
-	enum cam_dma_heap_type heap_type;
 
 	if (!atomic_read(&cam_mem_mgr_state)) {
 		CAM_ERR(CAM_MEM, "failed. mem_mgr not initialized");
@@ -2686,8 +2102,7 @@ int cam_mem_mgr_reserve_memory_region(struct cam_mem_mgr_request_desc *inp,
 		return -EINVAL;
 	}
 
-	rc = cam_mem_util_get_dma_buf(inp->size, 0, CAM_MEMMGR_ALLOC_KERNEL,
-		&buf, &i_ino, &heap_type);
+	rc = cam_mem_util_get_dma_buf(inp->size, 0, &buf, &i_ino);
 
 	if (rc) {
 		CAM_ERR(CAM_MEM, "ION alloc failed for sec heap buffer");
@@ -2716,6 +2131,7 @@ int cam_mem_mgr_reserve_memory_region(struct cam_mem_mgr_request_desc *inp,
 	}
 
 	smmu_hdl = inp->smmu_hdl;
+	num_hdl = 1;
 
 	idx = cam_mem_get_slot();
 	if (idx < 0) {
@@ -2736,15 +2152,15 @@ int cam_mem_mgr_reserve_memory_region(struct cam_mem_mgr_request_desc *inp,
 	_SPIN_UNLOCK_PROCESS_TO_BH(&tbl.bufq[idx].idx_lock);
 	tbl.bufq[idx].kmdvaddr = kvaddr;
 
-	cam_mem_mgr_update_iova_info_locked(tbl.bufq[idx].hdls_info,
-		iova, inp->smmu_hdl, request_len, true, NULL);
+	tbl.bufq[idx].vaddr = iova;
 
 	tbl.bufq[idx].len = request_len;
-	tbl.bufq[idx].num_hdls = 1;
+	tbl.bufq[idx].num_hdl = num_hdl;
+	memcpy(tbl.bufq[idx].hdls, &smmu_hdl,
+		sizeof(int32_t));
 	tbl.bufq[idx].is_imported = false;
 	kref_init(&tbl.bufq[idx].krefcount);
 	tbl.bufq[idx].smmu_mapping_client = CAM_SMMU_MAPPING_KERNEL;
-	tbl.bufq[idx].dma_heap_type = heap_type;
 	mutex_unlock(&tbl.bufq[idx].q_lock);
 
 	out->kva = kvaddr;
@@ -2753,9 +2169,6 @@ int cam_mem_mgr_reserve_memory_region(struct cam_mem_mgr_request_desc *inp,
 	out->mem_handle = mem_handle;
 	out->len = request_len;
 	out->region = region;
-
-	CAM_DBG(CAM_MEM, "Alloc success idx: %lu len: %zu mem_handle: 0x%x",
-		idx, request_len, mem_handle);
 
 	return rc;
 
@@ -2771,111 +2184,11 @@ ion_fail:
 }
 EXPORT_SYMBOL(cam_mem_mgr_reserve_memory_region);
 
-static void *cam_mem_mgr_user_dump_buf(
-	void *dump_struct, uint8_t *addr_ptr)
-{
-	struct cam_mem_buf_queue          *buf = NULL;
-	uint64_t                          *addr;
-	int                                i = 0;
-
-	buf = (struct cam_mem_buf_queue *)dump_struct;
-
-	addr = (uint64_t *)addr_ptr;
-
-	*addr++ = buf->timestamp.tv_sec;
-	*addr++ = buf->timestamp.tv_nsec / NSEC_PER_USEC;
-	*addr++ = buf->fd;
-	*addr++ = buf->i_ino;
-	*addr++ = buf->buf_handle;
-	*addr++ = buf->len;
-	*addr++ = buf->align;
-	*addr++ = buf->flags;
-	*addr++ = buf->kmdvaddr;
-	*addr++ = buf->is_imported;
-	*addr++ = buf->is_internal;
-	*addr++ = buf->num_hdls;
-	for (i = 0; i < tbl.max_hdls_supported; i++) {
-		if (!buf->hdls_info[i].addr_updated)
-			continue;
-
-		*addr++ = buf->hdls_info[i].iommu_hdl;
-		*addr++ = buf->hdls_info[i].vaddr;
-	}
-
-	return addr;
-}
-
-int cam_mem_mgr_dump_user(struct cam_dump_req_cmd *dump_req)
-{
-	int                             rc = 0;
-	int                             i;
-	struct cam_common_hw_dump_args  dump_args;
-	size_t                          buf_len;
-	size_t                          remain_len;
-	uint32_t                        min_len;
-	uintptr_t                       cpu_addr;
-
-	rc = cam_mem_get_cpu_buf(dump_req->buf_handle,
-		&cpu_addr, &buf_len);
-	if (rc) {
-		CAM_ERR(CAM_MEM, "Invalid handle %u rc %d",
-			dump_req->buf_handle, rc);
-		return rc;
-	}
-	if (buf_len <= dump_req->offset) {
-		CAM_WARN(CAM_MEM, "Dump buffer overshoot len %zu offset %zu",
-			buf_len, dump_req->offset);
-		cam_mem_put_cpu_buf(dump_req->buf_handle);
-		return -ENOSPC;
-	}
-
-	remain_len = buf_len - dump_req->offset;
-	min_len =
-		(CAM_MEM_BUFQ_MAX *
-		(CAM_MEM_MGR_DUMP_BUF_NUM_WORDS * sizeof(uint64_t) +
-		sizeof(struct cam_common_hw_dump_header)));
-
-	if (remain_len < min_len) {
-		CAM_WARN(CAM_MEM, "Dump buffer exhaust remain %zu min %u",
-			remain_len, min_len);
-		cam_mem_put_cpu_buf(dump_req->buf_handle);
-		return -ENOSPC;
-	}
-
-	dump_args.req_id = dump_req->issue_req_id;
-	dump_args.cpu_addr = cpu_addr;
-	dump_args.buf_len = buf_len;
-	dump_args.offset = dump_req->offset;
-	dump_args.ctxt_to_hw_map = NULL;
-
-	for (i = 1; i < CAM_MEM_BUFQ_MAX; i++) {
-		mutex_lock(&tbl.bufq[i].q_lock);
-		if (tbl.bufq[i].active) {
-			rc = cam_common_user_dump_helper(&dump_args,
-				cam_mem_mgr_user_dump_buf,
-				&tbl.bufq[i],
-				sizeof(uint64_t), "MEM_MGR_BUF.%d:", i);
-			if (rc) {
-				CAM_ERR(CAM_CRM,
-					"Dump state info failed, rc: %d",
-					rc);
-				mutex_unlock(&tbl.bufq[i].q_lock);
-				return rc;
-			}
-		}
-		mutex_unlock(&tbl.bufq[i].q_lock);
-	}
-
-	dump_req->offset = dump_args.offset;
-	cam_mem_put_cpu_buf(dump_req->buf_handle);
-
-	return rc;
-}
-
-
 int cam_mem_mgr_free_memory_region(struct cam_mem_mgr_memory_desc *inp)
 {
-	int32_t rc = 0, idx, entry_idx;
+	int32_t idx;
+	int rc;
+	int32_t smmu_hdl;
 
 	if (!atomic_read(&cam_mem_mgr_state)) {
 		CAM_ERR(CAM_MEM, "failed. mem_mgr not initialized");
@@ -2901,6 +2214,10 @@ int cam_mem_mgr_free_memory_region(struct cam_mem_mgr_memory_desc *inp)
 
 	mutex_lock(&tbl.bufq[idx].q_lock);
 	if (!tbl.bufq[idx].active) {
+		if (tbl.bufq[idx].vaddr == 0) {
+			CAM_ERR(CAM_MEM, "buffer is released already");
+			return 0;
+		}
 		CAM_ERR(CAM_MEM, "Released buffer state should be active");
 		rc = -EINVAL;
 		goto end;
@@ -2913,22 +2230,16 @@ int cam_mem_mgr_free_memory_region(struct cam_mem_mgr_memory_desc *inp)
 		goto end;
 	}
 
-	if (tbl.bufq[idx].num_hdls != 1) {
+	if (tbl.bufq[idx].num_hdl != 1) {
 		CAM_ERR(CAM_MEM,
 			"Sec heap region should have only one smmu hdl");
 		rc = -ENODEV;
 		goto end;
 	}
 
-	if (!cam_mem_mgr_get_hwva_entry_idx(inp->smmu_hdl, &entry_idx)) {
-		CAM_ERR(CAM_MEM,
-			"Passed SMMU handle not a valid handle");
-		rc = -ENODEV;
-		goto end;
-	}
-
-	if (CAM_SMMU_GET_BASE_HDL(inp->smmu_hdl) !=
-		tbl.bufq[idx].hdls_info[entry_idx].iommu_hdl) {
+	memcpy(&smmu_hdl, tbl.bufq[idx].hdls,
+		sizeof(int32_t));
+	if (inp->smmu_hdl != smmu_hdl) {
 		CAM_ERR(CAM_MEM,
 			"Passed SMMU handle doesn't match with internal hdl");
 		rc = -ENODEV;
@@ -2948,12 +2259,9 @@ int cam_mem_mgr_free_memory_region(struct cam_mem_mgr_memory_desc *inp)
 		CAM_DBG(CAM_MEM,
 			"Called unmap from here, buf_handle: %u, idx: %d",
 			inp->mem_handle, idx);
-	else {
-		CAM_ERR(CAM_MEM,
-			"Unbalanced release Called buf_handle: %u, idx: %d",
-			inp->mem_handle, idx);
+	else
 		rc = -EINVAL;
-	}
+
 end:
 	mutex_unlock(&tbl.bufq[idx].q_lock);
 	return rc;
@@ -3028,13 +2336,11 @@ int cam_mem_mgr_get_fd_from_dmabuf(uint64_t input_dmabuf)
 				tbl.bufq[idx].presil_params.refcount);
 
 			if (tbl.bufq[idx].presil_params.fd_for_umd_daemon < 0) {
-				if (fd_for_dmabuf == -1) {
-					fd_for_dmabuf = dma_buf_fd(dmabuf, O_CLOEXEC);
-					if (fd_for_dmabuf < 0) {
-						CAM_ERR(CAM_PRESIL, "get fd fail, fd_for_dmabuf=%d",
-							fd_for_dmabuf);
-						return -EINVAL;
-					}
+				fd_for_dmabuf = dma_buf_fd(dmabuf, O_CLOEXEC);
+				if (fd_for_dmabuf < 0) {
+					CAM_ERR(CAM_PRESIL, "get fd fail, fd_for_dmabuf=%d",
+						fd_for_dmabuf);
+					return -EINVAL;
 				}
 
 				tbl.bufq[idx].presil_params.fd_for_umd_daemon = fd_for_dmabuf;
@@ -3060,44 +2366,31 @@ int cam_mem_mgr_get_fd_from_dmabuf(uint64_t input_dmabuf)
 	return (int)fd_for_dmabuf;
 }
 
-int cam_mem_mgr_send_buffer_to_presil(int32_t mmu_hdl, int32_t buf_handle)
+int cam_mem_mgr_send_buffer_to_presil(int32_t iommu_hdl, int32_t buf_handle)
 {
 	int rc = 0;
 
 	/* Sending Presil IO Buf to PC side ( as iova start address indicates) */
 	uint64_t io_buf_addr;
 	size_t io_buf_size;
-	int i, j, fd = -1, idx = 0, entry = -1, iommu_hdl;
+	int i, j, fd = -1, idx = 0;
 	uint8_t *iova_ptr = NULL;
 	uint64_t dmabuf = 0;
 	bool is_mapped_in_cb = false;
-	uintptr_t cpu_vaddr = 0;
-	size_t cpu_len;
+
+	CAM_DBG(CAM_PRESIL, "buf handle 0x%0x", buf_handle);
 
 	idx = CAM_MEM_MGR_GET_HDL_IDX(buf_handle);
-	iommu_hdl = CAM_SMMU_GET_BASE_HDL(mmu_hdl);
-
-	if (!cam_mem_mgr_get_hwva_entry_idx(iommu_hdl, &entry)) {
-		CAM_ERR(CAM_PRESIL, "no iommu entry, idx=%d, FD %d handle 0x%0x active %d",
-			idx, tbl.bufq[idx].fd, tbl.bufq[idx].buf_handle, tbl.bufq[idx].active);
-		return -EINVAL;
-	}
-
-	for (i = 0; i < tbl.bufq[idx].num_hdls; i++) {
-		if ((tbl.bufq[idx].hdls_info[entry].iommu_hdl == iommu_hdl) &&
-			(tbl.bufq[idx].hdls_info[entry].addr_updated)) {
-			CAM_DBG(CAM_PRESIL, "found idx %d iommu 0x%x hdl 0x%0x bufq-iommu 0x%x",
-				idx, iommu_hdl, buf_handle,
-				tbl.bufq[idx].hdls_info[entry].iommu_hdl);
+	for (i = 0; i < tbl.bufq[idx].num_hdl; i++) {
+		if (tbl.bufq[idx].hdls[i] == iommu_hdl)
 			is_mapped_in_cb = true;
-		}
 	}
 
 	if (!is_mapped_in_cb) {
 		for (j = 0; j < CAM_MEM_BUFQ_MAX; j++) {
 			if (tbl.bufq[j].i_ino == tbl.bufq[idx].i_ino) {
-				for (i = 0; i < tbl.bufq[j].num_hdls; i++) {
-					if (tbl.bufq[j].hdls_info[entry].iommu_hdl == iommu_hdl)
+				for (i = 0; i < tbl.bufq[j].num_hdl; i++) {
+					if (tbl.bufq[j].hdls[i] == iommu_hdl)
 						is_mapped_in_cb = true;
 				}
 			}
@@ -3105,8 +2398,8 @@ int cam_mem_mgr_send_buffer_to_presil(int32_t mmu_hdl, int32_t buf_handle)
 
 		if (!is_mapped_in_cb) {
 			CAM_DBG(CAM_PRESIL,
-				"Still Could not find idx=%d, FD %d buf_handle 0x%0x entry %d",
-				idx, GET_FD_FROM_HANDLE(buf_handle), buf_handle, entry);
+				"Still Could not find idx=%d, FD %d buf_handle 0x%0x",
+				idx, GET_FD_FROM_HANDLE(buf_handle), buf_handle);
 
 			/*
 			 * Okay to return 0, since this function also gets called for buffers that
@@ -3130,8 +2423,7 @@ int cam_mem_mgr_send_buffer_to_presil(int32_t mmu_hdl, int32_t buf_handle)
 		return -EINVAL;
 	}
 
-	rc = cam_mem_get_io_buf(buf_handle, iommu_hdl, &io_buf_addr, &io_buf_size,
-		NULL, NULL);
+	rc = cam_mem_get_io_buf(buf_handle, iommu_hdl, &io_buf_addr, &io_buf_size, NULL);
 	if (rc || NULL == (void *)io_buf_addr) {
 		CAM_DBG(CAM_PRESIL, "Invalid ioaddr : 0x%x, fd = %d,  dmabuf = %pK",
 			io_buf_addr, fd, dmabuf);
@@ -3142,26 +2434,7 @@ int cam_mem_mgr_send_buffer_to_presil(int32_t mmu_hdl, int32_t buf_handle)
 	CAM_INFO(CAM_PRESIL, "Sending buffer with ioaddr : 0x%x, fd = %d, dmabuf = %pK",
 		io_buf_addr, fd, dmabuf);
 
-	rc = cam_mem_get_cpu_buf(buf_handle, &cpu_vaddr, &cpu_len);
-	if (rc || !cpu_vaddr) {
-		CAM_ERR(CAM_PRESIL, "Unable to get cpu ptr buf_hdl: 0x%0x iommu_hdl: 0x%0x",
-			buf_handle, iommu_hdl);
-		return -EINVAL;
-	}
-
-	if (cpu_len != io_buf_size) {
-		CAM_WARN(CAM_PRESIL,
-			"Size mismatch ioaddr 0x%x offset %d size %d fd = %d dmabuf %pK cpu_len %d",
-			io_buf_addr, 0, io_buf_size, fd, dmabuf, cpu_len);
-	}
-
-	rc = cam_presil_send_buffer(dmabuf, 0, 0, (uint32_t)io_buf_size,
-			(uint64_t)iova_ptr, cpu_vaddr, false);
-	if (rc)
-		CAM_ERR(CAM_PRESIL, "failed to send buffer: 0x%0x iommu_hdl: 0x%0x",
-			buf_handle, iommu_hdl);
-
-	cam_mem_put_cpu_buf(buf_handle);
+	rc = cam_presil_send_buffer(dmabuf, 0, 0, (uint32_t)io_buf_size, (uint64_t)iova_ptr);
 
 	return rc;
 }
@@ -3228,12 +2501,10 @@ int cam_mem_mgr_retrieve_buffer_from_presil(int32_t buf_handle, uint32_t buf_siz
 	int fd = 0;
 	uint8_t *iova_ptr = NULL;
 	int idx = 0;
-	uintptr_t cpu_vaddr = 0;
-	size_t cpu_len;
+
 
 	CAM_DBG(CAM_PRESIL, "buf handle 0x%0x ", buf_handle);
-	rc = cam_mem_get_io_buf(buf_handle, iommu_hdl, &io_buf_addr, &io_buf_size,
-		NULL, NULL);
+	rc = cam_mem_get_io_buf(buf_handle, iommu_hdl, &io_buf_addr, &io_buf_size, NULL);
 	if (rc) {
 		CAM_ERR(CAM_PRESIL, "Unable to get IOVA for buffer buf_hdl: 0x%0x iommu_hdl: 0x%0x",
 			buf_handle, iommu_hdl);
@@ -3262,37 +2533,15 @@ int cam_mem_mgr_retrieve_buffer_from_presil(int32_t buf_handle, uint32_t buf_siz
 			idx, tbl.bufq[idx].fd, tbl.bufq[idx].buf_handle, tbl.bufq[idx].active);
 	}
 
-	rc = cam_mem_get_cpu_buf(buf_handle, &cpu_vaddr, &cpu_len);
-	if (rc || !cpu_vaddr) {
-		CAM_ERR(CAM_PRESIL, "Unable to get cpu ptr buf_hdl: 0x%0x iommu_hdl: 0x%0x",
-			buf_handle, iommu_hdl);
-		return -EINVAL;
-	}
-
-	if (cpu_len != buf_size) {
-		CAM_WARN(CAM_PRESIL,
-			"Size mismatch ioaddr 0x%x offset %d size %d fd = %d dmabuf %pK cpu_len %d",
-			io_buf_addr, 0, buf_size, fd, dmabuf, cpu_len);
-	}
-
 	CAM_DBG(CAM_PRESIL,
-		"Retrieving buffer ioaddr 0x%x offset %d size = %d fd = %d dmabuf = %pK cpuaddr 0x%x",
-		io_buf_addr, offset, buf_size, fd, dmabuf, cpu_vaddr);
+		"Retrieving buffer with ioaddr : 0x%x, offset = %d, size = %d, fd = %d, dmabuf = %pK",
+		io_buf_addr, offset, buf_size, fd, dmabuf);
 
-	rc = cam_presil_retrieve_buffer(dmabuf, 0, 0, (uint32_t)buf_size, (uint64_t)io_buf_addr,
-		cpu_vaddr, false);
-	if (rc) {
-		CAM_ERR(CAM_PRESIL, "failed to retrieve buffer: 0x%0x iommu_hdl: 0x%0x",
-			buf_handle, iommu_hdl);
-		goto putbuf;
-	}
+	rc = cam_presil_retrieve_buffer(dmabuf, 0, 0, (uint32_t)buf_size, (uint64_t)io_buf_addr);
 
 	CAM_INFO(CAM_PRESIL,
-		"Retrieved buffer ioaddr 0x%x offset %d size = %d fd = %d dmabuf = %pK",
+		"Retrieved buffer with ioaddr : 0x%x, offset = %d, size = %d, fd = %d, dmabuf = %pK",
 		io_buf_addr, 0, buf_size, fd, dmabuf);
-
-putbuf:
-	cam_mem_put_cpu_buf(buf_handle);
 
 	return rc;
 }

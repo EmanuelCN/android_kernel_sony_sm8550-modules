@@ -1,13 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_DEBUG_UTIL_H_
 #define _CAM_DEBUG_UTIL_H_
 
-#include <dt-bindings/msm-camera.h>
 #include <linux/platform_device.h>
 #include "cam_presil_hw_access.h"
 #include "cam_trace.h"
@@ -16,14 +15,10 @@ extern unsigned long long debug_mdl;
 extern unsigned int debug_type;
 extern unsigned int debug_priority;
 extern unsigned int debug_drv;
-extern unsigned int debug_disable_rt_clk_bw_limit;
-extern unsigned int debug_bypass_drivers;
 
 #define CAM_IS_NULL_TO_STR(ptr) ((ptr) ? "Non-NULL" : "NULL")
 
 #define CAM_LOG_BUF_LEN                  512
-#define BYPASS_VALUE       0xDEADBEEF
-#define DEFAULT_CLK_VALUE  19200000
 
 /* Module IDs used for debug logging */
 enum cam_debug_module_id {
@@ -62,11 +57,6 @@ enum cam_debug_module_id {
 	CAM_PRESIL_CORE,         /* bit 32 */
 	CAM_TPG,                 /* bit 33 */
 	CAM_DMA_FENCE,           /* bit 34 */
-	CAM_SENSOR_UTIL,         /* bit 35 */
-	CAM_SYNX,                /* bit 36 */
-	CAM_VMRM,                /* bit 37 */
-	CAM_IO_DUMP,             /* bit 38 */
-	CAM_SENSOR_IO,           /* bit 39 */
 	CAM_DBG_MOD_MAX
 };
 
@@ -124,12 +114,7 @@ static const char *cam_debug_mod_name[CAM_DBG_MOD_MAX] = {
 	[CAM_CRE]         = "CAM-CRE",
 	[CAM_PRESIL_CORE] = "CAM-CORE-PRESIL",
 	[CAM_TPG]         = "CAM-TPG",
-	[CAM_DMA_FENCE]   = "CAM-DMA-FENCE",
-	[CAM_SENSOR_UTIL] = "CAM-SENSOR-UTIL",
-	[CAM_SYNX]        = "CAM_SYNX",
-	[CAM_VMRM]        = "CAM-VMRM",
-	[CAM_IO_DUMP]     = "CAM-IO-DUMP",
-	[CAM_SENSOR_IO]   = "CAM-SENSOR-IO",
+	[CAM_DMA_FENCE]   = "CAM_DMA_FENCE",
 };
 
 #define ___CAM_DBG_MOD_NAME(module_id)                                      \
@@ -168,12 +153,7 @@ __builtin_choose_expr(((module_id) == CAM_CRE), "CAM-CRE",                  \
 __builtin_choose_expr(((module_id) == CAM_PRESIL_CORE), "CAM-CORE-PRESIL",  \
 __builtin_choose_expr(((module_id) == CAM_TPG), "CAM-TPG",                  \
 __builtin_choose_expr(((module_id) == CAM_DMA_FENCE), "CAM-DMA-FENCE",      \
-__builtin_choose_expr(((module_id) == CAM_SENSOR_UTIL), "CAM-SENSOR-UTIL",  \
-__builtin_choose_expr(((module_id) == CAM_SYNX), "CAM-SYNX",                \
-__builtin_choose_expr(((module_id) == CAM_VMRM), "CAM-VMRM",                \
-__builtin_choose_expr(((module_id) == CAM_IO_DUMP), "CAM-IO-DUMP",          \
-__builtin_choose_expr(((module_id) == CAM_SENSOR_IO), "CAM-SENSOR-IO",      \
-"CAMERA"))))))))))))))))))))))))))))))))))))))
+"CAMERA")))))))))))))))))))))))))))))))))))
 
 #define CAM_DBG_MOD_NAME(module_id) \
 ((module_id < CAM_DBG_MOD_MAX) ? cam_debug_mod_name[module_id] : "CAMERA")
@@ -367,22 +347,6 @@ struct cam_cpas_debug_settings {
 	uint64_t mnoc_sf_icp_ab_bw;
 	uint64_t mnoc_sf_icp_ib_bw;
 	uint64_t camnoc_bw;
-	uint64_t cam_ife_0_drv_ab_high_bw;
-	uint64_t cam_ife_0_drv_ib_high_bw;
-	uint64_t cam_ife_1_drv_ab_high_bw;
-	uint64_t cam_ife_1_drv_ib_high_bw;
-	uint64_t cam_ife_2_drv_ab_high_bw;
-	uint64_t cam_ife_2_drv_ib_high_bw;
-	uint64_t cam_ife_0_drv_ab_low_bw;
-	uint64_t cam_ife_0_drv_ib_low_bw;
-	uint64_t cam_ife_1_drv_ab_low_bw;
-	uint64_t cam_ife_1_drv_ib_low_bw;
-	uint64_t cam_ife_2_drv_ab_low_bw;
-	uint64_t cam_ife_2_drv_ib_low_bw;
-	uint64_t cam_ife_0_drv_low_set_zero;
-	uint64_t cam_ife_1_drv_low_set_zero;
-	uint64_t cam_ife_2_drv_low_set_zero;
-	bool     is_updated;
 };
 
 /**

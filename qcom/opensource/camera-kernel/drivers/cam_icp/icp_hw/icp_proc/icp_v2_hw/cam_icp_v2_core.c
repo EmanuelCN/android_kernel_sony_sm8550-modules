@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
-#include <linux/devcoredump.h>
 #include <linux/of_address.h>
+#include <linux/qcom_scm.h>
 #include <linux/soc/qcom/mdt_loader.h>
 
 #include "cam_cpas_api.h"
@@ -36,77 +36,24 @@ static const struct hfi_ops hfi_icp_v2_ops = {
 	.iface_addr = cam_icp_v2_iface_addr,
 };
 
-static void cam_icp_v2_fw_coredump(struct platform_device *pdev)
-{
-	int rc = 0;
-	struct device_node *node = NULL;
-	struct resource res = {0};
-	phys_addr_t phys_mem = 0;
-	size_t res_size = 0;
-	void *cpu_addr = NULL, *data = NULL;
-
-	node = of_parse_phandle(pdev->dev.of_node, "memory-region", 0);
-	if (!node)
-		return;
-
-	rc = of_address_to_resource(node, 0, &res);
-	of_node_put(node);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "Failed to get firmware resource address rc=%d", rc);
-		return;
-	}
-
-	phys_mem = res.start;
-	res_size = (size_t)resource_size(&res);
-
-	cpu_addr = memremap(phys_mem, res_size, MEMREMAP_WC);
-	if (!cpu_addr) {
-		CAM_ERR(CAM_ICP, "Unable to map firmware carve out");
-		return;
-	}
-
-	data = vmalloc(res_size);
-	if (!data) {
-		CAM_ERR(CAM_ICP, "Failed to dynamically allocate memory of size: %llu",
-			res_size);
-		goto unmap_iomem;
-	}
-
-	memcpy(data, cpu_addr, res_size);
-	dev_coredumpv(&pdev->dev, data, res_size, GFP_KERNEL);
-
-unmap_iomem:
-	memunmap(cpu_addr);
-}
-
 static int cam_icp_v2_ubwc_configure(struct cam_hw_soc_info *soc_info,
-	struct cam_icp_v2_core_info *core_info, void *args, uint32_t arg_size)
+	void *args)
 {
+	uint32_t disable_ubwc_comp;
 	struct cam_icp_soc_info *soc_priv;
-	struct cam_icp_ubwc_cfg_cmd *ubwc_cmd = args;
-	struct cam_icp_proc_ubwc_cfg_cmd ubwc_proc_cmd;
 
-	if (!soc_info || !core_info || !args) {
-		CAM_ERR(CAM_ICP,
-			"Invalid args: soc info is %s core info is %s cmd args is %s",
-			CAM_IS_NULL_TO_STR(soc_info), CAM_IS_NULL_TO_STR(core_info),
-			CAM_IS_NULL_TO_STR(args));
+	if (!soc_info)
 		return -EINVAL;
-	}
-
-	if (arg_size != sizeof(struct cam_icp_ubwc_cfg_cmd)) {
-		CAM_ERR(CAM_ICP, "Invalid ubwc cfg arg size: %u",
-			arg_size);
-		return -EINVAL;
-	}
 
 	soc_priv = soc_info->soc_private;
+	if (!args) {
+		CAM_ERR(CAM_ICP, "Invalid args");
+		return -EINVAL;
+	}
 
-	ubwc_proc_cmd.ubwc_cfg = &soc_priv->uconfig.ubwc_cfg_ext;
-	ubwc_proc_cmd.ubwc_cfg_dev_mask = ubwc_cmd->ubwc_cfg_dev_mask;
+	disable_ubwc_comp = *((uint32_t *)args);
 
-	return cam_icp_proc_ubwc_configure(&ubwc_proc_cmd,
-		ubwc_cmd->disable_ubwc_comp, core_info->hfi_handle);
+	return cam_icp_proc_ubwc_configure(soc_priv->uconfig.ubwc_cfg_ext, disable_ubwc_comp);
 }
 
 static int cam_icp_v2_cpas_vote(struct cam_icp_v2_core_info *core_info,
@@ -164,7 +111,7 @@ int cam_icp_v2_cpas_register(struct cam_hw_intf *icp_v2_intf)
 	params.cam_cpas_client_cb = cam_icp_v2_cpas_cb;
 	params.userdata = NULL;
 
-	strscpy(params.identifier, "icp", CAM_HW_IDENTIFIER_LENGTH);
+	strlcpy(params.identifier, "icp", CAM_HW_IDENTIFIER_LENGTH);
 
 	rc = cam_cpas_register_client(&params);
 	if (rc)
@@ -215,7 +162,7 @@ static int cam_icp_v2_cpas_start(struct cam_icp_v2_core_info *core_info)
 	struct cam_icp_cpas_vote vote;
 
 	vote.ahb_vote.type = CAM_VOTE_ABSOLUTE;
-	vote.ahb_vote.vote.level = CAM_LOWSVS_D1_VOTE;
+	vote.ahb_vote.vote.level = CAM_LOWSVS_VOTE;
 	vote.axi_vote.num_paths = 1;
 
 	vote.axi_vote.axi_path[0].path_data_type = CAM_ICP_DEFAULT_AXI_PATH;
@@ -248,40 +195,21 @@ static int cam_icp_v2_cpas_stop(struct cam_icp_v2_core_info *core_info)
 int cam_icp_v2_hw_init(void *priv, void *args, uint32_t arg_size)
 {
 	struct cam_hw_info *icp_v2 = priv;
-	struct cam_icp_v2_core_info *core_info;
 	unsigned long flags;
 	int rc;
-	bool send_freq_info;
+	bool send_freq_info = (args == NULL) ? false : *((bool *)args);
 
-	if (!icp_v2 || !args) {
-		CAM_ERR(CAM_ICP,
-			"Invalid parameters: icp hw info is %s args is %s",
-			CAM_IS_NULL_TO_STR(icp_v2), CAM_IS_NULL_TO_STR(args));
+	if (!icp_v2) {
+		CAM_ERR(CAM_ICP, "ICP device info cannot be NULL");
 		return -EINVAL;
 	}
-
-	if (arg_size != sizeof(bool)) {
-		CAM_ERR(CAM_ICP, "Invalid hw init cmd args");
-		return -EINVAL;
-	}
-
-	send_freq_info = *((bool *)args);
-	core_info = icp_v2->core_info;
 
 	spin_lock_irqsave(&icp_v2->hw_lock, flags);
 	if (icp_v2->hw_state == CAM_HW_STATE_POWER_UP) {
-		core_info->power_on_cnt++;
 		spin_unlock_irqrestore(&icp_v2->hw_lock, flags);
 		return 0;
 	}
 	spin_unlock_irqrestore(&icp_v2->hw_lock, flags);
-
-	rc = cam_vmrm_soc_acquire_resources(CAM_HW_ID_ICP + icp_v2->soc_info.index);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "ICP hw id %x acquire ownership failed",
-			CAM_HW_ID_ICP + icp_v2->soc_info.index);
-		return rc;
-	}
 
 	rc = cam_icp_v2_cpas_start(icp_v2->core_info);
 	if (rc)
@@ -295,18 +223,14 @@ int cam_icp_v2_hw_init(void *priv, void *args, uint32_t arg_size)
 		if (send_freq_info) {
 			int32_t clk_rate = 0;
 
-			clk_rate = cam_wrapper_clk_get_rate(
-				icp_v2->soc_info.clk[icp_v2->soc_info.src_clk_idx],
-				icp_v2->soc_info.clk_name[icp_v2->soc_info.src_clk_idx]);
-			hfi_send_freq_info(core_info->hfi_handle, clk_rate);
+			clk_rate = clk_get_rate(icp_v2->soc_info.clk[icp_v2->soc_info.src_clk_idx]);
+			hfi_send_freq_info(clk_rate);
 		}
 	}
 
 	spin_lock_irqsave(&icp_v2->hw_lock, flags);
 	icp_v2->hw_state = CAM_HW_STATE_POWER_UP;
-	core_info->power_on_cnt++;
 	spin_unlock_irqrestore(&icp_v2->hw_lock, flags);
-	CAM_DBG(CAM_ICP, "ICP%u powered on", icp_v2->soc_info.index);
 
 	return 0;
 
@@ -315,46 +239,27 @@ soc_fail:
 	return rc;
 }
 
-int cam_icp_v2_hw_deinit(void *priv, void *args,
-	uint32_t arg_size)
+int cam_icp_v2_hw_deinit(void *priv, void *args, uint32_t arg_size)
 {
 	struct cam_hw_info *icp_v2_info = priv;
-	struct cam_icp_v2_core_info *core_info;
 	unsigned long flags;
 	int rc;
-	bool send_freq_info;
+	bool send_freq_info = (args == NULL) ? false : *((bool *)args);
 
-	if (!icp_v2_info || !args) {
-		CAM_ERR(CAM_ICP, "ICP device info is %s cmd args is %s",
-			CAM_IS_NULL_TO_STR(icp_v2_info), CAM_IS_NULL_TO_STR(args));
+	if (!icp_v2_info) {
+		CAM_ERR(CAM_ICP, "ICP device info cannot be NULL");
 		return -EINVAL;
 	}
-
-	if (arg_size != sizeof(bool)) {
-		CAM_ERR(CAM_ICP, "Invalid hw deinit cmd args");
-		return -EINVAL;
-	}
-
-	send_freq_info = *((bool *)args);
-	core_info = icp_v2_info->core_info;
 
 	spin_lock_irqsave(&icp_v2_info->hw_lock, flags);
 	if (icp_v2_info->hw_state == CAM_HW_STATE_POWER_DOWN) {
 		spin_unlock_irqrestore(&icp_v2_info->hw_lock, flags);
 		return 0;
 	}
-
-	core_info->power_on_cnt--;
-	if (core_info->power_on_cnt) {
-		spin_unlock_irqrestore(&icp_v2_info->hw_lock, flags);
-		CAM_DBG(CAM_ICP, "power on reference still held %u",
-			core_info->power_on_cnt);
-		return 0;
-	}
 	spin_unlock_irqrestore(&icp_v2_info->hw_lock, flags);
 
 	if (send_freq_info)
-		hfi_send_freq_info(core_info->hfi_handle, 0);
+		hfi_send_freq_info(0);
 
 	rc = cam_icp_soc_resources_disable(&icp_v2_info->soc_info);
 	if (rc)
@@ -369,26 +274,14 @@ int cam_icp_v2_hw_deinit(void *priv, void *args,
 	icp_v2_info->hw_state = CAM_HW_STATE_POWER_DOWN;
 	spin_unlock_irqrestore(&icp_v2_info->hw_lock, flags);
 
-	rc = cam_vmrm_soc_release_resources(CAM_HW_ID_ICP + icp_v2_info->soc_info.index);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "ICP hw id %x release ownership failed",
-			CAM_HW_ID_ICP + icp_v2_info->soc_info.index);
-		return rc;
-	}
-
-	CAM_DBG(CAM_ICP, "ICP%u powered off", icp_v2_info->soc_info.index);
 	return rc;
 }
-static int prepare_boot(struct cam_hw_info *icp_v2_info, struct cam_icp_boot_args *args)
+
+static void prepare_boot(struct cam_hw_info *icp_v2_info,
+	struct cam_icp_boot_args *args)
 {
 	struct cam_icp_v2_core_info *core_info = icp_v2_info->core_info;
 	unsigned long flags;
-
-	if (!core_info) {
-		CAM_ERR(CAM_ICP, "invalid args: core_info is NULL icp_v2_info=%pK args=%pK",
-			icp_v2_info, args);
-		return -EINVAL;
-	}
 
 	if (!args->use_sec_pil) {
 		core_info->fw_params.fw_buf = args->firmware.iova;
@@ -400,45 +293,12 @@ static int prepare_boot(struct cam_hw_info *icp_v2_info, struct cam_icp_boot_arg
 	core_info->irq_cb.data = args->irq_cb.data;
 	core_info->irq_cb.cb = args->irq_cb.cb;
 	spin_unlock_irqrestore(&icp_v2_info->hw_lock, flags);
-
-	return 0;
 }
 
-static int cam_icp_v2_prepare_boot(struct cam_hw_info *icp_v2_info,
-	struct cam_icp_boot_args *args, uint32_t arg_size)
-{
-	int rc;
-
-	if (!icp_v2_info || !args) {
-		CAM_ERR(CAM_ICP, "invalid args: icp_v2_info=%pK args=%pK", icp_v2_info, args);
-		return -EINVAL;
-	}
-
-	if (arg_size != sizeof(struct cam_icp_boot_args)) {
-		CAM_ERR(CAM_ICP, "invalid boot args size");
-		return -EINVAL;
-	}
-
-	rc = prepare_boot(icp_v2_info, args);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "prepare boot failed");
-		return rc;
-	}
-
-	((struct cam_icp_v2_core_info *)(icp_v2_info->core_info))->use_sec_pil = true;
-	return 0;
-
-}
-
-static int prepare_shutdown(struct cam_hw_info *icp_v2_info)
+static void prepare_shutdown(struct cam_hw_info *icp_v2_info)
 {
 	struct cam_icp_v2_core_info *core_info = icp_v2_info->core_info;
 	unsigned long flags;
-
-	if (!core_info) {
-		CAM_ERR(CAM_ICP, "invalid args:core_info is NULL icp_v2_info=%pK", icp_v2_info);
-		return -EINVAL;
-	}
 
 	core_info->fw_params.fw_buf = 0x0;
 	core_info->fw_params.fw_kva_addr = 0x0;
@@ -448,26 +308,6 @@ static int prepare_shutdown(struct cam_hw_info *icp_v2_info)
 	core_info->irq_cb.data = NULL;
 	core_info->irq_cb.cb = NULL;
 	spin_unlock_irqrestore(&icp_v2_info->hw_lock, flags);
-	return 0;
-}
-
-static int cam_icp_v2_prepare_shutdown(struct cam_hw_info *icp_v2_info)
-{
-	int rc;
-
-	if (!icp_v2_info) {
-		CAM_ERR(CAM_ICP, "invalid args: icp_v2_info is NULL");
-		return -EINVAL;
-	}
-
-	rc = prepare_shutdown(icp_v2_info);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "prepare shutdown failed");
-		return rc;
-	}
-
-	((struct cam_icp_v2_core_info *)(icp_v2_info->core_info))->use_sec_pil = false;
-	return 0;
 }
 
 /* Used if ICP_SYS is not protected */
@@ -541,28 +381,6 @@ static int __cam_icp_v2_power_resume(struct cam_hw_info *icp_v2_info)
 
 	cam_io_w_mb(ICP_V2_FUNC_RESET,
 		sys_base + ICP_V2_SYS_RESET);
-
-	/*
-	 * ICP0 fw starts at 0x0 as before, while ICP1 fw in non-secure loading
-	 * starts at 128MB in order to avoid conflicts with ICP0 fw or AHB space
-	 */
-	if (soc_info->index == 1) {
-		struct cam_cpas_addr_trans_data addr_trans_data;
-
-		addr_trans_data.enable = true;
-		/* Mapped (0 - 64MB) to (128MB - 192MB) */
-		addr_trans_data.val_offset0 = 0x08000000;
-		addr_trans_data.val_base1 = 0x04000000;
-
-		/* Avoid address translator touching other space */
-		addr_trans_data.val_offset1 = 0x0;
-		addr_trans_data.val_base2 = 0xfc000000;
-		addr_trans_data.val_offset2 = 0x0;
-		addr_trans_data.val_base3 = 0xfc000000;
-		addr_trans_data.val_offset3 = 0x0;
-
-		cam_cpas_set_addr_trans(core_info->cpas_handle, &addr_trans_data);
-	}
 
 	if (soc_priv->qos_val)
 		cam_io_w_mb(soc_priv->qos_val, sys_base + ICP_V2_SYS_ACCESS);
@@ -720,12 +538,7 @@ static int cam_icp_v2_non_sec_boot(
 		return -EINVAL;
 	}
 
-	rc = prepare_boot(icp_v2_info, args);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "prepare boot failed");
-		return rc;
-	}
-
+	prepare_boot(icp_v2_info, args);
 
 	rc = __cam_non_sec_load_fw(icp_v2_info);
 	if (rc) {
@@ -748,8 +561,7 @@ err:
 }
 
 #if IS_REACHABLE(CONFIG_QCOM_MDT_LOADER)
-static int __load_firmware(struct platform_device *pdev,
-	uint32_t fw_pas_id)
+static int __load_firmware(struct platform_device *pdev)
 {
 	const char *fw_name;
 	const struct firmware *firmware = NULL;
@@ -824,7 +636,7 @@ static int __load_firmware(struct platform_device *pdev,
 		goto out;
 	}
 
-	rc = qcom_mdt_load(&pdev->dev, firmware, firmware_name, fw_pas_id,
+	rc = qcom_mdt_load(&pdev->dev, firmware, firmware_name, CAM_FW_PAS_ID,
 			vaddr, res_start, res_size, NULL);
 	if (rc) {
 		CAM_ERR(CAM_ICP, "failed to load firmware rc=%d", rc);
@@ -843,9 +655,8 @@ out:
 static int cam_icp_v2_boot(struct cam_hw_info *icp_v2_info,
 	struct cam_icp_boot_args *args, uint32_t arg_size)
 {
-	int rc = 0;
+	int rc;
 	struct cam_icp_v2_core_info *core_info = NULL;
-	struct cam_icp_soc_info     *soc_priv;
 
 	if (!IS_REACHABLE(CONFIG_QCOM_MDT_LOADER))
 		return -EOPNOTSUPP;
@@ -863,23 +674,17 @@ static int cam_icp_v2_boot(struct cam_hw_info *icp_v2_info,
 	}
 
 	core_info = (struct cam_icp_v2_core_info *)icp_v2_info->core_info;
-	soc_priv = (struct cam_icp_soc_info *)icp_v2_info->soc_info.soc_private;
-
-	rc = prepare_boot(icp_v2_info, args);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "prepare boot failed");
-		return rc;
-	}
+	prepare_boot(icp_v2_info, args);
 
 #if IS_REACHABLE(CONFIG_QCOM_MDT_LOADER)
-	rc = __load_firmware(icp_v2_info->soc_info.pdev, soc_priv->fw_pas_id);
+	rc = __load_firmware(icp_v2_info->soc_info.pdev);
 	if (rc) {
 		CAM_ERR(CAM_ICP, "firmware loading failed rc=%d", rc);
 		goto err;
 	}
 #endif
 
-	rc = qcom_scm_pas_auth_and_reset(soc_priv->fw_pas_id);
+	rc = qcom_scm_pas_auth_and_reset(CAM_FW_PAS_ID);
 	if (rc) {
 		CAM_ERR(CAM_ICP, "auth and reset failed rc=%d", rc);
 		goto err;
@@ -892,32 +697,17 @@ err:
 	return rc;
 }
 
-static int cam_icp_v2_shutdown(struct cam_hw_info *icp_v2_info, bool *args,
-	uint32_t arg_size)
+static int cam_icp_v2_shutdown(struct cam_hw_info *icp_v2_info)
 {
 	int rc = 0;
-	bool fw_dump = false;
 	struct cam_icp_v2_core_info *core_info =
 		(struct cam_icp_v2_core_info *)icp_v2_info->core_info;
-	struct cam_icp_soc_info *soc_priv =
-		(struct cam_icp_soc_info *)icp_v2_info->soc_info.soc_private;
 
-	rc = prepare_shutdown(icp_v2_info);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "prepare shutdown failed");
-		return rc;
-	}
+	prepare_shutdown(icp_v2_info);
 
-	if (arg_size != sizeof(bool))
-		CAM_ERR(CAM_ICP, "Invalid args size %u", arg_size);
-	else
-		fw_dump = *args;
-
-	if (core_info->use_sec_pil) {
-		rc = qcom_scm_pas_shutdown(soc_priv->fw_pas_id);
-		if (fw_dump)
-			cam_icp_v2_fw_coredump(icp_v2_info->soc_info.pdev);
-	} else {
+	if (core_info->use_sec_pil)
+		rc = qcom_scm_pas_shutdown(CAM_FW_PAS_ID);
+	else {
 		int32_t sys_base_idx = core_info->reg_base_idx[ICP_V2_SYS_BASE];
 		void __iomem *base;
 
@@ -976,11 +766,9 @@ static int cam_icp_v2_core_control(struct cam_hw_info *icp_v2_info,
 	int rc = 0;
 	struct cam_icp_v2_core_info *core_info =
 		(struct cam_icp_v2_core_info *)icp_v2_info->core_info;
-	struct cam_icp_soc_info *soc_priv =
-		(struct cam_icp_soc_info *)icp_v2_info->soc_info.soc_private;
 
 	if (core_info->use_sec_pil) {
-		rc = qcom_scm_set_remote_state(state, soc_priv->fw_pas_id);
+		rc = qcom_scm_set_remote_state(state, CAM_FW_PAS_ID);
 		if (rc) {
 			CAM_ERR(CAM_ICP,
 				"remote state set to %s failed rc=%d",
@@ -988,11 +776,6 @@ static int cam_icp_v2_core_control(struct cam_hw_info *icp_v2_info,
 			__cam_icp_v2_core_reg_dump(icp_v2_info, CAM_ICP_DUMP_STATUS_REGISTERS);
 		}
 	} else {
-		if (cam_presil_mode_enabled()) {
-			CAM_INFO(CAM_ICP, "PRESIL-ICP-B2B-HFI-INIT no PC no resume return 0");
-			return 0;
-		}
-
 		if (state == TZ_STATE_RESUME) {
 			rc = __cam_icp_v2_power_resume(icp_v2_info);
 			if (rc)
@@ -1025,15 +808,15 @@ static inline int cam_icp_v2_download_fw(struct cam_hw_info *icp_v2_info,
 }
 
 static int __cam_icp_v2_update_clk_rate(struct cam_hw_info *icp_v2_info,
-	void *args, uint32_t arg_size)
+	int32_t *clk_lvl)
 {
 	int32_t clk_level = 0, rc;
 	struct cam_ahb_vote       ahb_vote;
 	struct cam_icp_v2_core_info *core_info = NULL;
 	struct cam_hw_soc_info   *soc_info = NULL;
 
-	if (!args) {
-		CAM_ERR(CAM_ICP, "Invalid args is NULL");
+	if (!clk_lvl) {
+		CAM_ERR(CAM_ICP, "Invalid args");
 		return -EINVAL;
 	}
 
@@ -1044,15 +827,10 @@ static int __cam_icp_v2_update_clk_rate(struct cam_hw_info *icp_v2_info,
 		return -EINVAL;
 	}
 
-	if (arg_size != sizeof(int32_t)) {
-		CAM_ERR(CAM_ICP, "Invalid icp update clk args");
-		return -EINVAL;
-	}
-
-	clk_level = *((int32_t *)args);
+	clk_level = *((int32_t *)clk_lvl);
 	CAM_DBG(CAM_ICP,
 		"Update ICP clock to level [%d]", clk_level);
-	rc = cam_icp_soc_update_clk_rate(soc_info, clk_level, core_info->hfi_handle);
+	rc = cam_icp_soc_update_clk_rate(soc_info, clk_level);
 	if (rc)
 		CAM_WARN(CAM_ICP,
 			"Failed to update clk to level: %d rc: %d",
@@ -1081,64 +859,6 @@ static int __cam_icp_v2_fw_mini_dump(struct cam_icp_v2_core_info *core_info,
 		core_info->fw_params.fw_buf_len);
 }
 
-static int cam_icp_v2_send_fw_init(struct cam_icp_v2_core_info *core_info)
-{
-	int rc;
-
-	if (!core_info) {
-		CAM_ERR(CAM_ICP, "Core info is NULL");
-		return -EINVAL;
-	}
-
-	rc = hfi_send_system_cmd(core_info->hfi_handle, HFI_CMD_SYS_INIT, 0, 0);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "Fail to send sys init command for hfi handle: %d",
-			core_info->hfi_handle);
-		return rc;
-	}
-
-	return 0;
-}
-
-static int cam_icp_v2_pc_prep(struct cam_icp_v2_core_info *core_info)
-{
-	int rc;
-
-	if (!core_info) {
-		CAM_ERR(CAM_ICP, "Invalid core info is NULL");
-		return -EINVAL;
-	}
-
-	rc = hfi_send_system_cmd(core_info->hfi_handle, HFI_CMD_SYS_PC_PREP, 0, 0);
-	if (rc) {
-		CAM_ERR(CAM_ICP, "Fail to send PC collapse command for hfi handle: %d",
-			core_info->hfi_handle);
-		return rc;
-	}
-
-	return 0;
-}
-
-int cam_icp_v2_set_hfi_handle(struct cam_icp_v2_core_info *core_info,
-	void *args, uint32_t arg_size)
-{
-	if (!core_info || !args) {
-		CAM_ERR(CAM_ICP, "Core info is %s and args is %s",
-			CAM_IS_NULL_TO_STR(core_info), CAM_IS_NULL_TO_STR(args));
-		return -EINVAL;
-	}
-
-	if (arg_size != sizeof(int)) {
-		CAM_ERR(CAM_ICP, "Invalid set hfi handle command arg size:%u",
-			arg_size);
-		return -EINVAL;
-	}
-
-	core_info->hfi_handle = *((int *)args);
-
-	return 0;
-}
-
 int cam_icp_v2_process_cmd(void *priv, uint32_t cmd_type,
 	void *args, uint32_t arg_size)
 {
@@ -1151,11 +871,8 @@ int cam_icp_v2_process_cmd(void *priv, uint32_t cmd_type,
 	}
 
 	switch (cmd_type) {
-	case CAM_ICP_CMD_SET_HFI_HANDLE:
-		rc = cam_icp_v2_set_hfi_handle(icp_v2_info->core_info, args, arg_size);
-		break;
 	case CAM_ICP_CMD_PROC_SHUTDOWN:
-		rc = cam_icp_v2_shutdown(icp_v2_info, args, arg_size);
+		rc = cam_icp_v2_shutdown(icp_v2_info);
 		break;
 	case CAM_ICP_CMD_PROC_BOOT:
 		rc = cam_icp_v2_download_fw(icp_v2_info, args, arg_size);
@@ -1177,16 +894,18 @@ int cam_icp_v2_process_cmd(void *priv, uint32_t cmd_type,
 		break;
 	case CAM_ICP_CMD_UBWC_CFG:
 		rc = cam_icp_v2_ubwc_configure(&icp_v2_info->soc_info,
-			icp_v2_info->core_info, args, arg_size);
+			args);
 		break;
 	case CAM_ICP_SEND_INIT:
-		rc = cam_icp_v2_send_fw_init(icp_v2_info->core_info);
+		hfi_send_system_cmd(HFI_CMD_SYS_INIT, 0, 0);
+		rc = 0;
 		break;
 	case CAM_ICP_CMD_PC_PREP:
-		rc = cam_icp_v2_pc_prep(icp_v2_info->core_info);
+		hfi_send_system_cmd(HFI_CMD_SYS_PC_PREP, 0, 0);
+		rc = 0;
 		break;
 	case CAM_ICP_CMD_CLK_UPDATE: {
-		rc = __cam_icp_v2_update_clk_rate(icp_v2_info, args, arg_size);
+		rc = __cam_icp_v2_update_clk_rate(icp_v2_info, args);
 		break;
 	}
 	case CAM_ICP_CMD_HW_DUMP:
@@ -1210,12 +929,6 @@ int cam_icp_v2_process_cmd(void *priv, uint32_t cmd_type,
 		rc = 0;
 		break;
 	}
-	case CAM_ICP_CMD_PREP_BOOT:
-		rc = cam_icp_v2_prepare_boot(icp_v2_info, args, arg_size);
-		break;
-	case CAM_ICP_CMD_PREP_SHUTDOWN:
-		rc = cam_icp_v2_prepare_shutdown(icp_v2_info);
-		break;
 	default:
 		CAM_ERR(CAM_ICP, "invalid command type=%u", cmd_type);
 		break;
@@ -1243,7 +956,6 @@ irqreturn_t cam_icp_v2_handle_irq(int irq_num, void *data)
 
 	status = cam_io_r_mb(irq_base + core_info->hw_info->ob_irq_status);
 
-	CAM_DBG(CAM_ICP, "irq icp[%d] received status 0x%x", icp_v2_info->soc_info.index, status);
 	cam_io_w_mb(status, irq_base + core_info->hw_info->ob_irq_clear);
 	cam_io_w_mb(ICP_V2_IRQ_CLEAR_CMD, irq_base + core_info->hw_info->ob_irq_cmd);
 
@@ -1315,7 +1027,6 @@ int cam_icp_v2_test_irq_line(void *priv)
 	struct cam_icp_v2_core_info *core_info = NULL;
 	void __iomem *irq_membase;
 	unsigned long rem_jiffies;
-	bool send_freq_info = false;
 
 	if (!icp_v2_info) {
 		CAM_ERR(CAM_ICP, "invalid ICP device info");
@@ -1328,7 +1039,7 @@ int cam_icp_v2_test_irq_line(void *priv)
 	reinit_completion(&icp_v2_info->hw_complete);
 	core_info->is_irq_test = true;
 
-	cam_icp_v2_hw_init(priv, &send_freq_info, sizeof(send_freq_info));
+	cam_icp_v2_hw_init(priv, NULL, 0);
 
 	cam_io_w_mb(ICP_V2_WDT_BARK_WS0, irq_membase + core_info->hw_info->ob_irq_mask);
 	cam_io_w_mb(ICP_V2_WDT_BARK_WS0, irq_membase + core_info->hw_info->ob_irq_set);
@@ -1340,7 +1051,7 @@ int cam_icp_v2_test_irq_line(void *priv)
 		CAM_ERR(CAM_ICP, "ICP IRQ verification timed out");
 
 	cam_io_w_mb(0, irq_membase + core_info->hw_info->ob_irq_mask);
-	cam_icp_v2_hw_deinit(priv, &send_freq_info, sizeof(send_freq_info));
+	cam_icp_v2_hw_deinit(priv, NULL, 0);
 
 	core_info->is_irq_test = false;
 
@@ -1489,8 +1200,6 @@ int cam_icp_v2_core_init(
 			soc_priv->hw_version);
 		rc = -EINVAL;
 	}
-
-	core_info->hfi_handle = HFI_HANDLE_INIT_VALUE;
 
 	return rc;
 }

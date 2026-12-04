@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/slab.h>
@@ -13,8 +13,6 @@
 #include "cam_debug_util.h"
 #include "cam_sfe_soc.h"
 #include "cam_sfe_core.h"
-#include "cam_vmrm_interface.h"
-#include "cam_mem_mgr_api.h"
 
 struct cam_sfe_core_cfg {
 	uint32_t   mode_sel;
@@ -50,10 +48,11 @@ struct cam_sfe_top_priv {
 	struct cam_axi_vote                 req_axi_vote[CAM_SFE_TOP_IN_PORT_MAX];
 	struct cam_axi_vote                 last_bw_vote[CAM_DELAY_CLK_BW_REDUCTION_NUM_REQ];
 	uint64_t                            last_total_bw_vote[CAM_DELAY_CLK_BW_REDUCTION_NUM_REQ];
-	unsigned long                       last_clk_vote[CAM_DELAY_CLK_BW_REDUCTION_NUM_REQ];
+	uint64_t                            last_clk_vote[CAM_DELAY_CLK_BW_REDUCTION_NUM_REQ];
 	enum cam_clk_bw_state               clk_state;
 	enum cam_clk_bw_state               bw_state;
-	enum cam_isp_bw_control_action      axi_vote_control[CAM_SFE_TOP_IN_PORT_MAX];
+	enum cam_isp_bw_control_action      axi_vote_control[
+		CAM_SFE_TOP_IN_PORT_MAX];
 	struct cam_axi_vote                 applied_axi_vote;
 	struct cam_sfe_core_cfg             core_cfg;
 	uint32_t                            sfe_debug_cfg;
@@ -171,49 +170,31 @@ static int cam_sfe_top_set_axi_bw_vote(
 
 }
 
-static int cam_sfe_top_set_hw_clk_rate(struct cam_sfe_top_priv *top_priv,
-	unsigned long final_clk_rate, bool start_stop, uint64_t request_id, bool is_drv_config_en)
+static int cam_sfe_top_set_hw_clk_rate(
+	struct cam_sfe_top_priv *top_priv, uint64_t final_clk_rate, bool start_stop,
+	uint64_t request_id)
 {
 	struct cam_hw_soc_info        *soc_info = NULL;
 	struct cam_sfe_soc_private    *soc_private = NULL;
 	struct cam_ahb_vote            ahb_vote;
 	int rc = 0, clk_lvl = -1;
-	unsigned long cesta_clk_rate_high, cesta_clk_rate_low;
-	int cesta_client_idx = -1;
-	uint32_t lowest_clk_lvl;
 
 	soc_info = top_priv->common_data.soc_info;
 	soc_private = (struct cam_sfe_soc_private *)soc_info->soc_private;
 
-	lowest_clk_lvl = soc_info->lowest_clk_level;
-	cesta_clk_rate_high = final_clk_rate;
-	cesta_clk_rate_low = final_clk_rate;
-
-	if (soc_info->is_clk_drv_en) {
-		cesta_client_idx = top_priv->common_data.hw_intf->hw_idx;
-		if (is_drv_config_en)
-			cesta_clk_rate_low =
-				soc_info->clk_rate[lowest_clk_lvl][soc_info->src_clk_idx];
-		else
-			cesta_clk_rate_low = final_clk_rate;
-	}
-
-	CAM_DBG(CAM_PERF,
-		"Applying SFE:%d Clock name=%s idx=%d cesta_client_idx:%d req clk[high low]=[%lu %lu] req_id=%ld",
+	CAM_DBG(CAM_PERF, "Applying SFE:%d Clock name=%s idx=%d clk=%llu req_id=%ld",
 		top_priv->common_data.hw_intf->hw_idx, soc_info->clk_name[soc_info->src_clk_idx],
-		soc_info->src_clk_idx, cesta_client_idx, cesta_clk_rate_high, cesta_clk_rate_low,
-		(start_stop ? -1 : request_id));
+		soc_info->src_clk_idx, final_clk_rate, (start_stop ? -1 : request_id));
 
-	rc = cam_soc_util_set_src_clk_rate(soc_info, cesta_client_idx, cesta_clk_rate_high,
-		cesta_clk_rate_low);
+	rc = cam_soc_util_set_src_clk_rate(soc_info, final_clk_rate);
 	if (!rc) {
-		top_priv->applied_clk_rate = cesta_clk_rate_high;
-		rc = cam_soc_util_get_clk_level(soc_info, cesta_clk_rate_low,
+		top_priv->applied_clk_rate = final_clk_rate;
+		rc = cam_soc_util_get_clk_level(soc_info, final_clk_rate,
 			soc_info->src_clk_idx, &clk_lvl);
 		if (rc) {
-			CAM_WARN(CAM_ISP,
-				"Failed to get clk level for %s with clk_rate %lu src_idx %d rc %d",
-				soc_info->dev_name, cesta_clk_rate_high,
+			CAM_WARN(CAM_SFE,
+				"Failed to get clk level for %s with clk_rate %llu src_idx %d rc %d",
+				soc_info->dev_name, final_clk_rate,
 				soc_info->src_clk_idx, rc);
 			rc = 0;
 			goto end;
@@ -223,10 +204,8 @@ static int cam_sfe_top_set_hw_clk_rate(struct cam_sfe_top_priv *top_priv,
 		ahb_vote.vote.level = clk_lvl;
 		cam_cpas_update_ahb_vote(soc_private->cpas_handle, &ahb_vote);
 	} else {
-		CAM_ERR(CAM_ISP,
-			"SFE:%d cesta_client_idx:%d Failed to set the req clk rate[high low]: [%llu %llu] rc:%d",
-			top_priv->common_data.hw_intf->hw_idx, cesta_client_idx,
-			cesta_clk_rate_high, cesta_clk_rate_low, rc);
+		CAM_ERR(CAM_PERF, "SFE:%d Set Clock rate failed, rc=%d",
+			top_priv->common_data.hw_intf->hw_idx, rc);
 	}
 
 end:
@@ -280,7 +259,7 @@ static void cam_sfe_top_print_cc_test_bus(
 	uint32_t dbg_testbus_reg = common_data->common_reg->top_debug_testbus_reg;
 	uint32_t size = 0, reg_val = 0, val = 0, i = 0;
 	size_t   len = 0;
-	uint8_t  log_buf[1024] = {0};
+	uint8_t  log_buf[1024];
 
 	reg_val =  cam_io_r(mem_base +
 		common_data->common_reg->top_debug[dbg_testbus_reg]);
@@ -291,7 +270,7 @@ static void cam_sfe_top_print_cc_test_bus(
 			size = top_priv->hw_info->test_bus_info[i].size;
 			testbus_info =
 				top_priv->hw_info->test_bus_info[i].testbus;
-			break;
+		       break;
 		}
 	}
 
@@ -364,7 +343,7 @@ static void cam_sfe_top_print_debug_reg_info(
 	soc_info = common_data->soc_info;
 	num_reg = common_data->common_reg->num_debug_registers;
 	mem_base = soc_info->reg_map[SFE_CORE_BASE_IDX].mem_base;
-	reg_val    = CAM_MEM_ZALLOC_ARRAY(num_reg, sizeof(uint32_t), GFP_KERNEL);
+	reg_val    = kcalloc(num_reg, sizeof(uint32_t), GFP_KERNEL);
 	if (!reg_val)
 		return;
 
@@ -385,7 +364,7 @@ static void cam_sfe_top_print_debug_reg_info(
 		top_priv->cc_testbus_sel_cfg)
 		cam_sfe_top_print_cc_test_bus(top_priv);
 
-	CAM_MEM_FREE(reg_val);
+	kfree(reg_val);
 
 	cam_sfe_top_dump_perf_counters("ERROR", "", top_priv);
 }
@@ -399,11 +378,14 @@ static struct cam_axi_vote *cam_sfe_top_delay_bw_reduction(
 	uint64_t max_bw = 0;
 
 	for (i = 0; i < CAM_DELAY_CLK_BW_REDUCTION_NUM_REQ; i++) {
-		if (top_priv->last_total_bw_vote[i] >= max_bw) {
+		if (top_priv->last_total_bw_vote[i] > max_bw) {
 			vote_idx = i;
 			max_bw = top_priv->last_total_bw_vote[i];
 		}
 	}
+
+	if (vote_idx < 0)
+		return NULL;
 
 	*to_be_applied_bw = max_bw;
 
@@ -419,13 +401,6 @@ int cam_sfe_top_calc_axi_bw_vote(struct cam_sfe_top_priv *top_priv,
 	uint32_t num_paths = 0;
 	bool bw_unchanged = true;
 	struct cam_axi_vote *final_bw_vote = NULL;
-
-	if (top_priv->num_in_ports > CAM_SFE_TOP_IN_PORT_MAX) {
-		CAM_ERR(CAM_SFE, "Invalid number of ports %d, max %d",
-			top_priv->num_in_ports, CAM_SFE_TOP_IN_PORT_MAX);
-		rc = -EINVAL;
-		goto end;
-	}
 
 	memset(&top_priv->agg_incoming_vote, 0, sizeof(struct cam_axi_vote));
 	for (i = 0; i < top_priv->num_in_ports; i++) {
@@ -508,12 +483,16 @@ int cam_sfe_top_calc_axi_bw_vote(struct cam_sfe_top_priv *top_priv,
 			CAM_DELAY_CLK_BW_REDUCTION_NUM_REQ;
 	} else {
 		/*
-		 * Find max bw request in last few frames. This will be the bw
+		 * Find max bw request in last few frames. This will the bw
 		 * that we want to vote to CPAS now.
 		 */
 		final_bw_vote = cam_sfe_top_delay_bw_reduction(top_priv, total_bw_new_vote);
-		if (*total_bw_new_vote == 0)
-			CAM_DBG(CAM_PERF, "to_be_applied_axi_vote is 0, req_id:%llu", request_id);
+		if (!final_bw_vote) {
+			CAM_ERR(CAM_PERF, "to_be_applied_axi_vote is NULL, req_id:%llu",
+				request_id);
+			top_priv->bw_state = CAM_CLK_BW_STATE_UNCHANGED;
+			return 0;
+		}
 	}
 
 	for (i = 0; i < final_bw_vote->num_paths; i++) {
@@ -543,10 +522,11 @@ int cam_sfe_top_calc_axi_bw_vote(struct cam_sfe_top_priv *top_priv,
 		top_priv->bw_state = CAM_CLK_BW_STATE_DECREASE;
 	}
 
+
 	CAM_DBG(CAM_PERF,
 		"sfe[%d] : Delayed update: applied_total=%lld new_total=%lld, start_stop=%d bw_state=%s req_id=%ld",
 		top_priv->common_data.hw_intf->hw_idx, top_priv->total_bw_applied,
-		*total_bw_new_vote, start_stop,
+		total_bw_new_vote, start_stop,
 		cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state),
 		(start_stop ? -1 : request_id));
 
@@ -562,6 +542,7 @@ int cam_sfe_top_bw_update(struct cam_sfe_soc_private *soc_private,
 {
 	struct cam_sfe_bw_update_args        *bw_update = NULL;
 	struct cam_isp_resource_node         *res = NULL;
+	struct cam_hw_info                   *hw_info = NULL;
 	int                                   rc = 0;
 	int                                   i;
 
@@ -571,18 +552,13 @@ int cam_sfe_top_bw_update(struct cam_sfe_soc_private *soc_private,
 	if (!res || !res->hw_intf || !res->hw_intf->hw_priv)
 		return -EINVAL;
 
+	hw_info = res->hw_intf->hw_priv;
 
 	if (res->res_type != CAM_ISP_RESOURCE_SFE_IN ||
 		res->res_id >= CAM_ISP_HW_SFE_IN_MAX) {
 		CAM_ERR(CAM_SFE, "SFE:%d Invalid res_type:%d res id%d",
 			res->hw_intf->hw_idx, res->res_type,
 			res->res_id);
-		return -EINVAL;
-	}
-
-	if (top_priv->num_in_ports > CAM_SFE_TOP_IN_PORT_MAX) {
-		CAM_ERR(CAM_SFE, "Invalid number of ports %d, max %d",
-			top_priv->num_in_ports, CAM_SFE_TOP_IN_PORT_MAX);
 		return -EINVAL;
 	}
 
@@ -623,12 +599,6 @@ int cam_sfe_top_bw_control(struct cam_sfe_soc_private *soc_private,
 		CAM_ERR(CAM_SFE, "SFE:%d Invalid res_type:%d res id%d",
 			res->hw_intf->hw_idx, res->res_type,
 			res->res_id);
-		return -EINVAL;
-	}
-
-	if (top_priv->num_in_ports > CAM_SFE_TOP_IN_PORT_MAX) {
-		CAM_ERR(CAM_SFE, "Invalid number of ports %d, max %d",
-			top_priv->num_in_ports, CAM_SFE_TOP_IN_PORT_MAX);
 		return -EINVAL;
 	}
 
@@ -676,7 +646,7 @@ static int cam_sfe_top_core_cfg(
 
 static inline void cam_sfe_top_delay_clk_reduction(
 	struct cam_sfe_top_priv *top_priv,
-	unsigned long *max_clk)
+	uint64_t *max_clk)
 {
 	int i;
 
@@ -688,10 +658,10 @@ static inline void cam_sfe_top_delay_clk_reduction(
 
 int cam_sfe_top_calc_hw_clk_rate(
 	struct cam_sfe_top_priv *top_priv, bool start_stop,
-	unsigned long *final_clk_rate, uint64_t request_id)
+	uint64_t                       *final_clk_rate, uint64_t request_id)
 {
 	int                            i, rc = 0;
-	unsigned long                  max_req_clk_rate = 0;
+	uint64_t                       max_req_clk_rate = 0;
 
 	for (i = 0; i < top_priv->num_in_ports; i++) {
 		if (top_priv->req_clk_rate[i] > max_req_clk_rate)
@@ -705,13 +675,15 @@ int cam_sfe_top_calc_hw_clk_rate(
 		memset(top_priv->last_clk_vote, 0, sizeof(uint64_t) *
 			CAM_DELAY_CLK_BW_REDUCTION_NUM_REQ);
 		top_priv->last_clk_counter = 0;
-		top_priv->last_clk_vote[top_priv->last_clk_counter] = max_req_clk_rate;
+		top_priv->last_clk_vote[top_priv->last_clk_counter] =
+			max_req_clk_rate;
 		top_priv->last_clk_counter = (top_priv->last_clk_counter + 1) %
 			CAM_DELAY_CLK_BW_REDUCTION_NUM_REQ;
 	} else {
-		top_priv->last_clk_vote[top_priv->last_clk_counter] = max_req_clk_rate;
+		top_priv->last_clk_vote[top_priv->last_clk_counter] =
+			max_req_clk_rate;
 		top_priv->last_clk_counter = (top_priv->last_clk_counter + 1) %
-				CAM_DELAY_CLK_BW_REDUCTION_NUM_REQ;
+			CAM_DELAY_CLK_BW_REDUCTION_NUM_REQ;
 
 		/* Find max clk request in last few requests */
 		cam_sfe_top_delay_clk_reduction(top_priv, final_clk_rate);
@@ -729,7 +701,7 @@ int cam_sfe_top_calc_hw_clk_rate(
 		top_priv->clk_state = CAM_CLK_BW_STATE_DECREASE;
 
 	CAM_DBG(CAM_PERF, "SFE:%d Clock state:%s hw_clk_rate:%llu req_id:%ld",
-			top_priv->common_data.hw_intf->hw_idx,
+		top_priv->common_data.hw_intf->hw_idx,
 		cam_sfe_top_clk_bw_state_to_string(top_priv->clk_state),
 		top_priv->applied_clk_rate, (start_stop ? -1 : request_id));
 
@@ -782,11 +754,6 @@ static int cam_sfe_top_get_base(
 	mem_base = CAM_SOC_GET_REG_MAP_CAM_BASE(
 		top_priv->common_data.soc_info,
 		SFE_CORE_BASE_IDX);
-	if (mem_base == -1) {
-		CAM_ERR(CAM_SFE, "failed to get mem_base, index: %d num_reg_map: %u",
-				SFE_CORE_BASE_IDX, top_priv->common_data.soc_info->num_reg_map);
-		return -EINVAL;
-	}
 
 	if (cdm_args->cdm_id == CAM_CDM_RT) {
 		if (!soc_private->rt_wrapper_base) {
@@ -812,6 +779,7 @@ static int cam_sfe_top_clock_update(
 {
 	struct cam_sfe_clock_update_args     *clk_update = NULL;
 	struct cam_isp_resource_node         *res = NULL;
+	struct cam_hw_info                   *hw_info = NULL;
 	int i;
 
 	if (arg_size != sizeof(struct cam_sfe_clock_update_args)) {
@@ -834,6 +802,7 @@ static int cam_sfe_top_clock_update(
 		return -EINVAL;
 	}
 
+	hw_info = res->hw_intf->hw_priv;
 
 	if (res->res_type != CAM_ISP_RESOURCE_SFE_IN ||
 		res->res_id >= CAM_ISP_HW_SFE_IN_MAX) {
@@ -895,10 +864,8 @@ static int cam_sfe_top_handle_overflow(
 		top_priv->common_data.common_reg->ipp_violation_status);
 
 	CAM_ERR(CAM_ISP,
-		"SFE%d src_clk_rate sw_client:%lu hw_client:[%lu %lu] bus_overflow_status:%s violation: %s",
-		soc_info->index, soc_info->applied_src_clk_rates.sw_client,
-		soc_info->applied_src_clk_rates.hw_client[soc_info->index].high,
-		soc_info->applied_src_clk_rates.hw_client[soc_info->index].low,
+		"SFE%d src_clk_rate:%luHz bus_overflow_status:%s violation: %s",
+		soc_info->index, soc_info->applied_src_clk_rate,
 		CAM_BOOL_TO_YESNO(bus_overflow_status), CAM_BOOL_TO_YESNO(violation_status));
 
 	tmp = bus_overflow_status;
@@ -929,7 +896,7 @@ static int cam_sfe_top_apply_clk_bw_update(struct cam_sfe_top_priv *top_priv,
 	struct cam_hw_intf                   *hw_intf = NULL;
 	struct cam_axi_vote *to_be_applied_axi_vote = NULL;
 	struct cam_isp_apply_clk_bw_args *clk_bw_args = NULL;
-	unsigned long                         final_clk_rate = 0;
+	uint64_t                              final_clk_rate = 0;
 	uint64_t                              total_bw_new_vote = 0;
 	uint64_t                              request_id;
 	int rc = 0;
@@ -985,12 +952,10 @@ static int cam_sfe_top_apply_clk_bw_update(struct cam_sfe_top_priv *top_priv,
 		goto end;
 	}
 
-	CAM_DBG(CAM_PERF,
-		"SFE:%d APPLY CLK/BW req_id:%ld clk_state:%s bw_state:%s is_drv_config_en:%s",
+	CAM_DBG(CAM_PERF, "SFE:%d APPLY CLK/BW req_id:%ld clk_state:%s bw_state:%s ",
 		hw_intf->hw_idx, request_id,
 		cam_sfe_top_clk_bw_state_to_string(top_priv->clk_state),
-		cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state),
-		CAM_BOOL_TO_YESNO(clk_bw_args->is_drv_config_en));
+		cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state));
 
 	/* Determine BW and clock voting sequence according to state */
 	if ((top_priv->clk_state == CAM_CLK_BW_STATE_UNCHANGED) &&
@@ -1001,23 +966,20 @@ static int cam_sfe_top_apply_clk_bw_update(struct cam_sfe_top_priv *top_priv,
 			total_bw_new_vote, false, request_id);
 		if (rc) {
 			CAM_ERR(CAM_SFE,
-				"SFE:%d Failed in voting final bw:%llu clk_state:%s bw_state:%s is_drv_config_en:%s",
+				"SFE:%d Failed in voting final bw:%llu clk_state:%s bw_state:%s",
 				hw_intf->hw_idx, total_bw_new_vote,
 				cam_sfe_top_clk_bw_state_to_string(top_priv->clk_state),
-				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state),
-				CAM_BOOL_TO_YESNO(clk_bw_args->is_drv_config_en));
+				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state));
 			goto end;
 		}
 	} else if (top_priv->bw_state == CAM_CLK_BW_STATE_UNCHANGED) {
-		rc = cam_sfe_top_set_hw_clk_rate(top_priv, final_clk_rate, false, request_id,
-			clk_bw_args->is_drv_config_en);
+		rc = cam_sfe_top_set_hw_clk_rate(top_priv, final_clk_rate, false, request_id);
 		if (rc) {
 			CAM_ERR(CAM_SFE,
-				"SFE:%d Failed in voting final clk:%lu clk_state:%s bw_state:%s is_drv_config_en:%s",
+				"SFE:%d Failed in voting final clk:%llu clk_state:%s bw_state:%s",
 				hw_intf->hw_idx, final_clk_rate,
 				cam_sfe_top_clk_bw_state_to_string(top_priv->clk_state),
-				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state),
-				CAM_BOOL_TO_YESNO(clk_bw_args->is_drv_config_en));
+				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state));
 			goto end;
 		}
 	} else if (top_priv->clk_state == CAM_CLK_BW_STATE_INCREASE) {
@@ -1026,36 +988,31 @@ static int cam_sfe_top_apply_clk_bw_update(struct cam_sfe_top_priv *top_priv,
 			total_bw_new_vote, false, request_id);
 		if (rc) {
 			CAM_ERR(CAM_SFE,
-				"SFE:%d Failed in voting final bw:%llu clk_state:%s bw_state:%s is_drv_config_en:%s",
+				"SFE:%d Failed in voting final bw:%llu clk_state:%s bw_state:%s",
 				hw_intf->hw_idx, total_bw_new_vote,
 				cam_sfe_top_clk_bw_state_to_string(top_priv->clk_state),
-				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state),
-				CAM_BOOL_TO_YESNO(clk_bw_args->is_drv_config_en));
+				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state));
 			goto end;
 		}
 
-		rc = cam_sfe_top_set_hw_clk_rate(top_priv, final_clk_rate, false, request_id,
-			clk_bw_args->is_drv_config_en);
+		rc = cam_sfe_top_set_hw_clk_rate(top_priv, final_clk_rate, false, request_id);
 		if (rc) {
 			CAM_ERR(CAM_SFE,
-				"SFE:%d Failed in voting final clk:%lu clk_state:%s bw_state:%s is_drv_config_en:%s",
+				"SFE:%d Failed in voting final clk:%llu clk_state:%s bw_state:%s",
 				hw_intf->hw_idx, final_clk_rate,
 				cam_sfe_top_clk_bw_state_to_string(top_priv->clk_state),
-				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state),
-				CAM_BOOL_TO_YESNO(clk_bw_args->is_drv_config_en));
+				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state));
 			goto end;
 		}
 	} else if (top_priv->clk_state == CAM_CLK_BW_STATE_DECREASE) {
 		/* Set Clock first, followed by BW */
-		rc = cam_sfe_top_set_hw_clk_rate(top_priv, final_clk_rate, false, request_id,
-			clk_bw_args->is_drv_config_en);
+		rc = cam_sfe_top_set_hw_clk_rate(top_priv, final_clk_rate, false, request_id);
 		if (rc) {
 			CAM_ERR(CAM_SFE,
-				"SFE:%d Failed in voting final clk:%lu clk_state:%s bw_state:%s is_drv_config_en:%s",
+				"SFE:%d Failed in voting final clk:%llu clk_state:%s bw_state:%s",
 				hw_intf->hw_idx, final_clk_rate,
 				cam_sfe_top_clk_bw_state_to_string(top_priv->clk_state),
-				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state),
-				CAM_BOOL_TO_YESNO(clk_bw_args->is_drv_config_en));
+				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state));
 			goto end;
 		}
 
@@ -1063,25 +1020,19 @@ static int cam_sfe_top_apply_clk_bw_update(struct cam_sfe_top_priv *top_priv,
 			total_bw_new_vote, false, request_id);
 		if (rc) {
 			CAM_ERR(CAM_SFE,
-				"SFE:%d Failed in voting final bw:%llu clk_state:%s bw_state:%s is_drv_config_en:%s",
+				"SFE:%d Failed in voting final bw:%llu clk_state:%s bw_state:%s",
 				hw_intf->hw_idx, total_bw_new_vote,
 				cam_sfe_top_clk_bw_state_to_string(top_priv->clk_state),
-				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state),
-				CAM_BOOL_TO_YESNO(clk_bw_args->is_drv_config_en));
+				cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state));
 			goto end;
 		}
 	} else {
-		CAM_ERR(CAM_SFE,
-			"Invalid state to apply CLK/BW clk_state:%s bw_state:%s is_drv_config_en:%s",
+		CAM_ERR(CAM_SFE, "Invalid state to apply CLK/BW clk_state:%s bw_state:%s",
 			cam_sfe_top_clk_bw_state_to_string(top_priv->clk_state),
-			cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state),
-			CAM_BOOL_TO_YESNO(clk_bw_args->is_drv_config_en));
+			cam_sfe_top_clk_bw_state_to_string(top_priv->bw_state));
 		rc = -EINVAL;
 		goto end;
 	}
-
-	if (top_priv->clk_state != CAM_CLK_BW_STATE_UNCHANGED)
-		clk_bw_args->clock_updated = true;
 
 end:
 	top_priv->clk_state = CAM_CLK_BW_STATE_INIT;
@@ -1092,7 +1043,7 @@ end:
 static int cam_sfe_top_apply_clock_start_stop(struct cam_sfe_top_priv *top_priv)
 {
 	int rc = 0;
-	unsigned long final_clk_rate = 0;
+	uint64_t final_clk_rate = 0;
 
 	rc = cam_sfe_top_calc_hw_clk_rate(top_priv, true, &final_clk_rate, 0);
 	if (rc) {
@@ -1105,9 +1056,9 @@ static int cam_sfe_top_apply_clock_start_stop(struct cam_sfe_top_priv *top_priv)
 	if (top_priv->clk_state == CAM_CLK_BW_STATE_UNCHANGED)
 		goto end;
 
-	rc = cam_sfe_top_set_hw_clk_rate(top_priv, final_clk_rate, true, 0, false);
+	rc = cam_sfe_top_set_hw_clk_rate(top_priv, final_clk_rate, true, 0);
 	if (rc) {
-		CAM_ERR(CAM_SFE, "SFE:%d Failed in voting final clk:%lu clk_state:%s",
+		CAM_ERR(CAM_SFE, "SFE:%d Failed in voting final clk:%llu clk_state:%s",
 			top_priv->common_data.hw_intf->hw_idx, final_clk_rate,
 			cam_sfe_top_clk_bw_state_to_string(top_priv->clk_state));
 		goto end;
@@ -1147,275 +1098,6 @@ static int cam_sfe_top_apply_bw_start_stop(struct cam_sfe_top_priv *top_priv)
 
 end:
 	top_priv->bw_state = CAM_CLK_BW_STATE_INIT;
-	return rc;
-}
-
-static int cam_sfe_top_apply_fcg_update(
-	struct cam_sfe_top_priv      *top_priv,
-	struct cam_isp_hw_fcg_update *fcg_update,
-	struct cam_cdm_utils_ops     *cdm_util_ops)
-{
-	struct cam_isp_fcg_config_internal          *fcg_config;
-	struct cam_isp_ch_ctx_fcg_config_internal   *fcg_ch_ctx;
-	struct cam_isp_predict_fcg_config_internal  *fcg_pr;
-	struct cam_sfe_top_hw_info                  *hw_info;
-	struct cam_sfe_fcg_module_info              *fcg_module_info;
-	uint32_t                                     size, fcg_index_shift;
-	uint32_t                                    *reg_val_pair;
-	uint32_t                                     num_regval_pairs = 0;
-	int                                          rc = 0, i, j = 0;
-
-	if (!top_priv || !fcg_update || (fcg_update->prediction_idx == 0)) {
-		CAM_ERR(CAM_SFE, "Invalid args");
-		return -EINVAL;
-	}
-
-	hw_info = top_priv->hw_info;
-	fcg_config = (struct cam_isp_fcg_config_internal *)fcg_update->data;
-	if (!fcg_config || !hw_info) {
-		CAM_ERR(CAM_SFE, "Invalid config params");
-		return -EINVAL;
-	}
-
-	fcg_module_info = hw_info->modules_hw_info->fcg_module_info;
-	if (!fcg_module_info) {
-		CAM_ERR(CAM_SFE, "Invalid FCG common data");
-		return -EINVAL;
-	}
-
-	if (fcg_config->num_ch_ctx > CAM_ISP_MAX_FCG_CH_CTXS) {
-		CAM_ERR(CAM_SFE, "out of bound %d",
-				fcg_config->num_ch_ctx);
-		return -EINVAL;
-	}
-
-	reg_val_pair = CAM_MEM_ZALLOC_ARRAY(fcg_module_info->max_reg_val_pair_size,
-				sizeof(uint32_t),
-				GFP_KERNEL);
-	if (!reg_val_pair) {
-		CAM_ERR(CAM_SFE, "Failed allocating memory for reg val pair");
-		return -ENOMEM;
-	}
-
-	fcg_index_shift = fcg_module_info->fcg_index_shift;
-
-	for (i = 0, j = 0; i < fcg_config->num_ch_ctx; i++) {
-		if (j >= fcg_module_info->max_reg_val_pair_size) {
-			CAM_ERR(CAM_SFE, "reg_val_pair %d exceeds the array limit %u",
-				j, fcg_module_info->max_reg_val_pair_size);
-			rc = -ENOMEM;
-			goto free_mem;
-		}
-
-		fcg_ch_ctx = &fcg_config->ch_ctx_fcg_configs[i];
-		if (!fcg_ch_ctx) {
-			CAM_ERR(CAM_SFE, "Failed in FCG channel/context dereference");
-			rc = -EINVAL;
-			goto free_mem;
-		}
-
-		fcg_pr = &fcg_ch_ctx->predicted_fcg_configs[
-			fcg_update->prediction_idx - 1];
-		if (fcg_ch_ctx->fcg_enable_mask & CAM_ISP_FCG_ENABLE_PHASE) {
-			switch (fcg_ch_ctx->fcg_ch_ctx_id) {
-			case CAM_ISP_FCG_MASK_CH1:
-				CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-					fcg_module_info->max_reg_val_pair_size, j,
-					fcg_module_info->fcg_ch1_phase_index_cfg_0,
-					(fcg_pr->phase_index_r |
-					fcg_pr->phase_index_g << fcg_index_shift));
-				CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-					fcg_module_info->max_reg_val_pair_size, j,
-					fcg_module_info->fcg_ch1_phase_index_cfg_1,
-					fcg_pr->phase_index_b);
-				CAM_DBG(CAM_SFE,
-					"Program FCG registers for SFE channel 0x%x, phase_index_cfg_0: %u, phase_index_cfg_1: %u",
-					fcg_ch_ctx->fcg_ch_ctx_id,
-					(fcg_pr->phase_index_r |
-					(fcg_pr->phase_index_g << fcg_index_shift)),
-					fcg_pr->phase_index_b);
-				break;
-			case CAM_ISP_FCG_MASK_CH2:
-				CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-					fcg_module_info->max_reg_val_pair_size, j,
-					fcg_module_info->fcg_ch2_phase_index_cfg_0,
-					(fcg_pr->phase_index_r |
-					fcg_pr->phase_index_g << fcg_index_shift));
-				CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-					fcg_module_info->max_reg_val_pair_size, j,
-					fcg_module_info->fcg_ch2_phase_index_cfg_1,
-					fcg_pr->phase_index_b);
-				CAM_DBG(CAM_SFE,
-					"Program FCG registers for SFE channel 0x%x, phase_index_cfg_0: %u, phase_index_cfg_1: %u",
-					fcg_ch_ctx->fcg_ch_ctx_id,
-					(fcg_pr->phase_index_r |
-					(fcg_pr->phase_index_g << fcg_index_shift)),
-					fcg_pr->phase_index_b);
-				break;
-			default:
-				CAM_ERR(CAM_SFE, "Unsupported channel id: 0x%x",
-					fcg_ch_ctx->fcg_ch_ctx_id);
-				rc = -EINVAL;
-				goto free_mem;
-			}
-		}
-
-		if (fcg_ch_ctx->fcg_enable_mask & CAM_ISP_FCG_ENABLE_STATS) {
-			switch (fcg_ch_ctx->fcg_ch_ctx_id) {
-			case CAM_ISP_FCG_MASK_CH1:
-				CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-					fcg_module_info->max_reg_val_pair_size, j,
-					fcg_module_info->fcg_ch1_stats_phase_index_cfg_0,
-					(fcg_pr->stats_index_r |
-					fcg_pr->stats_index_g << fcg_index_shift));
-				CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-					fcg_module_info->max_reg_val_pair_size, j,
-					fcg_module_info->fcg_ch1_stats_phase_index_cfg_1,
-					fcg_pr->stats_index_b);
-				CAM_DBG(CAM_SFE,
-					"Program FCG registers for SFE channel 0x%x, stats_index_cfg_0: %u, stats_index_cfg_1: %u",
-					fcg_ch_ctx->fcg_ch_ctx_id,
-					(fcg_pr->phase_index_r |
-					(fcg_pr->phase_index_g << fcg_index_shift)),
-					fcg_pr->phase_index_b);
-				break;
-			case CAM_ISP_FCG_MASK_CH2:
-				CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-					fcg_module_info->max_reg_val_pair_size, j,
-					fcg_module_info->fcg_ch2_stats_phase_index_cfg_0,
-					(fcg_pr->stats_index_r |
-					fcg_pr->stats_index_g << fcg_index_shift));
-				CAM_ISP_ADD_REG_VAL_PAIR(reg_val_pair,
-					fcg_module_info->max_reg_val_pair_size, j,
-					fcg_module_info->fcg_ch2_stats_phase_index_cfg_1,
-					fcg_pr->stats_index_b);
-				CAM_DBG(CAM_SFE,
-					"Program FCG registers for SFE channel 0x%x, stats_index_cfg_0: %u, stats_index_cfg_1: %u",
-					fcg_ch_ctx->fcg_ch_ctx_id,
-					(fcg_pr->phase_index_r |
-					(fcg_pr->phase_index_g << fcg_index_shift)),
-					fcg_pr->phase_index_b);
-				break;
-			default:
-				CAM_ERR(CAM_SFE, "Unsupported channel id: 0x%x",
-					fcg_ch_ctx->fcg_ch_ctx_id);
-				rc = -EINVAL;
-				goto free_mem;
-			}
-		}
-	}
-
-	num_regval_pairs = j / 2;
-
-	if (num_regval_pairs) {
-		size = cdm_util_ops->cdm_required_size_reg_random(
-			num_regval_pairs);
-
-		if ((size * 4) != fcg_update->cmd_size) {
-			CAM_ERR(CAM_SFE,
-				"Failed! Buf size:%d is wrong, expected size: %d",
-				fcg_update->cmd_size, size * 4);
-			rc = -ENOMEM;
-			goto free_mem;
-		}
-
-		cdm_util_ops->cdm_write_regrandom(
-			(uint32_t *)fcg_update->cmd_buf_addr,
-			num_regval_pairs, reg_val_pair);
-	} else {
-		CAM_WARN(CAM_SFE, "No reg val pairs");
-	}
-
-free_mem:
-	CAM_MEM_FREE(reg_val_pair);
-	return rc;
-}
-
-static int cam_sfe_top_get_fcg_buf_size(
-	struct cam_sfe_top_priv         *top_priv,
-	struct cam_isp_hw_fcg_get_size  *fcg_get_size,
-	struct cam_cdm_utils_ops        *cdm_util_ops)
-{
-	struct cam_sfe_top_hw_info                  *hw_info;
-	struct cam_sfe_modules_common_reg_offset    *modules_hw_info;
-	uint32_t                                     num_types;
-
-	if (!top_priv) {
-		CAM_ERR(CAM_SFE, "Invalid args");
-		return -EINVAL;
-	}
-
-	hw_info = top_priv->hw_info;
-	if (!hw_info) {
-		CAM_ERR(CAM_SFE, "Invalid config params");
-		return -EINVAL;
-	}
-
-	modules_hw_info = hw_info->modules_hw_info;
-	if (!modules_hw_info) {
-		CAM_ERR(CAM_SFE, "Invalid modules hw info");
-		return -EINVAL;
-	}
-
-	if (!modules_hw_info->fcg_supported) {
-		fcg_get_size->fcg_supported = false;
-		CAM_DBG(CAM_SFE, "FCG is not supported by hardware");
-		return 0;
-	}
-
-	fcg_get_size->fcg_supported = true;
-	num_types = fcg_get_size->num_types;
-	if (num_types == 0) {
-		CAM_ERR(CAM_SFE, "Number of types(STATS/PHASE) requested is empty");
-		return -EINVAL;
-	}
-
-	fcg_get_size->kmd_size =
-		cdm_util_ops->cdm_required_size_reg_random(
-			num_types * modules_hw_info->fcg_module_info->fcg_type_size);
-	return 0;
-}
-
-static int cam_sfe_top_fcg_config(
-	struct cam_sfe_top_priv         *top_priv,
-	void                            *cmd_args,
-	uint32_t                         arg_size)
-{
-	struct cam_isp_hw_fcg_cmd       *fcg_cmd;
-	struct cam_cdm_utils_ops        *cdm_util_ops;
-	int rc;
-
-	if (arg_size != sizeof(struct cam_isp_hw_fcg_cmd)) {
-		CAM_ERR(CAM_SFE, "Invalid cmd size, arg_size: %u, expected size: %u",
-			arg_size, sizeof(struct cam_isp_hw_fcg_cmd));
-		return -EINVAL;
-	}
-
-	fcg_cmd = (struct cam_isp_hw_fcg_cmd *) cmd_args;
-	if (!fcg_cmd || !fcg_cmd->res) {
-		CAM_ERR(CAM_SFE, "Invalid cmd args");
-		return -EINVAL;
-	}
-
-	cdm_util_ops =
-		(struct cam_cdm_utils_ops *)fcg_cmd->res->cdm_ops;
-	if (!cdm_util_ops) {
-		CAM_ERR(CAM_SFE, "Invalid CDM ops");
-		return -EINVAL;
-	}
-
-	if (fcg_cmd->get_size_flag) {
-		struct cam_isp_hw_fcg_get_size  *fcg_get_size;
-
-		fcg_get_size = &fcg_cmd->u.fcg_get_size;
-		rc = cam_sfe_top_get_fcg_buf_size(top_priv, fcg_get_size, cdm_util_ops);
-	} else {
-		struct cam_isp_hw_fcg_update    *fcg_update;
-
-		fcg_update = &fcg_cmd->u.fcg_update;
-		rc = cam_sfe_top_apply_fcg_update(top_priv, fcg_update, cdm_util_ops);
-	}
-
 	return rc;
 }
 
@@ -1470,27 +1152,15 @@ int cam_sfe_top_process_cmd(void *priv, uint32_t cmd_type,
 	case CAM_ISP_HW_CMD_APPLY_CLK_BW_UPDATE:
 		rc = cam_sfe_top_apply_clk_bw_update(top_priv, cmd_args, arg_size);
 		break;
-	case CAM_ISP_HW_CMD_FCG_CONFIG:
-		rc = cam_sfe_top_fcg_config(top_priv, cmd_args, arg_size);
-		break;
 	case CAM_ISP_HW_CMD_QUERY_CAP: {
 		struct cam_isp_hw_cap *sfe_cap;
-		struct cam_sfe_fcg_module_info *fcg_module_info;
 
 		sfe_cap = (struct cam_isp_hw_cap *) cmd_args;
 		sfe_cap->num_perf_counters =
 			top_priv->common_data.common_reg->num_perf_counters;
-		if (top_priv->hw_info->modules_hw_info->fcg_supported) {
-			fcg_module_info =
-				top_priv->hw_info->modules_hw_info->fcg_module_info;
-			sfe_cap->fcg_supported = true;
-			sfe_cap->max_fcg_ch_ctx =
-				fcg_module_info->max_fcg_ch_ctx;
-			sfe_cap->max_fcg_predictions =
-				fcg_module_info->max_fcg_predictions;
-		}
+		rc = 0;
 	}
-		break;
+	break;
 	default:
 		CAM_ERR(CAM_SFE, "Invalid cmd type: %d", cmd_type);
 		rc = -EINVAL;
@@ -1506,6 +1176,7 @@ int cam_sfe_top_reserve(void *device_priv,
 	struct cam_sfe_top_priv                 *top_priv;
 	struct cam_sfe_acquire_args             *args;
 	struct cam_sfe_hw_sfe_in_acquire_args   *acquire_args;
+	struct cam_sfe_path_data                *path_data;
 	int rc = -EINVAL, i;
 
 	if (!device_priv || !reserve_args) {
@@ -1535,21 +1206,12 @@ int cam_sfe_top_reserve(void *device_priv,
 		if ((top_priv->in_rsrc[i].res_id == acquire_args->res_id) &&
 			(top_priv->in_rsrc[i].res_state ==
 			CAM_ISP_RESOURCE_STATE_AVAILABLE)) {
+			path_data = (struct cam_sfe_path_data *)
+				top_priv->in_rsrc[i].res_priv;
 			CAM_DBG(CAM_SFE,
 				"SFE [%u] for rsrc: %u acquired",
 				top_priv->in_rsrc[i].hw_intf->hw_idx,
 				acquire_args->res_id);
-
-			/* Acquire ownership */
-			if (top_priv->reserve_cnt == 0) {
-				rc = cam_vmrm_soc_acquire_resources(CAM_HW_ID_SFE0 +
-					top_priv->in_rsrc[i].hw_intf->hw_idx);
-				if (rc) {
-					CAM_ERR(CAM_SFE, "SFE[%u] acquire ownership failed",
-						top_priv->in_rsrc[i].hw_intf->hw_idx);
-					return rc;
-				}
-			}
 
 			top_priv->in_rsrc[i].cdm_ops = acquire_args->cdm_ops;
 			top_priv->in_rsrc[i].tasklet_info = args->tasklet;
@@ -1576,7 +1238,6 @@ int cam_sfe_top_release(void *device_priv,
 {
 	struct cam_sfe_top_priv            *top_priv;
 	struct cam_isp_resource_node       *in_res;
-	int rc = 0;
 
 	if (!device_priv || !release_args) {
 		CAM_ERR(CAM_SFE, "Invalid input arguments");
@@ -1605,14 +1266,9 @@ int cam_sfe_top_release(void *device_priv,
 	if (!top_priv->reserve_cnt) {
 		top_priv->priv_per_stream = NULL;
 		top_priv->event_cb = NULL;
-		rc = cam_vmrm_soc_release_resources(CAM_HW_ID_SFE0 + in_res->hw_intf->hw_idx);
-		if (rc) {
-			CAM_ERR(CAM_SFE, "SFE[%u] vmrm soc release resources failed",
-				in_res->hw_intf->hw_idx);
-		}
 	}
 
-	return rc;
+	return 0;
 }
 
 static int cam_sfe_top_get_evt_payload(
@@ -1654,9 +1310,9 @@ static int cam_sfe_top_put_evt_payload(
 		return -EINVAL;
 	}
 
-	CAM_COMMON_SANITIZE_LIST_ENTRY((*evt_payload), struct cam_sfe_top_irq_evt_payload);
 	spin_lock_irqsave(&top_priv->spin_lock, flags);
-	list_add_tail(&(*evt_payload)->list, &top_priv->common_data.free_payload_list);
+	list_add_tail(&(*evt_payload)->list,
+		&top_priv->common_data.free_payload_list);
 	*evt_payload = NULL;
 	spin_unlock_irqrestore(&top_priv->spin_lock, flags);
 
@@ -1800,6 +1456,9 @@ static void cam_sfe_top_print_ipp_violation_info(
 	struct cam_hw_soc_info         *soc_info = common_data->soc_info;
 	uint32_t val = violation_status;
 
+	CAM_INFO(CAM_SFE, "SFE[%u] IPP Violation status 0x%x",
+	     soc_info->index, val);
+
 	if (top_priv->hw_info->ipp_module_desc)
 		CAM_ERR(CAM_SFE, "SFE[%u] IPP Violation Module id: [%u %s]",
 			soc_info->index,
@@ -1810,23 +1469,17 @@ static void cam_sfe_top_print_ipp_violation_info(
 
 static void cam_sfe_top_print_top_irq_error(
 	struct cam_sfe_top_priv *top_priv,
-	struct cam_sfe_top_irq_evt_payload *payload,
 	uint32_t irq_status,
 	uint32_t violation_status)
 {
 	uint32_t i = 0;
 
 	for (i = 0; i < top_priv->hw_info->num_top_errors; i++) {
-		if (top_priv->hw_info->top_err_desc[i].bitmask & irq_status) {
-			CAM_ERR(CAM_SFE, "SFE[%u] %s occurred at [%llu: %09llu]",
-				top_priv->common_data.soc_info->index,
+		if (top_priv->hw_info->top_err_desc[i].bitmask &
+			irq_status) {
+			CAM_ERR(CAM_SFE, "%s %s",
 				top_priv->hw_info->top_err_desc[i].err_name,
-				payload->ts.mono_time.tv_sec,
-				payload->ts.mono_time.tv_nsec);
-			CAM_ERR(CAM_SFE, "%s", top_priv->hw_info->top_err_desc[i].desc);
-			if (top_priv->hw_info->top_err_desc[i].debug)
-				CAM_ERR(CAM_SFE, "Debug: %s",
-					top_priv->hw_info->top_err_desc[i].debug);
+				top_priv->hw_info->top_err_desc[i].desc);
 		}
 	}
 
@@ -1854,12 +1507,14 @@ static int cam_sfe_top_handle_err_irq_bottom_half(
 	evt_info.res_type = CAM_ISP_RESOURCE_SFE_IN;
 	evt_info.reg_val = 0;
 
-	if (irq_status[0] & top_priv->common_data.common_reg_data->error_irq_mask) {
+	if (irq_status[0] &
+		top_priv->common_data.common_reg_data->error_irq_mask) {
 		struct cam_isp_hw_error_event_info err_evt_info;
 
 		viol_sts = payload->violation_status;
-		CAM_INFO(CAM_SFE, "Violation status 0x%x", viol_sts);
-		cam_sfe_top_print_top_irq_error(top_priv, payload,
+		CAM_INFO(CAM_SFE, "Violation status 0x%x",
+			viol_sts);
+		cam_sfe_top_print_top_irq_error(top_priv,
 			irq_status[0], viol_sts);
 		err_evt_info.err_type = CAM_SFE_IRQ_STATUS_VIOLATION;
 		evt_info.event_data = (void *)&err_evt_info;
@@ -1880,7 +1535,7 @@ static int cam_sfe_top_handle_irq_bottom_half(
 	void *handler_priv, void *evt_payload_priv)
 {
 	int i;
-	uint32_t val0, val1, frame_cnt = 0, offset0, offset1;
+	uint32_t val0, val1, frame_cnt, offset0, offset1;
 	uint32_t irq_status[CAM_SFE_IRQ_REGISTERS_MAX] = {0};
 	enum cam_sfe_hw_irq_status          ret = CAM_SFE_IRQ_STATUS_MAX;
 	struct cam_isp_resource_node       *res = handler_priv;
@@ -1947,6 +1602,8 @@ int cam_sfe_top_start(
 	struct cam_isp_resource_node         *sfe_res;
 	struct cam_hw_info                   *hw_info = NULL;
 	struct cam_sfe_path_data             *path_data;
+	struct cam_hw_soc_info               *soc_info = NULL;
+	struct cam_sfe_soc_private           *soc_private = NULL;
 	uint32_t   error_mask[CAM_SFE_IRQ_REGISTERS_MAX];
 	uint32_t   sof_eof_mask[CAM_SFE_IRQ_REGISTERS_MAX];
 	uint32_t core_cfg = 0, i = 0;
@@ -1958,6 +1615,8 @@ int cam_sfe_top_start(
 
 	top_priv = (struct cam_sfe_top_priv *)priv;
 	sfe_res = (struct cam_isp_resource_node *) start_args;
+	soc_info = top_priv->common_data.soc_info;
+	soc_private = soc_info->soc_private;
 
 	hw_info = (struct cam_hw_info  *)sfe_res->hw_intf->hw_priv;
 	if (!hw_info) {
@@ -2259,14 +1918,14 @@ int cam_sfe_top_init(
 	struct cam_sfe_top_hw_info        *sfe_top_hw_info =
 		(struct cam_sfe_top_hw_info *)top_hw_info;
 
-	sfe_top = CAM_MEM_ZALLOC(sizeof(struct cam_sfe_top), GFP_KERNEL);
+	sfe_top = kzalloc(sizeof(struct cam_sfe_top), GFP_KERNEL);
 	if (!sfe_top) {
 		CAM_DBG(CAM_SFE, "Error, Failed to alloc for sfe_top");
 		rc = -ENOMEM;
 		goto end;
 	}
 
-	top_priv = CAM_MEM_ZALLOC(sizeof(struct cam_sfe_top_priv),
+	top_priv = kzalloc(sizeof(struct cam_sfe_top_priv),
 		GFP_KERNEL);
 	if (!top_priv) {
 		rc = -ENOMEM;
@@ -2303,7 +1962,7 @@ int cam_sfe_top_init(
 			top_priv->in_rsrc[i].res_id =
 				CAM_ISP_HW_SFE_IN_PIX;
 
-			path_data = CAM_MEM_ZALLOC(sizeof(struct cam_sfe_path_data),
+			path_data = kzalloc(sizeof(struct cam_sfe_path_data),
 				GFP_KERNEL);
 			if (!path_data) {
 				CAM_DBG(CAM_SFE,
@@ -2331,7 +1990,7 @@ int cam_sfe_top_init(
 			top_priv->in_rsrc[i].res_id =
 				CAM_ISP_HW_SFE_IN_RDI0 + j;
 
-			path_data = CAM_MEM_ZALLOC(sizeof(struct cam_sfe_path_data),
+			path_data = kzalloc(sizeof(struct cam_sfe_path_data),
 					GFP_KERNEL);
 			if (!path_data) {
 				CAM_DBG(CAM_SFE,
@@ -2406,16 +2065,16 @@ deinit_resources:
 		if (!top_priv->in_rsrc[i].res_priv)
 			continue;
 
-		CAM_MEM_FREE(top_priv->in_rsrc[i].res_priv);
+		kfree(top_priv->in_rsrc[i].res_priv);
 		top_priv->in_rsrc[i].res_priv = NULL;
 		top_priv->in_rsrc[i].res_state =
 			CAM_ISP_RESOURCE_STATE_UNAVAILABLE;
 	}
 free_top_priv:
-	CAM_MEM_FREE(sfe_top->top_priv);
+	kfree(sfe_top->top_priv);
 	sfe_top->top_priv = NULL;
 free_sfe_top:
-	CAM_MEM_FREE(sfe_top);
+	kfree(sfe_top);
 end:
 	*sfe_top_ptr = NULL;
 	return rc;
@@ -2475,14 +2134,14 @@ int cam_sfe_top_deinit(
 			continue;
 		}
 
-		CAM_MEM_FREE(top_priv->in_rsrc[i].res_priv);
+		kfree(top_priv->in_rsrc[i].res_priv);
 		top_priv->in_rsrc[i].res_priv = NULL;
 	}
 
-	CAM_MEM_FREE(sfe_top->top_priv);
+	kfree(sfe_top->top_priv);
 
 free_sfe_top:
-	CAM_MEM_FREE(sfe_top);
+	kfree(sfe_top);
 	*sfe_top_ptr = NULL;
 
 	return rc;

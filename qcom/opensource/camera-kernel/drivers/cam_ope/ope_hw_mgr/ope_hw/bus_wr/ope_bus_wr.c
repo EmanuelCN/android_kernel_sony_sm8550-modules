@@ -27,7 +27,6 @@
 #include "ope_dev_intf.h"
 #include "ope_bus_wr.h"
 #include "cam_cdm_util.h"
-#include "cam_mem_mgr_api.h"
 
 static struct ope_bus_wr *wr_info;
 
@@ -198,7 +197,6 @@ static uint32_t *cam_ope_bus_wr_update(struct ope_hw *ope_hw_info,
 	struct cam_cdm_utils_ops *cdm_ops;
 	size_t avaliable_size;
 	uint32_t size;
-	uint32_t write_len;
 
 	if (ctx_id < 0 || !prepare) {
 		CAM_ERR(CAM_OPE, "Invalid data: %d %x", ctx_id, prepare);
@@ -341,10 +339,7 @@ static uint32_t *cam_ope_bus_wr_update(struct ope_hw *ope_hw_info,
 					avaliable_size, size * 4);
 				return NULL;
 			}
-			write_len = (count + header_size) * sizeof(uint32_t);
-			if (cam_ope_validate_kmd_space(ope_request->ope_kmd_buf.size,
-						prepare->kmd_buf_offset, write_len))
-				return NULL;
+
 			next_buff_addr = cdm_ops->cdm_write_regrandom(
 				kmd_buf, count/2, temp_reg);
 			if (next_buff_addr > kmd_buf)
@@ -686,7 +681,7 @@ static int cam_ope_bus_wr_probe(struct ope_hw *ope_hw_info,
 		CAM_ERR(CAM_OPE, "Invalid ope_hw_info");
 		return -EINVAL;
 	}
-	wr_info = CAM_MEM_ZALLOC(sizeof(struct ope_bus_wr), GFP_KERNEL);
+	wr_info = kzalloc(sizeof(struct ope_bus_wr), GFP_KERNEL);
 	if (!wr_info) {
 		CAM_ERR(CAM_OPE, "Out of memory");
 		return -ENOMEM;

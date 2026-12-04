@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/delay.h>
@@ -211,7 +211,7 @@ int cam_vfe_deinit_hw(void *hw_priv, void *deinit_hw_args, uint32_t arg_size)
 	rc = cam_vfe_reset(hw_priv, &reset_core_args, sizeof(uint32_t));
 
 	/* Turn OFF Regulators, Clocks and other SOC resources */
-	CAM_DBG(CAM_ISP, "Disable SOC resource, rc: %d", rc);
+	CAM_DBG(CAM_ISP, "Disable SOC resource");
 	rc = cam_vfe_disable_soc_resources(soc_info);
 	if (rc)
 		CAM_ERR(CAM_ISP, "Disable SOC failed");
@@ -382,6 +382,7 @@ int cam_vfe_start(void *hw_priv, void *start_args, uint32_t arg_size)
 	struct cam_vfe_hw_core_info       *core_info = NULL;
 	struct cam_hw_info                *vfe_hw  = hw_priv;
 	struct cam_isp_resource_node      *isp_res;
+	struct cam_hw_soc_info            *soc_info = NULL;
 	int                                rc = 0;
 
 	if (!hw_priv || !start_args ||
@@ -390,6 +391,7 @@ int cam_vfe_start(void *hw_priv, void *start_args, uint32_t arg_size)
 		return -EINVAL;
 	}
 
+	soc_info = &vfe_hw->soc_info;
 	core_info = (struct cam_vfe_hw_core_info *)vfe_hw->core_info;
 	isp_res = (struct cam_isp_resource_node  *)start_args;
 	core_info->tasklet_info = isp_res->tasklet_info;
@@ -486,6 +488,7 @@ int cam_vfe_process_cmd(void *hw_priv, uint32_t cmd_type,
 	struct cam_hw_info                *vfe_hw = hw_priv;
 	struct cam_hw_soc_info            *soc_info = NULL;
 	struct cam_vfe_hw_core_info       *core_info = NULL;
+	struct cam_vfe_hw_info            *hw_info = NULL;
 	int rc = 0;
 
 	if (!hw_priv) {
@@ -495,6 +498,7 @@ int cam_vfe_process_cmd(void *hw_priv, uint32_t cmd_type,
 
 	soc_info = &vfe_hw->soc_info;
 	core_info = (struct cam_vfe_hw_core_info *)vfe_hw->core_info;
+	hw_info = core_info->vfe_hw_info;
 
 	switch (cmd_type) {
 	case CAM_ISP_HW_CMD_GET_CHANGE_BASE:
@@ -515,9 +519,6 @@ int cam_vfe_process_cmd(void *hw_priv, uint32_t cmd_type,
 	case CAM_ISP_HW_CMD_APPLY_CLK_BW_UPDATE:
 	case CAM_ISP_HW_CMD_INIT_CONFIG_UPDATE:
 	case CAM_ISP_HW_CMD_RDI_LCR_CFG:
-	case CAM_ISP_HW_CMD_GET_SET_PRIM_SOF_TS_ADDR:
-	case CAM_ISP_HW_CMD_FCG_CONFIG:
-	case CAM_ISP_HW_CMD_SOF_IRQ_DEBUG:
 		rc = core_info->vfe_top->hw_ops.process_cmd(
 			core_info->vfe_top->top_priv, cmd_type, cmd_args,
 			arg_size);
@@ -530,20 +531,13 @@ int cam_vfe_process_cmd(void *hw_priv, uint32_t cmd_type,
 	case CAM_ISP_HW_CMD_UBWC_UPDATE_V2:
 	case CAM_ISP_HW_CMD_WM_CONFIG_UPDATE:
 	case CAM_ISP_HW_CMD_GET_WM_SECURE_MODE:
-	case CAM_ISP_HW_CMD_GET_LAST_CONSUMED_ADDR:
 	case CAM_ISP_HW_CMD_UNMASK_BUS_WR_IRQ:
 	case CAM_ISP_HW_CMD_DUMP_BUS_INFO:
 	case CAM_ISP_HW_CMD_GET_RES_FOR_MID:
 	case CAM_ISP_HW_CMD_WM_BW_LIMIT_CONFIG:
-	case CAM_ISP_HW_IFE_BUS_MINI_DUMP:
+	case CAM_ISP_HW_BUS_MINI_DUMP:
 	case CAM_ISP_HW_CMD_BUF_UPDATE:
 	case CAM_ISP_HW_USER_DUMP:
-	case CAM_ISP_HW_CMD_MC_CTXT_SEL:
-	case CAM_ISP_HW_CMD_IRQ_INJECTION:
-	case CAM_ISP_HW_CMD_DUMP_IRQ_DESCRIPTION:
-	case CAM_ISP_HW_CMD_UBWC_UPDATE_V3:
-	case CAM_ISP_HW_CMD_WM_CONFIG_UPDATE_V2:
-	case CAM_ISP_HW_CMD_READ_RST_PERF_CNTRS:
 		rc = core_info->vfe_bus->hw_ops.process_cmd(
 			core_info->vfe_bus->bus_priv, cmd_type, cmd_args,
 			arg_size);
@@ -598,7 +592,7 @@ int cam_vfe_test_irq_line(void *hw_priv)
 {
 	struct cam_hw_info *vfe_hw = hw_priv;
 	void *vfe_irq_ctrl;
-	int rc = 0, local_ret;
+	int rc;
 
 	if (!hw_priv) {
 		CAM_ERR(CAM_ISP, "invalid argument");
@@ -606,24 +600,19 @@ int cam_vfe_test_irq_line(void *hw_priv)
 	}
 
 	vfe_irq_ctrl = ((struct cam_vfe_hw_core_info *)vfe_hw->core_info)->vfe_irq_controller;
-	local_ret = cam_vfe_init_hw(vfe_hw, NULL, 0);
-	if (local_ret) {
+	rc = cam_vfe_init_hw(vfe_hw, NULL, 0);
+	if (rc) {
 		CAM_ERR(CAM_ISP, "VFE:%d failed to init hw", vfe_hw->soc_info.index);
-		return local_ret;
+		return rc;
 	}
 
-	local_ret = cam_irq_controller_test_irq_line(vfe_irq_ctrl, "VFE:%d",
-		vfe_hw->soc_info.index);
-	if (local_ret) {
+	rc = cam_irq_controller_test_irq_line(vfe_irq_ctrl, "VFE:%d", vfe_hw->soc_info.index);
+	if (rc)
 		CAM_ERR(CAM_ISP, "VFE:%d IRQ line test failed", vfe_hw->soc_info.index);
-		rc = local_ret;
-	}
 
-	local_ret = cam_vfe_deinit_hw(vfe_hw, NULL, 0);
-	if (local_ret) {
+	rc = cam_vfe_deinit_hw(vfe_hw, NULL, 0);
+	if (rc)
 		CAM_ERR(CAM_ISP, "VFE:%d failed to deinit hw", vfe_hw->soc_info.index);
-		return local_ret;
-	}
 
 	return rc;
 }

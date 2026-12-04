@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include "cam_ois_dev.h"
@@ -11,7 +11,6 @@
 #include "cam_debug_util.h"
 #include "camera_main.h"
 #include "cam_compat.h"
-#include "cam_mem_mgr_api.h"
 
 static struct cam_i3c_ois_data {
 	struct cam_ois_ctrl_t                       *o_ctrl;
@@ -170,7 +169,7 @@ static int cam_ois_init_subdev_param(struct cam_ois_ctrl_t *o_ctrl)
 
 	o_ctrl->v4l2_dev_str.internal_ops = &cam_ois_internal_ops;
 	o_ctrl->v4l2_dev_str.ops = &cam_ois_subdev_ops;
-	strscpy(o_ctrl->device_name, CAM_OIS_NAME,
+	strlcpy(o_ctrl->device_name, CAM_OIS_NAME,
 		sizeof(o_ctrl->device_name));
 	o_ctrl->v4l2_dev_str.name = o_ctrl->device_name;
 	o_ctrl->v4l2_dev_str.sd_flags =
@@ -193,12 +192,7 @@ static int cam_ois_i2c_component_bind(struct device *dev,
 	struct i2c_client           *client = NULL;
 	struct cam_ois_ctrl_t       *o_ctrl = NULL;
 	struct cam_ois_soc_private  *soc_private = NULL;
-	struct timespec64            ts_start, ts_end;
-	long                         microsec = 0;
-	struct device_node          *np = NULL;
-	const char                  *drv_name;
 
-	CAM_GET_TIMESTAMP(ts_start);
 	client = container_of(dev, struct i2c_client, dev);
 	if (client == NULL) {
 		CAM_ERR(CAM_OIS, "Invalid Args client: %pK",
@@ -206,18 +200,11 @@ static int cam_ois_i2c_component_bind(struct device *dev,
 		return -EINVAL;
 	}
 
-	o_ctrl = CAM_MEM_ZALLOC(sizeof(*o_ctrl), GFP_KERNEL);
+	o_ctrl = kzalloc(sizeof(*o_ctrl), GFP_KERNEL);
 	if (!o_ctrl) {
-		CAM_ERR(CAM_OIS, "CAM_MEM_ZALLOC failed");
+		CAM_ERR(CAM_OIS, "kzalloc failed");
 		rc = -ENOMEM;
 		goto probe_failure;
-	}
-
-	o_ctrl->io_master_info.qup_client = CAM_MEM_ZALLOC(sizeof(
-		struct cam_sensor_qup_client), GFP_KERNEL);
-	if (!(o_ctrl->io_master_info.qup_client)) {
-		rc = -ENOMEM;
-		goto octrl_free;
 	}
 
 	i2c_set_clientdata(client, o_ctrl);
@@ -226,16 +213,13 @@ static int cam_ois_i2c_component_bind(struct device *dev,
 	o_ctrl->soc_info.dev_name = client->name;
 	o_ctrl->ois_device_type = MSM_CAMERA_I2C_DEVICE;
 	o_ctrl->io_master_info.master_type = I2C_MASTER;
-	o_ctrl->io_master_info.qup_client->i2c_client = client;
+	o_ctrl->io_master_info.client = client;
 
-	np = of_node_get(client->dev.of_node);
-	drv_name = of_node_full_name(np);
-
-	soc_private = CAM_MEM_ZALLOC(sizeof(struct cam_ois_soc_private),
+	soc_private = kzalloc(sizeof(struct cam_ois_soc_private),
 		GFP_KERNEL);
 	if (!soc_private) {
 		rc = -ENOMEM;
-		goto free_qup;
+		goto octrl_free;
 	}
 
 	o_ctrl->soc_info.soc_private = soc_private;
@@ -249,23 +233,14 @@ static int cam_ois_i2c_component_bind(struct device *dev,
 	if (rc)
 		goto soc_free;
 
-	cam_sensor_module_add_i2c_device((void *) o_ctrl, CAM_SENSOR_OIS);
-
-	mutex_init(&(o_ctrl->ois_mutex));
 	o_ctrl->cam_ois_state = CAM_OIS_INIT;
-	CAM_GET_TIMESTAMP(ts_end);
-	CAM_GET_TIMESTAMP_DIFF_IN_MICRO(ts_start, ts_end, microsec);
-	cam_record_bind_latency(drv_name, microsec);
-	of_node_put(np);
 
 	return rc;
 
 soc_free:
-	CAM_MEM_FREE(soc_private);
-free_qup:
-	CAM_MEM_FREE(o_ctrl->io_master_info.qup_client);
+	kfree(soc_private);
 octrl_free:
-	CAM_MEM_FREE(o_ctrl);
+	kfree(o_ctrl);
 probe_failure:
 	return rc;
 }
@@ -277,6 +252,8 @@ static void cam_ois_i2c_component_unbind(struct device *dev,
 	struct i2c_client              *client = NULL;
 	struct cam_ois_ctrl_t          *o_ctrl = NULL;
 	struct cam_hw_soc_info         *soc_info;
+	struct cam_ois_soc_private     *soc_private;
+	struct cam_sensor_power_ctrl_t *power_info;
 
 	client = container_of(dev, struct i2c_client, dev);
 	if (!client) {
@@ -294,24 +271,21 @@ static void cam_ois_i2c_component_unbind(struct device *dev,
 	CAM_INFO(CAM_OIS, "i2c driver remove invoked");
 	soc_info = &o_ctrl->soc_info;
 
-	for (i = 0; i < soc_info->num_clk; i++) {
-		if (!soc_info->clk[i]) {
-			CAM_DBG(CAM_OIS, "%s handle is NULL skip put",
-				soc_info->clk_name[i]);
-			continue;
-		}
+	for (i = 0; i < soc_info->num_clk; i++)
 		devm_clk_put(soc_info->dev, soc_info->clk[i]);
-	}
 
 	mutex_lock(&(o_ctrl->ois_mutex));
 	cam_ois_shutdown(o_ctrl);
 	mutex_unlock(&(o_ctrl->ois_mutex));
 	cam_unregister_subdev(&(o_ctrl->v4l2_dev_str));
 
-	CAM_MEM_FREE(o_ctrl->soc_info.soc_private);
+	soc_private =
+		(struct cam_ois_soc_private *)soc_info->soc_private;
+	power_info = &soc_private->power_info;
+
+	kfree(o_ctrl->soc_info.soc_private);
 	v4l2_set_subdevdata(&o_ctrl->v4l2_dev_str.sd, NULL);
-	CAM_MEM_FREE(o_ctrl->io_master_info.qup_client);
-	CAM_MEM_FREE(o_ctrl);
+	kfree(o_ctrl);
 }
 
 const static struct component_ops cam_ois_i2c_component_ops = {
@@ -319,31 +293,6 @@ const static struct component_ops cam_ois_i2c_component_ops = {
 	.unbind = cam_ois_i2c_component_unbind,
 };
 
-#if KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE
-static int cam_ois_i2c_driver_probe(struct i2c_client *client)
-{
-	int rc = 0;
-
-	if (client == NULL) {
-		CAM_ERR(CAM_OIS, "Invalid Args client: %pK",
-			client);
-		return -EINVAL;
-	}
-
-	if (!i2c_check_functionality(client->adapter, I2C_FUNC_I2C)) {
-		CAM_ERR(CAM_OIS, "%s :: i2c_check_functionality failed",
-			client->name);
-		return -EFAULT;
-	}
-
-	CAM_DBG(CAM_OIS, "Adding sensor ois component");
-	rc = component_add(&client->dev, &cam_ois_i2c_component_ops);
-	if (rc)
-		CAM_ERR(CAM_OIS, "failed to add component rc: %d", rc);
-
-	return rc;
-}
-#else
 static int cam_ois_i2c_driver_probe(struct i2c_client *client,
 	const struct i2c_device_id *id)
 {
@@ -368,21 +317,13 @@ static int cam_ois_i2c_driver_probe(struct i2c_client *client,
 
 	return rc;
 }
-#endif
 
-#if KERNEL_VERSION(6, 1, 0) <= LINUX_VERSION_CODE
-void cam_ois_i2c_driver_remove(struct i2c_client *client)
-{
-	component_del(&client->dev, &cam_ois_i2c_component_ops);
-}
-#else
 static int cam_ois_i2c_driver_remove(struct i2c_client *client)
 {
 	component_del(&client->dev, &cam_ois_i2c_component_ops);
 
 	return 0;
 }
-#endif
 
 static int cam_ois_component_bind(struct device *dev,
 	struct device *master_dev, void *data)
@@ -391,16 +332,13 @@ static int cam_ois_component_bind(struct device *dev,
 	struct cam_ois_ctrl_t          *o_ctrl = NULL;
 	struct cam_ois_soc_private     *soc_private = NULL;
 	bool                            i3c_i2c_target;
-	struct platform_device         *pdev = to_platform_device(dev);
-	struct timespec64               ts_start, ts_end;
-	long                            microsec = 0;
+	struct platform_device *pdev = to_platform_device(dev);
 
-	CAM_GET_TIMESTAMP(ts_start);
 	i3c_i2c_target = of_property_read_bool(pdev->dev.of_node, "i3c-i2c-target");
 	if (i3c_i2c_target)
 		return 0;
 
-	o_ctrl = CAM_MEM_ZALLOC(sizeof(struct cam_ois_ctrl_t), GFP_KERNEL);
+	o_ctrl = kzalloc(sizeof(struct cam_ois_ctrl_t), GFP_KERNEL);
 	if (!o_ctrl)
 		return -ENOMEM;
 
@@ -412,12 +350,12 @@ static int cam_ois_component_bind(struct device *dev,
 	o_ctrl->ois_device_type = MSM_CAMERA_PLATFORM_DEVICE;
 
 	o_ctrl->io_master_info.master_type = CCI_MASTER;
-	o_ctrl->io_master_info.cci_client = CAM_MEM_ZALLOC(
+	o_ctrl->io_master_info.cci_client = kzalloc(
 		sizeof(struct cam_sensor_cci_client), GFP_KERNEL);
 	if (!o_ctrl->io_master_info.cci_client)
 		goto free_o_ctrl;
 
-	soc_private = CAM_MEM_ZALLOC(sizeof(struct cam_ois_soc_private),
+	soc_private = kzalloc(sizeof(struct cam_ois_soc_private),
 		GFP_KERNEL);
 	if (!soc_private) {
 		rc = -ENOMEM;
@@ -425,6 +363,12 @@ static int cam_ois_component_bind(struct device *dev,
 	}
 	o_ctrl->soc_info.soc_private = soc_private;
 	soc_private->power_info.dev  = &pdev->dev;
+
+	INIT_LIST_HEAD(&(o_ctrl->i2c_init_data.list_head));
+	INIT_LIST_HEAD(&(o_ctrl->i2c_calib_data.list_head));
+	INIT_LIST_HEAD(&(o_ctrl->i2c_fwinit_data.list_head));
+	INIT_LIST_HEAD(&(o_ctrl->i2c_mode_data.list_head));
+	INIT_LIST_HEAD(&(o_ctrl->i2c_time_data.list_head));
 	mutex_init(&(o_ctrl->ois_mutex));
 	rc = cam_ois_driver_soc_init(o_ctrl);
 	if (rc) {
@@ -443,27 +387,22 @@ static int cam_ois_component_bind(struct device *dev,
 	}
 	o_ctrl->bridge_intf.device_hdl = -1;
 
-	cam_sensor_module_add_i2c_device((void *) o_ctrl, CAM_SENSOR_OIS);
-
 	platform_set_drvdata(pdev, o_ctrl);
 	o_ctrl->cam_ois_state = CAM_OIS_INIT;
 
 	g_i3c_ois_data[o_ctrl->soc_info.index].o_ctrl = o_ctrl;
 	init_completion(&g_i3c_ois_data[o_ctrl->soc_info.index].probe_complete);
-	CAM_GET_TIMESTAMP(ts_end);
-	CAM_GET_TIMESTAMP_DIFF_IN_MICRO(ts_start, ts_end, microsec);
-	cam_record_bind_latency(pdev->name, microsec);
 
 	CAM_DBG(CAM_OIS, "Component bound successfully");
 	return rc;
 unreg_subdev:
 	cam_unregister_subdev(&(o_ctrl->v4l2_dev_str));
 free_soc:
-	CAM_MEM_FREE(soc_private);
+	kfree(soc_private);
 free_cci_client:
-	CAM_MEM_FREE(o_ctrl->io_master_info.cci_client);
+	kfree(o_ctrl->io_master_info.cci_client);
 free_o_ctrl:
-	CAM_MEM_FREE(o_ctrl);
+	kfree(o_ctrl);
 	return rc;
 }
 
@@ -472,6 +411,8 @@ static void cam_ois_component_unbind(struct device *dev,
 {
 	int                             i;
 	struct cam_ois_ctrl_t          *o_ctrl;
+	struct cam_ois_soc_private     *soc_private;
+	struct cam_sensor_power_ctrl_t *power_info;
 	struct cam_hw_soc_info         *soc_info;
 	bool                            i3c_i2c_target;
 	struct platform_device *pdev = to_platform_device(dev);
@@ -488,25 +429,23 @@ static void cam_ois_component_unbind(struct device *dev,
 
 	CAM_INFO(CAM_OIS, "platform driver remove invoked");
 	soc_info = &o_ctrl->soc_info;
-	for (i = 0; i < soc_info->num_clk; i++) {
-		if (!soc_info->clk[i]) {
-			CAM_DBG(CAM_OIS, "%s handle is NULL skip put",
-				soc_info->clk_name[i]);
-			continue;
-		}
+	for (i = 0; i < soc_info->num_clk; i++)
 		devm_clk_put(soc_info->dev, soc_info->clk[i]);
-	}
 
 	mutex_lock(&(o_ctrl->ois_mutex));
 	cam_ois_shutdown(o_ctrl);
 	mutex_unlock(&(o_ctrl->ois_mutex));
 	cam_unregister_subdev(&(o_ctrl->v4l2_dev_str));
 
-	CAM_MEM_FREE(o_ctrl->soc_info.soc_private);
-	CAM_MEM_FREE(o_ctrl->io_master_info.cci_client);
+	soc_private =
+		(struct cam_ois_soc_private *)o_ctrl->soc_info.soc_private;
+	power_info = &soc_private->power_info;
+
+	kfree(o_ctrl->soc_info.soc_private);
+	kfree(o_ctrl->io_master_info.cci_client);
 	platform_set_drvdata(pdev, NULL);
 	v4l2_set_subdevdata(&o_ctrl->v4l2_dev_str.sd, NULL);
-	CAM_MEM_FREE(o_ctrl);
+	kfree(o_ctrl);
 }
 
 const static struct component_ops cam_ois_component_ops = {
@@ -607,104 +546,14 @@ static int cam_ois_i3c_driver_probe(struct i3c_device *client)
 			dev_name(dev));
 		return -EINVAL;
 	}
-	cam_sensor_utils_parse_pm_ctrl_flag(dev->of_node, &(o_ctrl->io_master_info));
 
-	CAM_INFO(CAM_SENSOR,
-		"master: %d (1-CCI, 2-I2C, 3-SPI, 4-I3C) pm_ctrl_client_enable: %d",
-		o_ctrl->io_master_info.master_type,
-		o_ctrl->io_master_info.qup_client->pm_ctrl_client_enable);
-
-	o_ctrl->io_master_info.qup_client->i3c_client = client;
-	o_ctrl->io_master_info.qup_client->i3c_wait_for_hotjoin = false;
+	o_ctrl->io_master_info.i3c_client = client;
 
 	complete_all(&g_i3c_ois_data[index].probe_complete);
 
 	CAM_DBG(CAM_OIS, "I3C Probe Finished for %s", dev_name(dev));
 	return rc;
 }
-
-#if (KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE)
-static void cam_i3c_driver_remove(struct i3c_device *client)
-{
-	int32_t                        rc = 0;
-	uint32_t                       index;
-	struct cam_ois_ctrl_t          *o_ctrl = NULL;
-	struct device                  *dev;
-
-	if (!client) {
-		CAM_ERR(CAM_SENSOR, "I3C Driver Remove: Invalid input args");
-		return;
-	}
-
-	dev = &client->dev;
-
-	CAM_DBG(CAM_SENSOR, "driver remove for I3C Slave %s", dev_name(dev));
-
-	rc = of_property_read_u32(dev->of_node, "cell-index", &index);
-	if (rc) {
-		CAM_ERR(CAM_UTIL, "device %s failed to read cell-index", dev_name(dev));
-		return;
-	}
-
-	if (index >= MAX_CAMERAS) {
-		CAM_ERR(CAM_SENSOR, "Invalid Cell-Index: %u for %s", index, dev_name(dev));
-		return;
-	}
-
-	o_ctrl = g_i3c_ois_data[index].o_ctrl;
-	if (!o_ctrl) {
-		CAM_ERR(CAM_SENSOR, "S_ctrl is null. I3C Probe before platfom driver probe for %s",
-			dev_name(dev));
-		return;
-	}
-
-	CAM_DBG(CAM_SENSOR, "I3C remove invoked for %s",
-		(client ? dev_name(&client->dev) : "none"));
-	CAM_MEM_FREE(o_ctrl->io_master_info.qup_client);
-	o_ctrl->io_master_info.qup_client = NULL;
-}
-#else
-static int cam_i3c_driver_remove(struct i3c_device *client)
-{
-	int32_t                        rc = 0;
-	uint32_t                       index;
-	struct cam_ois_ctrl_t          *o_ctrl = NULL;
-	struct device                  *dev;
-
-	if (!client) {
-		CAM_ERR(CAM_SENSOR, "I3C Driver Remove: Invalid input args");
-		return -EINVAL;
-	}
-
-	dev = &client->dev;
-
-	CAM_DBG(CAM_SENSOR, "driver remove for I3C Slave %s", dev_name(dev));
-
-	rc = of_property_read_u32(dev->of_node, "cell-index", &index);
-	if (rc) {
-		CAM_ERR(CAM_UTIL, "device %s failed to read cell-index", dev_name(dev));
-		return -EINVAL;
-	}
-
-	if (index >= MAX_CAMERAS) {
-		CAM_ERR(CAM_SENSOR, "Invalid Cell-Index: %u for %s", index, dev_name(dev));
-		return -EINVAL;
-	}
-
-	o_ctrl = g_i3c_ois_data[index].o_ctrl;
-	if (!o_ctrl) {
-		CAM_ERR(CAM_SENSOR, "S_ctrl is null. I3C Probe before platfom driver probe for %s",
-			dev_name(dev));
-		return -EINVAL;
-	}
-
-	CAM_DBG(CAM_SENSOR, "I3C remove invoked for %s",
-		(client ? dev_name(&client->dev) : "none"));
-	CAM_MEM_FREE(o_ctrl->io_master_info.qup_client);
-	o_ctrl->io_master_info.qup_client = NULL;
-	return 0;
-}
-#endif
 
 static struct i3c_driver cam_ois_i3c_driver = {
 	.id_table = ois_i3c_id,

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_CSIPHY_DEV_H_
@@ -38,25 +38,21 @@
 #define MAX_DATA_RATES              25
 #define MAX_DATA_RATE_REGS          30
 
-#define CAMX_CSIPHY_DEV_NAME        "cam-csiphy-driver"
-#define CAM_CSIPHY_RX_CLK_SRC       "cphy_rx_clk_src"
-#define CAM_CSIPHY_TIMER_CLK_SRC    "phytimer_clk_src"
+#define CAMX_CSIPHY_DEV_NAME "cam-csiphy-driver"
+#define CAM_CSIPHY_RX_CLK_SRC "cphy_rx_src_clk"
 
-#define CSIPHY_DEFAULT_PARAMS            BIT(0)
-#define CSIPHY_LANE_ENABLE               BIT(1)
-#define CSIPHY_SETTLE_CNT_LOWER_BYTE     BIT(2)
-#define CSIPHY_SETTLE_CNT_HIGHER_BYTE    BIT(3)
-#define CSIPHY_2PH_REGS                  BIT(4)
-#define CSIPHY_3PH_REGS                  BIT(5)
-#define CSIPHY_SKEW_CAL                  BIT(6)
-#define CSIPHY_2PH_COMBO_REGS            BIT(7)
-#define CSIPHY_3PH_COMBO_REGS            BIT(8)
-#define CSIPHY_2PH_3PH_COMBO_REGS        BIT(9)
-#define CSIPHY_AUXILIARY_SETTING         BIT(10)
-#define CSIPHY_CDR_LN_SETTINGS           BIT(11)
-#define CSIPHY_SHORT_CHANNEL_PARAMS      BIT(12)
-#define CSIPHY_STANDARD_CHANNEL_PARAMS   BIT(13)
-#define CSIPHY_DNP_PARAMS                BIT(14)
+#define CSIPHY_DEFAULT_PARAMS            0
+#define CSIPHY_LANE_ENABLE               1
+#define CSIPHY_SETTLE_CNT_LOWER_BYTE     2
+#define CSIPHY_SETTLE_CNT_HIGHER_BYTE    3
+#define CSIPHY_2PH_REGS                  4
+#define CSIPHY_3PH_REGS                  5
+#define CSIPHY_SKEW_CAL                  6
+#define CSIPHY_2PH_COMBO_REGS            7
+#define CSIPHY_3PH_COMBO_REGS            8
+#define CSIPHY_2PH_3PH_COMBO_REGS        9
+#define CSIPHY_AUXILIARY_SETTING         10
+#define CSIPHY_CDR_LN_SETTINGS           11
 
 #define CSIPHY_MAX_INSTANCES_PER_PHY     3
 
@@ -64,7 +60,6 @@
 #define CAM_CSIPHY_MAX_CPHY_LANES            3
 #define CAM_CSIPHY_MAX_CPHY_DPHY_COMBO_LN    3
 #define CAM_CSIPHY_MAX_DATARATE_VARIANTS     3
-#define CSIPHY_QMARGIN_CMN_STATUS_REG_COUNT  11
 
 #define DPHY_LANE_0    BIT(0)
 #define CPHY_LANE_0    BIT(1)
@@ -80,8 +75,8 @@
 #define LANE_1_SEL                   BIT(1)
 #define LANE_2_SEL                   BIT(2)
 #define LANE_3_SEL                   BIT(3)
-#define CPHY_LANE_SELECTION_SHIFT    16
-#define DPHY_LANE_SELECTION_SHIFT    24
+#define CPHY_LANE_SELECTION_SHIFT    8
+#define DPHY_LANE_SELECTION_SHIFT    16
 #define MAX_SUPPORTED_PHY_IDX        7
 
 /* PRBS Pattern Macros */
@@ -93,11 +88,6 @@ enum cam_csiphy_state {
 	CAM_CSIPHY_INIT,
 	CAM_CSIPHY_ACQUIRE,
 	CAM_CSIPHY_START,
-};
-
-enum cam_csiphy_datarate_channel {
-	CAM_CSIPHY_DATARATE_SHORT_CHANNEL,
-	CAM_CSIPHY_DATARATE_STANDARD_CHANNEL,
 };
 
 /**
@@ -134,6 +124,28 @@ struct cam_csiphy_secure_info {
 };
 
 /**
+ * struct cam_csiphy_tz_secure_info
+ *
+ * This is the struct containing all the necessary values
+ * for scm programming of domain id
+ *
+ * @phy_lane_sel_mask: This value to be filled completely by csiphy
+ * @csid_hw_idx_mask:  Bit position denoting CSID(s) in use for secure
+ *                     session
+ * @cdm_hw_idx_mask:   Bit position denoting CDM in use for secure
+ *                     session
+ * @vc_mask:           VC mask (unused in mobile case)
+ * @protect:           To protect or reset previously protected lanes
+ */
+struct cam_csiphy_tz_secure_info {
+	uint64_t phy_lane_sel_mask;
+	uint32_t csid_hw_idx_mask;
+	uint32_t cdm_hw_idx_mask;
+	uint64_t vc_mask;
+	bool     protect;
+};
+
+/**
  * struct cam_csiphy_aon_sel_params_t
  * @aon_cam_sel_offset : AON Cam Select Register offset in cpas top
  * @cam_sel_mask       : Camera select mask.
@@ -149,7 +161,6 @@ struct cam_csiphy_aon_sel_params_t {
  * struct cam_cphy_dphy_status_reg_params_t
  * @csiphy_3ph_status0_offset              : CSIPhy 3ph status addr
  * @csiphy_2ph_status0_offset              : CSIPhy 2ph status addr
- * @refgen_offset                          : Refgen offset
  * @cphy_lane_status                       : CPHY Lane status6 register offsets for each lane
  * @csiphy_3ph_status_size                 : CSIPhy 3ph status registers size
  * @csiphy_2ph_status_size                 : CSIPhy 2ph status registers size
@@ -157,7 +168,6 @@ struct cam_csiphy_aon_sel_params_t {
 struct cam_cphy_dphy_status_reg_params_t {
 	uint32_t csiphy_3ph_status0_offset;
 	uint32_t csiphy_2ph_status0_offset;
-	uint32_t refgen_status_offset;
 	uint32_t cphy_lane_status[CAM_CSIPHY_MAX_CPHY_LANES];
 	uint16_t csiphy_3ph_status_size;
 	uint16_t csiphy_2ph_status_size;
@@ -239,7 +249,7 @@ struct csiphy_device;
 struct data_rate_reg_info_t {
 	uint64_t bandwidth;
 	ssize_t  data_rate_reg_array_size;
-	struct csiphy_reg_t *data_rate_reg_array[MAX_CSIPHY][CAM_CSIPHY_MAX_DATARATE_VARIANTS];
+	struct csiphy_reg_t *data_rate_reg_array[CAM_CSIPHY_MAX_DATARATE_VARIANTS];
 };
 
 /**
@@ -248,10 +258,14 @@ struct data_rate_reg_info_t {
  *                           present in the data rate settings array
  * @data_rate_settings    : Array of regsettings which are specific to
  *                           data rate
+ * @min_supported_datarate: Minimum Supported Data Rate on PHY
+ * @max_supported_datarate: Maximum Supported Data Rate on PHY
  */
 struct data_rate_settings_t {
 	ssize_t num_data_rate_settings;
 	struct data_rate_reg_info_t *data_rate_settings;
+	uint64_t min_supported_datarate;
+	uint64_t max_supported_datarate;
 };
 
 struct bist_reg_settings_t {
@@ -319,18 +333,11 @@ struct csiphy_ctrl_t {
  * @csiphy_3phase              :  To identify DPHY or CPHY
  * @mipi_flags                 :  MIPI phy flags
  * @csiphy_cpas_cp_reg_mask    :  CP reg mask for phy instance
- * @csiphy_phy_lane_sel_mask   :  Generic format for CP information for PHY and lane
  * @hdl_data                   :  CSIPHY handle table
  * @secure_info                :  All domain-id security related information packed in proper
- *                                format for mink call
+ *                                format for scm call
  * @secure_info_updated        :  If all information in the secure_info struct above
  *                                is passed and formatted properly from CSID driver
- * @conn_csid_idx              :  Connected CSID core idx (Primary csid in case of dual ife)
- * @use_hw_client_voting       :  Whether to use hw client voting for clk on chipsets with cesta
- * @is_drv_config_en           :  If drv is configured in CSID
- * @channel_type               :  Channel type for different channel settings
- * @t3_prepare                 :  T3-Prepare in ns
- * @t3_preamble                :  T3-Preamble in ns
  */
 struct cam_csiphy_param {
 	uint16_t                         lane_assign;
@@ -342,16 +349,9 @@ struct cam_csiphy_param {
 	int                              csiphy_3phase;
 	uint16_t                         mipi_flags;
 	uint64_t                         csiphy_cpas_cp_reg_mask;
-	uint64_t                         csiphy_phy_lane_sel_mask;
 	struct csiphy_hdl_tbl            hdl_data;
-	struct cam_csiphy_secure_info    secure_info;
+	struct cam_csiphy_tz_secure_info secure_info;
 	bool                             secure_info_updated;
-	int32_t                          conn_csid_idx;
-	bool                             use_hw_client_voting;
-	bool                             is_drv_config_en;
-	uint32_t                         channel_type;
-	uint32_t                         t3_prepare;
-	uint32_t                         t3_preamble;
 };
 
 struct csiphy_work_queue {
@@ -365,52 +365,29 @@ struct csiphy_work_queue {
  *
  * @cdr_tolerance       : cdr tolerance
  * @tolerance_op_type   : if tolerance needs to be added/subtracted
+ * @cdr_config_ptr      : Ptr to the cmd buffer, in which
+ *                        configured CDR values will be
  *                        published
  * @cdr_sweep_enabled   : cdr sweep enabled
  */
 struct cam_csiphy_dev_cdr_sweep_params {
 	uint32_t  cdr_tolerance;
 	uint32_t  tolerance_op_type;
+	uint32_t *cdr_config_ptr;
 	bool      cdr_sweep_enabled;
 };
 
 /**
- * struct csiphy_qmargin_csid_output
+ * struct cam_csiphy_dev_aux_setting_params
  *
- * @csi2_rx_status       : RX status register value of CSID PHY is
- *                         connected to
- * @csi2_total_crc_err   : Total CRC errors seen by CSID while
- *                         streaming
- * @csi2_total_pkts_rcvd : Total packets received by CSID while
- *                         streaming
- * @csi2_err_seen        : If CSID receiver encountered error(s)
- *                         while streaming
- * @epd_enabled          : If EPD was enabled for stream
+ * @aux_config_ptr      : Ptr to the cmd buffer, in which
+ *                        auxiliary settings that are enabled for different
+ *                        data rates will be published
+ * @aux_mem_update_en   : Set if aux mem buffer provided
  */
-struct csiphy_qmargin_csid_output {
-	uint32_t csi2_rx_status;
-	uint32_t csi2_total_crc_err;
-	uint32_t csi2_total_pkts_rcvd;
-	bool csi2_err_seen;
-	bool epd_enabled;
-};
-
-/**
- * struct csiphy_qmargin_sweep_data
- *
- * @qmargin_csid_output         : Set of CSID register values sent over
- *                                by CSID through cam_subdev_notify_message
- * @cdr_regs                    : Default CDR values needed by Qmargin
- * @csiphy_qmargin_output_regs  : Register values needed by Qmargin to
- *                                determine sweep results
- * @bw                          : BW at which PHY is streaming at
- */
-struct csiphy_qmargin_sweep_data {
-	struct csiphy_qmargin_csid_output qmargin_csid_output;
-	struct csiphy_reg_t cdr_regs[CAM_CSIPHY_MAX_CPHY_LANES];
-	unsigned int csiphy_qmargin_output_regs[
-		CSIPHY_QMARGIN_CMN_STATUS_REG_COUNT];
-	uint64_t bw;
+struct cam_csiphy_dev_aux_setting_params {
+	uint32_t *aux_config_ptr;
+	bool      aux_mem_update_en;
 };
 
 /**
@@ -421,27 +398,28 @@ struct csiphy_qmargin_sweep_data {
  * @clk_lane                   : Clock lane
  * @acquire_count              : Acquire device count
  * @start_dev_count            : Start count
+ * @csiphy_max_clk             : Max timer clock rate
  * @cpas_handle                : CPAS handle
  * @session_max_device_support : Max number of devices supported in a session
  * @combo_mode                 : Info regarding combo_mode is enable / disable
  * @cphy_dphy_combo_mode       : Info regarding 2ph/3ph combo modes
- * @rx_clk_src_idx             : Phy rx clk index
- * @timer_clk_src_idx          : Phy timer clk index
+ * @rx_clk_src_idx             : Phy src clk index
  * @is_divisor_32_comp         : 32 bit hw compatibility
  * @curr_data_rate_idx         : Index of the datarate array which is being used currently by phy
  * @csiphy_state               : CSIPhy state
  * @ctrl_reg                   : CSIPhy control registers
+ * @csiphy_3p_clk_info         : 3Phase clock information
+ * @csiphy_3p_clk              : 3Phase clocks structure
  * @ref_count                  : Reference count
  * @v4l2_dev_str               : V4L2 related data
  * @csiphy_info                : Sensor specific csiphy info
  * @soc_info                   : SOC information
  * @current_data_rate          : Data rate in mbps
- * @curr_clk_vote_level        : Currently applied clock vote level
  * @csiphy_cpas_cp_reg_mask    : Secure csiphy lane mask
  * @ops                        : KMD operations
  * @crm_cb                     : Callback API pointers
  * @cdr_params                 : CDR sweep params
- * @qmargin_data               : Qmargin params
+ * @aux_params                 : AUX settings buffer params
  * @prgm_cmn_reg_across_csiphy : Flag to decide if com settings need to be programmed for all PHYs
  * @en_common_status_reg_dump  : Debugfs flag to enable common status register dump
  * @en_lane_status_reg_dump    : Debugfs flag to enable cphy/dphy lane status dump
@@ -457,29 +435,30 @@ struct csiphy_device {
 	uint32_t                                 clk_lane;
 	uint32_t                                 acquire_count;
 	uint32_t                                 start_dev_count;
+	uint32_t                                 csiphy_max_clk;
 	uint32_t                                 cpas_handle;
 	uint8_t                                  session_max_device_support;
 	uint8_t                                  combo_mode;
 	uint8_t                                  cphy_dphy_combo_mode;
 	uint8_t                                  rx_clk_src_idx;
-	uint8_t                                  timer_clk_src_idx;
 	uint8_t                                  is_divisor_32_comp;
 	uint8_t                                  curr_data_rate_idx;
 	enum cam_csiphy_state                    csiphy_state;
 	struct csiphy_ctrl_t                    *ctrl_reg;
+	struct msm_cam_clk_info                  csiphy_3p_clk_info[2];
+	struct clk                              *csiphy_3p_clk[2];
 	int32_t                                  ref_count;
 	struct cam_subdev                        v4l2_dev_str;
 	struct cam_csiphy_param                  csiphy_info[
 					CSIPHY_MAX_INSTANCES_PER_PHY];
 	struct cam_hw_soc_info                   soc_info;
 	uint64_t                                 current_data_rate;
-	enum cam_vote_level                      curr_clk_vote_level;
 	uint64_t                                 csiphy_cpas_cp_reg_mask[
 					CSIPHY_MAX_INSTANCES_PER_PHY];
 	struct cam_req_mgr_kmd_ops               ops;
 	struct cam_req_mgr_crm_cb               *crm_cb;
 	struct cam_csiphy_dev_cdr_sweep_params   cdr_params;
-	struct csiphy_qmargin_sweep_data         qmargin_data;
+	struct cam_csiphy_dev_aux_setting_params aux_params;
 	bool                                     prgm_cmn_reg_across_csiphy;
 	bool                                     en_common_status_reg_dump;
 	bool                                     en_lane_status_reg_dump;

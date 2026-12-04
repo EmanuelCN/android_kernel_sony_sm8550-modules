@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_CONTEXT_H_
@@ -29,7 +29,7 @@ struct cam_context;
 #define CAM_CTX_RES_MAX              20
 
 /* max tag  dump header string length*/
-#define CAM_CTXT_DUMP_TAG_MAX_LEN 128
+#define CAM_CTXT_DUMP_TAG_MAX_LEN 64
 
 /* Number of words to be dumped for context*/
 #define CAM_CTXT_DUMP_NUM_WORDS 10
@@ -66,30 +66,27 @@ enum cam_context_state {
  * @index:                 Index of request in the list
  * @flushed:               Request is flushed
  * @ctx:                   The context to which this request belongs
- * @buf_tracker:           List of buffers we want to keep ref counts on
- *                         used by the HW block for a particular req
  * @pf_data                page fault debug data
  * @packet                 pointer to packet
  *
  */
 struct cam_ctx_request {
-	struct list_head               list;
-	uint32_t                       status;
-	uint64_t                       request_id;
-	void                          *req_priv;
-	struct cam_hw_update_entry    *hw_update_entries;
-	uint32_t                       num_hw_update_entries;
-	struct cam_hw_fence_map_entry *in_map_entries;
-	uint32_t                       num_in_map_entries;
-	struct cam_hw_fence_map_entry *out_map_entries;
-	uint32_t                       num_out_map_entries;
-	atomic_t                       num_in_acked;
-	uint32_t                       num_out_acked;
-	uint32_t                       index;
-	int                            flushed;
-	struct cam_context            *ctx;
-	struct list_head               buf_tracker;
-	struct cam_hw_mgr_pf_request_info  pf_data;
+	struct list_head                  list;
+	uint32_t                          status;
+	uint64_t                          request_id;
+	void                             *req_priv;
+	struct cam_hw_update_entry       *hw_update_entries;
+	uint32_t                          num_hw_update_entries;
+	struct cam_hw_fence_map_entry    *in_map_entries;
+	uint32_t                          num_in_map_entries;
+	struct cam_hw_fence_map_entry    *out_map_entries;
+	uint32_t                          num_out_map_entries;
+	atomic_t                          num_in_acked;
+	uint32_t                          num_out_acked;
+	uint32_t                          index;
+	int                               flushed;
+	struct cam_context               *ctx;
+	struct cam_hw_mgr_pf_request_info pf_data;
 	void                           *packet;
 };
 
@@ -109,7 +106,7 @@ struct cam_ctx_request {
  */
 struct cam_ctx_ioctl_ops {
 	int (*acquire_dev)(struct cam_context *ctx,
-			struct cam_acquire_dev_cmd_unified *cmd);
+			struct cam_acquire_dev_cmd *cmd);
 	int (*release_dev)(struct cam_context *ctx,
 			struct cam_release_dev_cmd *cmd);
 	int (*config_dev)(struct cam_context *ctx,
@@ -183,7 +180,7 @@ struct cam_ctx_ops {
 	cam_ctx_info_dump_cb_func    dumpinfo_ops;
 	cam_ctx_recovery_cb_func     recovery_ops;
 	cam_ctx_mini_dump_cb_func    mini_dump_ops;
-	cam_ctx_err_inject_cb_func   evt_inject_ops;
+	cam_ctx_err_inject_cb_func   err_inject_ops;
 	cam_ctx_message_cb_func      msg_cb_ops;
 };
 
@@ -216,7 +213,7 @@ struct cam_ctx_ops {
  * @ctxt_to_hw_map:        Context to hardware mapping pointer
  * @hw_mgr_ctx_id:         Hw Mgr context id returned from hw mgr
  * @ctx_id_string:         Context id string constructed with dev type,
- *                         ctx id, hw mgr ctx id, hw id
+ *                         ctx id, hw mgr ctx id
  * @refcount:              Context object refcount
  * @node:                  The main node to which this context belongs
  * @sync_mutex:            mutex to sync with sync cb thread
@@ -229,7 +226,7 @@ struct cam_ctx_ops {
  * @out_map_entries:       Out map entry
  * @mini dump cb:          Mini dump cb
  * @img_iommu_hdl:         Image IOMMU handle
- * @cdm_done_ts:           CDM callback done timestamp
+ *
  */
 struct cam_context {
 	char                         dev_name[CAM_CTX_DEV_NAME_MAX_LENGTH];
@@ -275,7 +272,6 @@ struct cam_context {
 	struct cam_hw_fence_map_entry **out_map_entries;
 	cam_ctx_mini_dump_cb_func      mini_dump_cb;
 	int                            img_iommu_hdl;
-	struct timespec64              cdm_done_ts;
 };
 
 /**
@@ -476,7 +472,7 @@ int cam_context_handle_message(struct cam_context *ctx,
  *
  */
 int cam_context_handle_acquire_dev(struct cam_context *ctx,
-		struct cam_acquire_dev_cmd_unified *cmd);
+		struct cam_acquire_dev_cmd *cmd);
 
 /**
  * cam_context_handle_acquire_hw()
@@ -655,16 +651,16 @@ void cam_context_putref(struct cam_context *ctx);
 void cam_context_getref(struct cam_context *ctx);
 
 /**
- * cam_context_add_evt_inject()
+ * cam_context_add_err_inject()
  *
- * @brief:       Add error inject parameters through evt_inject_ops.
+ * @brief:     Add error inject parameters through err_inject_ops.
  *
- * @ctx:         Context for which error is to be injected
+ * @ctx:       Context for which error is to be injected
  *
- * @inject_args: Event injection parameters
+ * @err_param: Error injection parameters
  *
  */
-int cam_context_add_evt_inject(struct cam_context *ctx,
-	void *inject_args);
+int cam_context_add_err_inject(struct cam_context *ctx,
+	void *err_param);
 
 #endif  /* _CAM_CONTEXT_H_ */

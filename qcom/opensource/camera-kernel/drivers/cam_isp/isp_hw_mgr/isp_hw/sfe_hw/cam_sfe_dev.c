@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/slab.h>
@@ -17,12 +17,9 @@
 #include "cam_sfe880.h"
 #include "cam_debug_util.h"
 #include "camera_main.h"
-#include "cam_vmrm_interface.h"
-#include "cam_mem_mgr_api.h"
-#include "cam_req_mgr_dev.h"
 
 static struct cam_isp_hw_intf_data cam_sfe_hw_list[CAM_SFE_HW_NUM_MAX];
-static uint32_t g_num_sfe_hws;
+static uint32_t cam_num_sfes;
 
 static int cam_sfe_component_bind(struct device *dev,
 	struct device *master_dev, void *data)
@@ -37,30 +34,23 @@ static int cam_sfe_component_bind(struct device *dev,
 	struct cam_sfe_soc_private        *soc_priv;
 	uint32_t                           sfe_dev_idx;
 	int                                i, rc = 0;
-	struct timespec64                  ts_start, ts_end;
-	long                               microsec = 0;
 
-	CAM_GET_TIMESTAMP(ts_start);
 	pdev = to_platform_device(dev);
 
-	rc = of_property_read_u32(pdev->dev.of_node, "cell-index", &sfe_dev_idx);
-	if (rc) {
-		CAM_ERR(CAM_SFE, "Failed to read cell-index of SFE HW, rc: %d", rc);
-		goto end;
-	}
+	of_property_read_u32(pdev->dev.of_node, "cell-index", &sfe_dev_idx);
 
 	if (!cam_cpas_is_feature_supported(CAM_CPAS_SFE_FUSE, BIT(sfe_dev_idx), NULL)) {
 		CAM_DBG(CAM_SFE, "SFE:%d is not supported", sfe_dev_idx);
 		goto end;
 	}
 
-	sfe_hw_intf = CAM_MEM_ZALLOC(sizeof(struct cam_hw_intf), GFP_KERNEL);
+	sfe_hw_intf = kzalloc(sizeof(struct cam_hw_intf), GFP_KERNEL);
 	if (!sfe_hw_intf) {
 		rc = -ENOMEM;
 		goto end;
 	}
 
-	sfe_info = CAM_MEM_ZALLOC(sizeof(struct cam_hw_info), GFP_KERNEL);
+	sfe_info = kzalloc(sizeof(struct cam_hw_info), GFP_KERNEL);
 	if (!sfe_info) {
 		rc = -ENOMEM;
 		goto free_sfe_hw_intf;
@@ -90,7 +80,7 @@ static int cam_sfe_component_bind(struct device *dev,
 
 	platform_set_drvdata(pdev, sfe_hw_intf);
 
-	sfe_info->core_info = CAM_MEM_ZALLOC(sizeof(struct cam_sfe_hw_core_info),
+	sfe_info->core_info = kzalloc(sizeof(struct cam_sfe_hw_core_info),
 		GFP_KERNEL);
 	if (!sfe_info->core_info) {
 		CAM_DBG(CAM_SFE, "Failed to alloc for core");
@@ -137,18 +127,8 @@ static int cam_sfe_component_bind(struct device *dev,
 		cam_sfe_hw_list[sfe_hw_intf->hw_idx].hw_pid[i] =
 			soc_priv->pid[i];
 
-	sfe_info->soc_info.hw_id = CAM_HW_ID_SFE0 + sfe_info->soc_info.index;
-	rc = cam_vmvm_populate_hw_instance_info(&sfe_info->soc_info, NULL, NULL);
-	if (rc) {
-		CAM_ERR(CAM_SFE, " hw instance populate failed: %d", rc);
-		goto deinit_soc;
-	}
-
 	CAM_DBG(CAM_SFE, "SFE%d bound successfully",
 		sfe_hw_intf->hw_idx);
-	CAM_GET_TIMESTAMP(ts_end);
-	CAM_GET_TIMESTAMP_DIFF_IN_MICRO(ts_start, ts_end, microsec);
-	cam_record_bind_latency(pdev->name, microsec);
 
 	return rc;
 
@@ -156,11 +136,11 @@ deinit_soc:
 	if (cam_sfe_deinit_soc_resources(&sfe_info->soc_info))
 		CAM_ERR(CAM_SFE, "Failed to deinit soc");
 free_core_info:
-	CAM_MEM_FREE(sfe_info->core_info);
+	kfree(sfe_info->core_info);
 free_sfe_hw:
-	CAM_MEM_FREE(sfe_info);
+	kfree(sfe_info);
 free_sfe_hw_intf:
-	CAM_MEM_FREE(sfe_hw_intf);
+	kfree(sfe_hw_intf);
 end:
 	return rc;
 }
@@ -204,7 +184,7 @@ static void cam_sfe_component_unbind(struct device *dev,
 	if (rc < 0)
 		CAM_ERR(CAM_SFE, "Failed to deinit core rc=%d", rc);
 
-	CAM_MEM_FREE(sfe_info->core_info);
+	kfree(sfe_info->core_info);
 
 deinit_soc:
 	rc = cam_sfe_deinit_soc_resources(&sfe_info->soc_info);
@@ -212,12 +192,12 @@ deinit_soc:
 		CAM_ERR(CAM_SFE, "Failed to deinit soc rc=%d", rc);
 
 	mutex_destroy(&sfe_info->hw_mutex);
-	CAM_MEM_FREE(sfe_info);
+	kfree(sfe_info);
 
 	CAM_DBG(CAM_SFE, "SFE%d remove successful", sfe_hw_intf->hw_idx);
 
 free_sfe_hw_intf:
-	CAM_MEM_FREE(sfe_hw_intf);
+	kfree(sfe_hw_intf);
 }
 
 const static struct component_ops cam_sfe_component_ops = {
@@ -225,12 +205,12 @@ const static struct component_ops cam_sfe_component_ops = {
 	.unbind = cam_sfe_component_unbind,
 };
 
-void cam_sfe_get_num_hws(uint32_t *sfe_num)
+void cam_sfe_get_num_sfes(uint32_t *sfe_num)
 {
 	if (sfe_num)
-		*sfe_num = g_num_sfe_hws;
+		*sfe_num = cam_num_sfes;
 	else
-		CAM_ERR(CAM_SFE, "Invalid argument, g_num_sfe_hws: %u", g_num_sfe_hws);
+		CAM_ERR(CAM_SFE, "Failed to update number of SFEs");
 }
 
 int cam_sfe_probe(struct platform_device *pdev)
@@ -238,7 +218,7 @@ int cam_sfe_probe(struct platform_device *pdev)
 	int rc = 0;
 
 	CAM_DBG(CAM_SFE, "Adding SFE component");
-	g_num_sfe_hws++;
+	cam_num_sfes++;
 
 	rc = component_add(&pdev->dev, &cam_sfe_component_ops);
 	if (rc)

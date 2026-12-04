@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2017-2019, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_HFI_SESSION_DEFS_H
@@ -19,11 +18,6 @@
 #define HFI_IPEBPS_CMD_OPCODE_IPE_ABORT                 0x7
 #define HFI_IPEBPS_CMD_OPCODE_IPE_DESTROY               0x8
 
-#define HFI_OFE_CMD_OPCODE_CONFIG_IO                    0x1
-#define HFI_OFE_CMD_OPCODE_FRAME_PROCESS                0x2
-#define HFI_OFE_CMD_OPCODE_ABORT                        0x3
-#define HFI_OFE_CMD_OPCODE_DESTROY                      0x4
-
 #define HFI_IPEBPS_CMD_OPCODE_BPS_WAIT_FOR_IPE          0x9
 #define HFI_IPEBPS_CMD_OPCODE_BPS_WAIT_FOR_BPS          0xa
 #define HFI_IPEBPS_CMD_OPCODE_IPE_WAIT_FOR_BPS          0xb
@@ -32,16 +26,9 @@
 #define HFI_IPEBPS_CMD_OPCODE_MEM_MAP                   0xe
 #define HFI_IPEBPS_CMD_OPCODE_MEM_UNMAP                 0xf
 
-#define HFI_IPEBPS_HANDLE_TYPE_BPS_NON_RT               0x1
+#define HFI_IPEBPS_HANDLE_TYPE_BPS                      0x1
 #define HFI_IPEBPS_HANDLE_TYPE_IPE_RT                   0x2
 #define HFI_IPEBPS_HANDLE_TYPE_IPE_NON_RT               0x3
-#define HFI_IPEBPS_HANDLE_TYPE_IPE_SEMI_RT              0x4
-#define HFI_IPEBPS_HANDLE_TYPE_BPS_RT                   0x5
-#define HFI_IPEBPS_HANDLE_TYPE_BPS_SEMI_RT              0x6
-
-#define HFI_OFE_HANDLE_TYPE_OFE_RT                      0x1
-#define HFI_OFE_HANDLE_TYPE_OFE_NON_RT                  0x2
-#define HFI_OFE_HANDLE_TYPE_OFE_SEMI_RT                 0x3
 
 /**
  * struct mem_map_region_data
@@ -66,10 +53,7 @@ struct mem_map_region_data {
 struct hfi_cmd_ipe_bps_map {
 	uint64_t                   user_data;
 	uint32_t                   mem_map_request_num;
-	union {
-		struct mem_map_region_data mem_map_region_sets[1];
-		__DECLARE_FLEX_ARRAY(struct mem_map_region_data, mem_map_region_sets_flex);
-	};
+	struct mem_map_region_data mem_map_region_sets[1];
 } __packed;
 
 /**
@@ -93,10 +77,7 @@ struct hfi_cmd_ipe_bps_map_ack {
  */
 struct abort_data {
 	uint32_t num_req_ids;
-	union {
-		uint32_t num_req_id[1];
-		__DECLARE_FLEX_ARRAY(uint32_t, num_req_id_flex);
-	};
+	uint32_t num_req_id[1];
 };
 
 /**
@@ -112,15 +93,16 @@ struct hfi_cmd_abort {
 } __packed;
 
 /**
- * struct hfi_cmd_destroy
+ * struct hfi_cmd_abort_destroy
  * @user_data: user supplied data
  *
- * IPE/BPS/OFE destroy command
+ * IPE/BPS destroy/abort command
+ * @HFI_IPEBPS_CMD_OPCODE_IPE_ABORT
+ * @HFI_IPEBPS_CMD_OPCODE_BPS_ABORT
  * @HFI_IPEBPS_CMD_OPCODE_IPE_DESTROY
  * @HFI_IPEBPS_CMD_OPCODE_BPS_DESTROY
- * @HFI_OFE_CMD_OPCODE_OFE_DESTROY
  */
-struct hfi_cmd_destroy {
+struct hfi_cmd_abort_destroy {
 	uint64_t user_data;
 } __packed;
 
@@ -144,7 +126,7 @@ struct hfi_cmd_chaining_ops {
  * struct hfi_cmd_create_handle
  * @size: packet size in bytes
  * @pkt_type: opcode of a packet
- * @handle_type: IPE/BPS/OFE firmware session handle type
+ * @handle_type: IPE/BPS firmware session handle type
  * @user_data1: caller provided data1
  * @user_data2: caller provided data2
  *
@@ -159,43 +141,37 @@ struct hfi_cmd_create_handle {
 } __packed;
 
 /**
- * struct hfi_cmd_dev_async
+ * struct hfi_cmd_ipebps_async
  * @size: packet size in bytes
  * @pkt_type: opcode of a packet
- * @opcode: opcode for devices I/O async operation
- *          CONFIG_IO: configures I/O for device handle
- *          FRAME_PROCESS: image frame to be processed by device
- *          ABORT: abort all processing frames of device handle
- *          DESTROY: destroy earlier created device handle
+ * @opcode: opcode for IPE/BPS async operation
+ *          CONFIG_IO: configures I/O for IPE/BPS handle
+ *          FRAME_PROCESS: image frame to be processed by IPE/BPS
+ *          ABORT: abort all processing frames of IPE/BPS handle
+ *          DESTROY: destroy earlier created IPE/BPS handle
  *          BPS_WAITS_FOR_IPE: sync for BPS to wait for IPE
  *          BPS_WAITS_FOR_BPS: sync for BPS to wait for BPS
  *          IPE_WAITS_FOR_IPE: sync for IPE to wait for IPE
  *          IPE_WAITS_FOR_BPS: sync for IPE to wait for BPS
- * @num_fw_handles: number of device firmware handles in fw_handles array
- * @fw_handles: device handles array
- * @payload: command payload for device opcodes
+ * @num_fw_handles: number of IPE/BPS firmware handles in fw_handles array
+ * @fw_handles: IPE/BPS handles array
+ * @payload: command payload for IPE/BPS opcodes
  * @direct: points to actual payload
  * @indirect: points to address of payload
  *
- * sends async command to the earlier created device handle
+ * sends async command to the earlier created IPE or BPS handle
  * for asynchronous operation.
  */
-struct hfi_cmd_dev_async {
+struct hfi_cmd_ipebps_async {
 	uint32_t size;
 	uint32_t pkt_type;
 	uint32_t opcode;
 	uint64_t user_data1;
 	uint64_t user_data2;
 	uint32_t num_fw_handles;
+	uint32_t fw_handles[1];
 	union {
-		uint32_t fw_handles[1];
-		__DECLARE_FLEX_ARRAY(uint32_t, fw_handles_flex);
-	};
-	union {
-		union {
-			uint32_t direct[1];
-			__DECLARE_FLEX_ARRAY(uint32_t, direct_flex);
-		};
+		uint32_t direct[1];
 		uint32_t indirect;
 	} payload;
 } __packed;
@@ -205,11 +181,11 @@ struct hfi_cmd_dev_async {
  * @size: packet size in bytes
  * @pkt_type: opcode of a packet
  * @err_type: error code
- * @fw_handle: output param for device handle
+ * @fw_handle: output param for IPE/BPS handle
  * @user_data1: user provided data1
  * @user_data2: user provided data2
  *
- * ack for create handle command of ICP's controlled HW
+ * ack for create handle command of IPE/BPS
  * @HFI_MSG_IPEBPS_CREATE_HANDLE_ACK
  */
 struct hfi_msg_create_handle_ack {
@@ -222,29 +198,26 @@ struct hfi_msg_create_handle_ack {
 } __packed;
 
 /**
- * struct hfi_msg_dev_async_ack
+ * struct hfi_msg_ipebps_async
  * @size: packet size in bytes
  * @pkt_type: opcode of a packet
- * @opcode: opcode of the device async operation
+ * @opcode: opcode of IPE/BPS async operation
  * @user_data1: user provided data1
  * @user_data2: user provided data2
  * @err_type: error code
- * @msg_data: device async done message data
+ * @msg_data: IPE/BPS async done message data
  *
- * result of device async command
+ * result of IPE/BPS async command
  * @HFI_MSG_IPEBPS_ASYNC_COMMAND_ACK
  */
-struct hfi_msg_dev_async_ack {
+struct hfi_msg_ipebps_async_ack {
 	uint32_t size;
 	uint32_t pkt_type;
 	uint32_t opcode;
 	uint64_t user_data1;
 	uint64_t user_data2;
 	uint32_t err_type;
-	union {
-		uint32_t msg_data[1];
-		__DECLARE_FLEX_ARRAY(uint32_t, msg_data_flex);
-	};
+	uint32_t msg_data[1];
 } __packed;
 
 /**
@@ -262,7 +235,7 @@ struct hfi_msg_frame_process_done {
  * @status: return status
  * @user_data: user data provided as part of chaining ops
  *
- * Device wait response
+ * IPE/BPS wait response
  */
 struct hfi_msg_chaining_op {
 	uint32_t status;
@@ -274,7 +247,7 @@ struct hfi_msg_chaining_op {
  * @status: return status
  * @user_data: user data provided as part of abort/destroy ops
  *
- * Device abort/destroy response
+ * IPE/BPS abort/destroy response
  */
 struct hfi_msg_abort_destroy {
 	uint32_t status;
@@ -573,28 +546,20 @@ struct hfi_msg_ipe_config {
 } __packed;
 
 /**
- * struct hfi_msg_bps_config
- * @rc: result of bps config command
+ * struct hfi_msg_bps_common
+ * @rc: result of ipe config command
  * @user_data: user data
  */
-struct hfi_msg_bps_config {
+struct hfi_msg_bps_common {
 	uint32_t rc;
 	uint64_t user_data;
 } __packed;
 
 /**
- * struct hfi_msg_ofe_config
- * @rc: result of ofe config command
- */
-struct hfi_msg_ofe_config {
-	uint32_t rc;
-} __packed;
-
-/**
- * struct icp_dev_destroy
+ * struct ipe_bps_destroy
  * @user_data: user data
  */
-struct icp_dev_destroy {
+struct ipe_bps_destroy {
 	uint64_t userdata;
 };
 
@@ -610,23 +575,4 @@ struct hfi_msg_ipe_frame_process {
 	uint64_t user_data;
 } __packed;
 
-/**
- * struct hfi_cmd_synx_test_payload
- *        Same struct used for cmd and response
- *
- * @size: Size of the pkt
- * @pkt_type: pkt type (cmd/response)
- * @input_size: Input buffer size
- * @input_iova: Input buffer address
- * @output_size: Output buffer size
- * @output_iova: Output buffer address
- */
-struct hfi_cmd_synx_test_payload {
-	uint32_t size;
-	uint32_t pkt_type;
-	uint32_t input_size;
-	uint32_t input_iova;
-	uint32_t output_size;
-	uint32_t output_iova;
-} __packed;
 #endif /* _CAM_HFI_SESSION_DEFS_H */

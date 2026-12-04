@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_SFE880_H_
@@ -402,24 +402,22 @@ static struct cam_sfe_top_err_irq_desc sfe_880_top_irq_err_desc[] = {
 	{
 		.bitmask = BIT(14),
 		.err_name = "PP_VIOLATION",
-		.desc = "CCIF protocol violation within modules in pixel pipeline",
+		.desc = "CCIF protocol violation within any of the modules in pixel pipeline",
 	},
 	{
 		.bitmask = BIT(15),
 		.err_name = "DIAG_VIOLATION",
-		.desc = "Sensor: HBI is less than the minimum required HBI",
-		.debug = "Check Sensor config",
+		.desc = "HBI is less than the minimum required HBI",
 	},
 	{
 		.bitmask = BIT(17),
 		.err_name = "CONTEXT_CONTROLLER_VIOLATION",
-		.desc =
-			"HW detects that there is third context entering SFE core, possible hang downstream or incoming input is streaming faster",
+		.desc = "HW detects that there is third context entering SFE core",
 	},
 	{
 		.bitmask = BIT(18),
 		.err_name = "CONTEXT_CONTROLLER_SWITCH_VIOLATION",
-		.desc = "Old context is not completed processing during switch mode",
+		.desc = "The old context is not completed processing inside SFE.",
 	},
 };
 
@@ -623,31 +621,13 @@ static struct cam_sfe_top_common_reg_offset  sfe880_top_commong_reg  = {
 	},
 };
 
-static struct cam_sfe_fcg_module_info sfe880_fcg_module_info = {
-	.max_fcg_ch_ctx                      = 2,
-	.max_fcg_predictions                 = 3,
-	.fcg_index_shift                     = 16,
-	.max_reg_val_pair_size               = 16,
-	.fcg_type_size                       = 2,
-	.fcg_ch1_phase_index_cfg_0           = 0x00007270,
-	.fcg_ch1_phase_index_cfg_1           = 0x00007274,
-	.fcg_ch2_phase_index_cfg_0           = 0x00007470,
-	.fcg_ch2_phase_index_cfg_1           = 0x00007474,
-	.fcg_ch1_stats_phase_index_cfg_0     = 0x00007670,
-	.fcg_ch1_stats_phase_index_cfg_1     = 0x00007674,
-	.fcg_ch2_stats_phase_index_cfg_0     = 0x00007870,
-	.fcg_ch2_stats_phase_index_cfg_1     = 0x00007874,
-};
-
 static struct cam_sfe_modules_common_reg_offset sfe880_modules_common_reg = {
-	.demux_module_cfg                    = 0x00003060,
-	.demux_xcfa_cfg                      = 0x00003064,
-	.demux_hdr_cfg                       = 0x00003074,
-	.hdrc_remo_mod_cfg                   = 0x00005860,
-	.xcfa_hdrc_remo_out_mux_cfg          = 0x00005A74,
-	.hdrc_remo_xcfa_bin_cfg              = 0x00005A78,
-	.fcg_module_info                     = &sfe880_fcg_module_info,
-	.fcg_supported                       = true,
+	.demux_module_cfg              = 0x00003060,
+	.demux_xcfa_cfg                = 0x00003064,
+	.demux_hdr_cfg                 = 0x00003074,
+	.hdrc_remo_mod_cfg             = 0x00005860,
+	.xcfa_hdrc_remo_out_mux_cfg    = 0x00005A74,
+	.hdrc_remo_xcfa_bin_cfg        = 0x00005A78,
 };
 
 static struct cam_sfe_top_common_reg_data sfe_880_top_common_reg_data = {
@@ -744,19 +724,6 @@ static struct cam_irq_register_set sfe880_bus_rd_irq_reg[1] = {
 		.mask_reg_offset   = 0x00000404,
 		.clear_reg_offset  = 0x00000408,
 		.status_reg_offset = 0x00000410,
-		.set_reg_offset    = 0x00000418,
-	},
-};
-
-static struct cam_sfe_bus_rd_err_irq_desc sfe880_bus_rd_irq_err_desc[] = {
-	{
-		.bitmask = BIT(0),
-		.err_name = "INFO_CONS_VIOLATION",
-		.desc = "Clients have illegal programming, check CONS_VIOLATION_STATUS",
-	},
-	{
-		.bitmask = BIT(31),
-		.err_name = "INFO_CCIF_VIOLATION",
 	},
 };
 
@@ -799,7 +766,6 @@ static struct cam_sfe_bus_rd_constraint_error_desc
 static struct cam_sfe_bus_rd_constraint_error_info sfe880_bus_rd_constraint_error_info = {
 	.constraint_error_list = sfe880_bus_rd_cons_error_desc,
 	.num_cons_err          = 8,
-	.cons_chk_en_val       = 0xC,
 	.cons_chk_en_avail     = true,
 };
 
@@ -892,42 +858,12 @@ static struct cam_sfe_bus_rd_hw_info sfe880_bus_rd_hw_info = {
 			.max_height    = -1,
 		},
 	},
-	.num_bus_rd_errors      = ARRAY_SIZE(sfe880_bus_rd_irq_err_desc),
-	.bus_rd_err_desc        = sfe880_bus_rd_irq_err_desc,
 	.top_irq_shift          = 0x1,
 	.latency_buf_allocation = 2048,
 	.sys_cache_default_val  = 0x20,
 	.irq_err_mask           = 0x80000001,
 	.fs_sync_shift          = 0x14,
 	.constraint_error_info  = &sfe880_bus_rd_constraint_error_info,
-};
-
-static struct cam_sfe_bus_wr_err_irq_desc sfe880_bus_wr_irq_err_desc[] = {
-	{
-		.bitmask = BIT(26),
-		.err_name = "IPCC_FENCE_DATA_ERR",
-		.desc = "IPCC or FENCE Data was not available in the Input Fifo",
-	},
-	{
-		.bitmask = BIT(27),
-		.err_name = "IPCC_FENCE_ADDR_ERR",
-		.desc = "IPCC or FENCE address fifo was empty and read was attempted",
-	},
-	{
-		.bitmask = BIT(28),
-		.err_name = "CONS_VIOLATION",
-		.desc = "Programming of software registers violated the constraints",
-	},
-	{
-		.bitmask = BIT(30),
-		.err_name = "VIOLATION",
-		.desc = "Client has a violation in ccif protocol at input",
-	},
-	{
-		.bitmask = BIT(31),
-		.err_name = "IMAGE_SIZE_VIOLATION",
-		.desc = "Programmed image size is not same as image size from the CCIF",
-	},
 };
 
 static struct cam_sfe_bus_wr_constraint_error_desc
@@ -1073,7 +1009,6 @@ static struct cam_irq_register_set sfe880_bus_wr_irq_reg[1] = {
 		.mask_reg_offset   = 0x00000818,
 		.clear_reg_offset  = 0x00000820,
 		.status_reg_offset = 0x00000828,
-		.set_reg_offset    = 0x00000850,
 	},
 };
 
@@ -1104,26 +1039,6 @@ static struct cam_sfe_bus_wr_hw_info sfe880_bus_wr_hw_info = {
 			.irq_reg_set = sfe880_bus_wr_irq_reg,
 			.global_irq_cmd_offset = 0x00000830,
 			.global_clear_bitmask  = 0x00000001,
-		},
-		.num_perf_counters                = 4,
-		.perf_cnt_status                  = 0x000008B4,
-		.perf_cnt_reg = {
-			{
-				.perf_cnt_cfg = 0x00000874,
-				.perf_cnt_val = 0x00000894,
-			},
-			{
-				.perf_cnt_cfg = 0x00000878,
-				.perf_cnt_val = 0x00000898,
-			},
-			{
-				.perf_cnt_cfg = 0x0000087C,
-				.perf_cnt_val = 0x0000089C,
-			},
-			{
-				.perf_cnt_cfg = 0x00000880,
-				.perf_cnt_val = 0x000008A0,
-			},
 		},
 	},
 	.num_client = 17,
@@ -1487,7 +1402,7 @@ static struct cam_sfe_bus_wr_hw_info sfe880_bus_wr_hw_info = {
 			.framedrop_period         = 0x00001538,
 			.framedrop_pattern        = 0x0000153C,
 			.system_cache_cfg         = 0x00001568,
-			.addr_cfg                 = 0x00001570,
+			.addr_cfg                 = 0x00001574,
 			.addr_status_0            = 0x00001578,
 			.addr_status_1            = 0x0000157C,
 			.addr_status_2            = 0x00001580,
@@ -1850,8 +1765,6 @@ static struct cam_sfe_bus_wr_hw_info sfe880_bus_wr_hw_info = {
 		},
 	},
 	.constraint_error_info = &sfe880_bus_wr_constraint_error_info,
-	.num_bus_wr_errors     = ARRAY_SIZE(sfe880_bus_wr_irq_err_desc),
-	.bus_wr_err_desc       = sfe880_bus_wr_irq_err_desc,
 	.comp_done_mask = {
 		BIT(17), BIT(18), BIT(19), BIT(20), BIT(21),  BIT(23),
 		BIT(24), BIT(25), BIT(26), BIT(27), BIT(22),

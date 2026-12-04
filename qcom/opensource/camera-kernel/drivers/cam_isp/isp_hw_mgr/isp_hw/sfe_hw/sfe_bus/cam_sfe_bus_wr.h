@@ -1,14 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 
 #ifndef _CAM_SFE_BUS_WR_H_
 #define _CAM_SFE_BUS_WR_H_
 
-#include "cam_sfe_hw_intf.h"
 #include "cam_sfe_bus.h"
 
 #define CAM_SFE_BUS_WR_MAX_CLIENTS        17
@@ -67,17 +66,6 @@ enum cam_sfe_bus_sfe_out_type {
 };
 
 /*
- * struct cam_sfe_bus_wr_err_irq_desc:
- *
- * @Brief:        Bus wr error irq description
- */
-struct cam_sfe_bus_wr_err_irq_desc {
-	uint32_t  bitmask;
-	char     *err_name;
-	char     *desc;
-};
-
-/*
  * struct cam_sfe_constraint_error_desc:
  *
  * @Brief:        Constraint error desc
@@ -103,11 +91,6 @@ struct cam_sfe_bus_wr_constraint_error_info {
 	uint32_t img_width_unalign_shift;
 };
 
-struct cam_sfe_bus_wr_perf_cnt_hw_info {
-	uint32_t perf_cnt_cfg;
-	uint32_t perf_cnt_val;
-};
-
 /*
  * struct cam_sfe_bus_reg_offset_common:
  *
@@ -128,9 +111,6 @@ struct cam_sfe_bus_reg_offset_common {
 	uint32_t top_irq_mask_0;
 	uint32_t qos_eos_cfg;
 	struct cam_irq_controller_reg_info irq_reg_info;
-	uint32_t num_perf_counters;
-	uint32_t perf_cnt_status;
-	struct cam_sfe_bus_wr_perf_cnt_hw_info perf_cnt_reg[CAM_SFE_PERF_CNT_MAX];
 };
 
 /*
@@ -218,8 +198,6 @@ struct cam_sfe_bus_wr_hw_info {
 		sfe_out_hw_info[CAM_SFE_BUS_SFE_OUT_MAX];
 	struct cam_sfe_bus_wr_constraint_error_info
 		*constraint_error_info;
-	uint32_t num_bus_wr_errors;
-	struct cam_sfe_bus_wr_err_irq_desc *bus_wr_err_desc;
 	uint32_t comp_done_mask[CAM_SFE_BUS_WR_COMP_GRP_MAX];
 	uint32_t num_comp_grp;
 	uint32_t line_done_cfg;
@@ -229,52 +207,6 @@ struct cam_sfe_bus_wr_hw_info {
 	uint32_t max_bw_counter_limit;
 	uint32_t sys_cache_default_val;
 	uint32_t irq_err_mask;
-};
-
-/**
- * struct cam_sfe_bus_wm_mini_dump - SFE WM data
- *
- * @width                  Width
- * @height                 Height
- * @stride                 stride
- * @h_init                 init height
- * @acquired_width         acquired width
- * @acquired_height        acquired height
- * @en_cfg                 Enable flag
- * @format                 format
- * @index                  Index
- * @state                  state
- * @name                   Res name
- */
-struct cam_sfe_bus_wm_mini_dump {
-	uint32_t   width;
-	uint32_t   height;
-	uint32_t   stride;
-	uint32_t   h_init;
-	uint32_t   acquired_width;
-	uint32_t   acquired_height;
-	uint32_t   en_cfg;
-	uint32_t   format;
-	uint32_t   index;
-	uint32_t   state;
-	uint8_t    name[CAM_ISP_RES_NAME_LEN];
-};
-
-/**
- * struct cam_sfe_bus_mini_dump_data - SFE bus mini dump data
- *
- * @wm:              Write Master client information
- * @clk_rate:        Clock rate
- * @num_client:      Num client
- * @hw_state:        hw statte
- * @hw_idx:          Hw index
- */
-struct cam_sfe_bus_mini_dump_data {
-	struct cam_sfe_bus_wm_mini_dump *wm;
-	uint64_t                         clk_rate;
-	uint32_t                         num_client;
-	uint8_t                          hw_state;
-	uint8_t                          hw_idx;
 };
 
 /*

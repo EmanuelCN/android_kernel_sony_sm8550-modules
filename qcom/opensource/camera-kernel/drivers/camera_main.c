@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #include <linux/module.h>
 #include <linux/build_bug.h>
 
 #include "cam_req_mgr_dev.h"
-#ifdef CONFIG_SPECTRA_VMRM
-#include "cam_vmrm.h"
-#endif
 #include "cam_sync_api.h"
 #include "cam_smmu_api.h"
 #include "cam_cpas_hw_intf.h"
@@ -34,7 +31,6 @@
 #include "cam_icp_v2_dev.h"
 #include "ipe_core.h"
 #include "bps_core.h"
-#include "ofe_core.h"
 #include "cam_icp_subdev.h"
 
 #include "jpeg_dma_core.h"
@@ -82,9 +78,6 @@ struct camera_submodule {
 
 static const struct camera_submodule_component camera_base[] = {
 	{&cam_req_mgr_init, &cam_req_mgr_exit},
-#ifdef CONFIG_SPECTRA_VMRM
-	{&cam_vmrm_module_init, &cam_vmrm_module_exit},
-#endif
 	{&cam_sync_init, &cam_sync_exit},
 	{&cam_smmu_init_module, &cam_smmu_exit_module},
 	{&cam_cpas_dev_init_module, &cam_cpas_dev_exit_module},
@@ -130,7 +123,6 @@ static const struct camera_submodule_component camera_icp[] = {
 	{&cam_icp_v2_init_module, &cam_icp_v2_exit_module},
 	{&cam_ipe_init_module, &cam_ipe_exit_module},
 	{&cam_bps_init_module, &cam_bps_exit_module},
-	{&cam_ofe_init_module, &cam_ofe_exit_module},
 	{&cam_icp_init_module, &cam_icp_exit_module},
 #endif
 };
@@ -298,10 +290,6 @@ static int camera_init(void)
 		goto end_init;
 
 	cam_debugfs_init();
-
-	rc = cam_soc_util_create_debugfs();
-	if (rc)
-		CAM_ERR(CAM_UTIL, "Failed to create soc_util debugfs directory");
 
 	/* For Probing all available submodules */
 	for (i = 0; i < ARRAY_SIZE(submodule_table); i++) {

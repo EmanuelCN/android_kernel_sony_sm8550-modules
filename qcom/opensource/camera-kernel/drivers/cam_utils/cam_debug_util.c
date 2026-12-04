@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022-2023, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/io.h>
@@ -11,7 +11,6 @@
 #include "cam_trace.h"
 
 #include "cam_debug_util.h"
-#include "cam_mem_mgr_api.h"
 
 unsigned long long debug_mdl;
 module_param(debug_mdl, ullong, 0644);
@@ -25,12 +24,6 @@ module_param(debug_priority, uint, 0644);
 
 uint debug_drv;
 module_param(debug_drv, uint, 0644);
-
-uint debug_disable_rt_clk_bw_limit;
-module_param(debug_disable_rt_clk_bw_limit, uint, 0644);
-
-uint debug_bypass_drivers;
-module_param(debug_bypass_drivers, uint, 0644);
 
 struct camera_debug_settings cam_debug;
 
@@ -142,42 +135,11 @@ static int cam_debug_parse_cpas_settings(const char *setting, u64 value)
 		cam_debug.cpas_settings.mnoc_sf_icp_ab_bw = value;
 	} else if (!strcmp(setting, "mnoc_sf_icp_ib_bw")) {
 		cam_debug.cpas_settings.mnoc_sf_icp_ib_bw = value;
-	} else if (!strcmp(setting, "cam_ife_0_drv_ab_high_bw")) {
-		cam_debug.cpas_settings.cam_ife_0_drv_ab_high_bw = value;
-	} else if (!strcmp(setting, "cam_ife_0_drv_ib_high_bw")) {
-		cam_debug.cpas_settings.cam_ife_0_drv_ib_high_bw = value;
-	} else if (!strcmp(setting, "cam_ife_1_drv_ab_high_bw")) {
-		cam_debug.cpas_settings.cam_ife_1_drv_ab_high_bw = value;
-	} else if (!strcmp(setting, "cam_ife_1_drv_ib_high_bw")) {
-		cam_debug.cpas_settings.cam_ife_1_drv_ib_high_bw = value;
-	} else if (!strcmp(setting, "cam_ife_2_drv_ab_high_bw")) {
-		cam_debug.cpas_settings.cam_ife_2_drv_ab_high_bw = value;
-	} else if (!strcmp(setting, "cam_ife_2_drv_ib_high_bw")) {
-		cam_debug.cpas_settings.cam_ife_2_drv_ib_high_bw = value;
-	} else if (!strcmp(setting, "cam_ife_0_drv_ab_low_bw")) {
-		cam_debug.cpas_settings.cam_ife_0_drv_ab_low_bw = value;
-	} else if (!strcmp(setting, "cam_ife_0_drv_ib_low_bw")) {
-		cam_debug.cpas_settings.cam_ife_0_drv_ib_low_bw = value;
-	} else if (!strcmp(setting, "cam_ife_1_drv_ab_low_bw")) {
-		cam_debug.cpas_settings.cam_ife_1_drv_ab_low_bw = value;
-	} else if (!strcmp(setting, "cam_ife_1_drv_ib_low_bw")) {
-		cam_debug.cpas_settings.cam_ife_1_drv_ib_low_bw = value;
-	} else if (!strcmp(setting, "cam_ife_2_drv_ab_low_bw")) {
-		cam_debug.cpas_settings.cam_ife_2_drv_ab_low_bw = value;
-	} else if (!strcmp(setting, "cam_ife_2_drv_ib_low_bw")) {
-		cam_debug.cpas_settings.cam_ife_2_drv_ib_low_bw = value;
-	} else if (!strcmp(setting, "cam_ife_0_drv_low_set_zero")) {
-		cam_debug.cpas_settings.cam_ife_0_drv_low_set_zero = value;
-	} else if (!strcmp(setting, "cam_ife_1_drv_low_set_zero")) {
-		cam_debug.cpas_settings.cam_ife_1_drv_low_set_zero = value;
-	} else if (!strcmp(setting, "cam_ife_2_drv_low_set_zero")) {
-		cam_debug.cpas_settings.cam_ife_2_drv_low_set_zero = value;
 	} else {
 		CAM_ERR(CAM_UTIL, "Unsupported cpas sysfs entry");
 		return -EINVAL;
 	}
 
-	cam_debug.cpas_settings.is_updated = true;
 	return 0;
 }
 
@@ -250,10 +212,9 @@ static inline void __cam_print_to_buffer(char *buf, const size_t buf_size, size_
 {
 	size_t buf_len = *len;
 
-	buf_len += scnprintf(buf + buf_len, ((buf_size <= buf_len) ? 0 : (buf_size - buf_len)),
-			"\n%-8s: %s:\t", CAM_LOG_TAG_NAME(tag), CAM_DBG_MOD_NAME(module_id));
-	buf_len += vscnprintf(buf + buf_len, ((buf_size <= buf_len) ? 0 : (buf_size - buf_len)),
-		fmt, args);
+	buf_len += scnprintf(buf + buf_len, (buf_size - buf_len), "\n%-8s: %s:\t",
+			CAM_LOG_TAG_NAME(tag), CAM_DBG_MOD_NAME(module_id));
+	buf_len += vscnprintf(buf + buf_len, (buf_size - buf_len), fmt, args);
 	*len = buf_len;
 }
 
@@ -261,11 +222,6 @@ void cam_print_to_buffer(char *buf, const size_t buf_size, size_t *len, unsigned
 	unsigned long long module_id, const char *fmt, ...)
 {
 	va_list args;
-
-	if ((*len) >= buf_size) {
-		CAM_ERR(CAM_UTIL, "Inadequate buffer size: %lu for length: %lu", buf_size, len);
-		return;
-	}
 
 	va_start(args, fmt);
 	__cam_print_to_buffer(buf, buf_size, len, tag, module_id, fmt, args);
@@ -294,13 +250,15 @@ void cam_print_log(int type, int module, int tag, const char *func,
 	int line, const char *fmt, ...)
 {
 	char buf[CAM_LOG_BUF_LEN] = {0,};
+	int len = 0;
+
 	va_list args;
 
 	if (!type)
 		return;
 
 	va_start(args, fmt);
-	vscnprintf(buf, CAM_LOG_BUF_LEN, fmt, args);
+	len = vscnprintf(buf, CAM_LOG_BUF_LEN, fmt, args);
 	__cam_print_log(type, __CAM_LOG_FMT,
 		CAM_LOG_TAG_NAME(tag), CAM_DBG_MOD_NAME(module), func,
 		line, buf);

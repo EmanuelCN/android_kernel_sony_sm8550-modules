@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025 Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/slab.h>
@@ -224,13 +224,15 @@ int cam_context_handle_crm_flush_req(struct cam_context *ctx,
 	}
 
 	mutex_lock(&ctx->ctx_mutex);
-	if (ctx->state_machine[ctx->state].crm_ops.flush_req) {
-		rc = ctx->state_machine[ctx->state].crm_ops.flush_req(ctx,
-			flush);
-	} else {
-		CAM_INFO(CAM_CORE, "No crm flush req in dev %d, state %d, name %s",
-			ctx->dev_hdl, ctx->state, ctx->dev_name);
-		rc = -EPROTO;
+	if (ctx->state != CAM_CTX_FLUSHED) {
+		if (ctx->state_machine[ctx->state].crm_ops.flush_req) {
+			rc = ctx->state_machine[ctx->state].crm_ops.flush_req(ctx,
+				flush);
+		} else {
+			CAM_INFO(CAM_CORE, "No crm flush req in dev %d, state %d, name %s",
+				ctx->dev_hdl, ctx->state, ctx->dev_name);
+			rc = -EPROTO;
+		}
 	}
 	mutex_unlock(&ctx->ctx_mutex);
 
@@ -379,7 +381,7 @@ int cam_context_handle_message(struct cam_context *ctx,
 }
 
 int cam_context_handle_acquire_dev(struct cam_context *ctx,
-	struct cam_acquire_dev_cmd_unified *cmd)
+	struct cam_acquire_dev_cmd *cmd)
 {
 	int rc;
 	int i;
@@ -400,7 +402,7 @@ int cam_context_handle_acquire_dev(struct cam_context *ctx,
 			ctx, cmd);
 	} else {
 		CAM_ERR(CAM_CORE, "No acquire device in dev %d, state %d",
-				cmd->dev_handle, ctx->state);
+			cmd->dev_handle, ctx->state);
 		rc = -EPROTO;
 	}
 
@@ -738,7 +740,7 @@ int cam_context_init(struct cam_context *ctx,
 	mutex_init(&ctx->sync_mutex);
 	spin_lock_init(&ctx->lock);
 
-	strscpy(ctx->dev_name, dev_name, CAM_CTX_DEV_NAME_MAX_LENGTH);
+	strlcpy(ctx->dev_name, dev_name, CAM_CTX_DEV_NAME_MAX_LENGTH);
 	ctx->dev_id = dev_id;
 	ctx->ctx_id = ctx_id;
 	ctx->last_flush_req = 0;
@@ -811,7 +813,7 @@ void cam_context_getref(struct cam_context *ctx)
 		ctx->dev_name);
 }
 
-int cam_context_add_evt_inject(struct cam_context *ctx, void *evt_args)
+int cam_context_add_err_inject(struct cam_context *ctx, void *err_param)
 {
 	int rc = 0;
 
@@ -823,11 +825,11 @@ int cam_context_add_evt_inject(struct cam_context *ctx, void *evt_args)
 	mutex_lock(&ctx->ctx_mutex);
 	if ((ctx->state > CAM_CTX_AVAILABLE) &&
 		(ctx->state < CAM_CTX_STATE_MAX)) {
-		if (ctx->state_machine[ctx->state].evt_inject_ops) {
-			rc = ctx->state_machine[ctx->state].evt_inject_ops(
-				ctx, evt_args);
+		if (ctx->state_machine[ctx->state].err_inject_ops) {
+			rc = ctx->state_machine[ctx->state].err_inject_ops(
+				ctx, err_param);
 		} else {
-			CAM_WARN(CAM_CORE, "No evt inject ops in dev %d, state %d",
+			CAM_WARN(CAM_CORE, "No err inject ops in dev %d,state %d",
 				ctx->dev_hdl, ctx->state);
 		}
 	} else {

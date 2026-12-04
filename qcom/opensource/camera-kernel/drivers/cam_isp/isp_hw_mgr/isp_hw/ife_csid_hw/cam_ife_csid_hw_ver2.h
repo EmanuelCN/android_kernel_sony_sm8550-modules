@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _CAM_IFE_CSID_HW_VER2_H_
@@ -11,6 +11,37 @@
 #include "cam_ife_csid_hw_intf.h"
 #include "cam_ife_csid_soc.h"
 #include "cam_ife_csid_common.h"
+
+#define IFE_CSID_VER2_TOP_INFO_VOTE_UP                BIT(16)
+#define IFE_CSID_VER2_TOP_INFO_VOTE_DN                BIT(17)
+#define IFE_CSID_VER2_TOP_ERR_NO_VOTE_DN              BIT(18)
+
+#define IFE_CSID_VER2_RX_DL0_EOT_CAPTURED             BIT(0)
+#define IFE_CSID_VER2_RX_DL1_EOT_CAPTURED             BIT(1)
+#define IFE_CSID_VER2_RX_DL2_EOT_CAPTURED             BIT(2)
+#define IFE_CSID_VER2_RX_DL3_EOT_CAPTURED             BIT(3)
+#define IFE_CSID_VER2_RX_DL0_SOT_CAPTURED             BIT(4)
+#define IFE_CSID_VER2_RX_DL1_SOT_CAPTURED             BIT(5)
+#define IFE_CSID_VER2_RX_DL2_SOT_CAPTURED             BIT(6)
+#define IFE_CSID_VER2_RX_DL3_SOT_CAPTURED             BIT(7)
+#define IFE_CSID_VER2_RX_LONG_PKT_CAPTURED            BIT(8)
+#define IFE_CSID_VER2_RX_SHORT_PKT_CAPTURED           BIT(9)
+#define IFE_CSID_VER2_RX_CPHY_PKT_HDR_CAPTURED        BIT(10)
+#define IFE_CSID_VER2_RX_CPHY_EOT_RECEPTION           BIT(11)
+#define IFE_CSID_VER2_RX_CPHY_SOT_RECEPTION           BIT(12)
+#define IFE_CSID_VER2_RX_ERROR_CPHY_PH_CRC            BIT(13)
+#define IFE_CSID_VER2_RX_WARNING_ECC                  BIT(14)
+#define IFE_CSID_VER2_RX_LANE0_FIFO_OVERFLOW          BIT(15)
+#define IFE_CSID_VER2_RX_LANE1_FIFO_OVERFLOW          BIT(16)
+#define IFE_CSID_VER2_RX_LANE2_FIFO_OVERFLOW          BIT(17)
+#define IFE_CSID_VER2_RX_LANE3_FIFO_OVERFLOW          BIT(18)
+#define IFE_CSID_VER2_RX_ERROR_CRC                    BIT(19)
+#define IFE_CSID_VER2_RX_ERROR_ECC                    BIT(20)
+#define IFE_CSID_VER2_RX_MMAPPED_VC_DT                BIT(21)
+#define IFE_CSID_VER2_RX_UNMAPPED_VC_DT               BIT(22)
+#define IFE_CSID_VER2_RX_STREAM_UNDERFLOW             BIT(23)
+#define IFE_CSID_VER2_RX_UNBOUNDED_FRAME              BIT(24)
+#define IFE_CSID_VER2_RX_RST_DONE                     BIT(27)
 
 #define CAM_IFE_CSID_VER2_PAYLOAD_MAX           256
 
@@ -74,22 +105,6 @@ enum cam_ife_csid_ver2_csid_reset_cmd {
 	CAM_IFE_CSID_RESET_CMD_HW_MAX,
 };
 
-struct cam_ife_csid_ver2_debug_info {
-	uint32_t                              debug_val;
-	uint32_t                              rx_capture_vc;
-	uint32_t                              rx_capture_dt;
-	uint32_t                              rst_capture_strobes;
-	uint32_t                              top_mask[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
-	uint32_t                              rx_mask[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	uint32_t                              path_mask;
-	uint32_t                              test_bus_val;
-	uint32_t                              domain_id_value;
-	bool                                  rx_capture_debug_set;
-	bool                                  test_bus_enabled;
-	bool                                  set_domain_id_enabled;
-	bool                                  cdr_sweep_debug_enabled;
-};
-
 struct cam_ife_csid_ver2_top_cfg {
 	uint32_t      input_core_type;
 	uint32_t      dual_sync_core_sel;
@@ -98,15 +113,12 @@ struct cam_ife_csid_ver2_top_cfg {
 	bool          dual_en;
 	bool          offline_sfe_en;
 	bool          out_ife_en;
-	bool          sfe_fs;
 };
 
 struct cam_ife_csid_ver2_evt_payload {
 	struct list_head            list;
 	uint32_t                    irq_reg_val;
 	struct timespec64           timestamp;
-	uint64_t                    sof_ts_reg_val;
-	bool                        is_mc;
 };
 
 /*
@@ -118,122 +130,6 @@ struct cam_ife_csid_ver2_evt_payload {
 struct cam_ife_csid_ver2_camif_data {
 	uint32_t epoch0;
 	uint32_t epoch1;
-};
-
-struct cam_ife_csid_ver2_rx_cfg  {
-	uint32_t phy_sel;
-	uint32_t lane_type;
-	uint32_t lane_num;
-	uint32_t lane_cfg;
-	uint32_t tpg_mux_sel;
-	uint32_t tpg_num_sel;
-	uint32_t mup;
-	uint32_t epd_supported;
-	uint32_t top_irq_handle;
-	uint32_t rx2_irq_handle;
-	uint32_t irq_handle[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	uint32_t err_irq_handle[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	bool     dynamic_sensor_switch_en;
-};
-
-struct cam_ife_csid_ver2_csi2_rx_reg_info {
-	uint32_t irq_status_addr[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	uint32_t irq_mask_addr[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	uint32_t irq_clear_addr[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	uint32_t irq_set_addr[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	uint32_t cfg0_addr;
-	uint32_t cfg1_addr;
-	uint32_t capture_ctrl_addr;
-	uint32_t rst_strobes_addr;
-	uint32_t de_scramble_cfg0_addr;
-	uint32_t de_scramble_cfg1_addr;
-	uint32_t cap_unmap_long_pkt_hdr_0_addr;
-	uint32_t cap_unmap_long_pkt_hdr_1_addr;
-	uint32_t captured_short_pkt_0_addr;
-	uint32_t captured_short_pkt_1_addr;
-	uint32_t captured_long_pkt_0_addr;
-	uint32_t captured_long_pkt_1_addr;
-	uint32_t captured_long_pkt_ftr_addr;
-	uint32_t captured_cphy_pkt_hdr_addr;
-	uint32_t lane0_misr_addr;
-	uint32_t lane1_misr_addr;
-	uint32_t lane2_misr_addr;
-	uint32_t lane3_misr_addr;
-	uint32_t total_pkts_rcvd_addr;
-	uint32_t stats_ecc_addr;
-	uint32_t total_crc_err_addr;
-	uint32_t de_scramble_type3_cfg0_addr;
-	uint32_t de_scramble_type3_cfg1_addr;
-	uint32_t de_scramble_type2_cfg0_addr;
-	uint32_t de_scramble_type2_cfg1_addr;
-	uint32_t de_scramble_type1_cfg0_addr;
-	uint32_t de_scramble_type1_cfg1_addr;
-	uint32_t de_scramble_type0_cfg0_addr;
-	uint32_t de_scramble_type0_cfg1_addr;
-
-	/*configurations */
-	uint32_t rst_srb_all;
-	uint32_t rst_done_shift_val;
-	uint32_t irq_mask_all;
-	uint32_t misr_enable_shift_val;
-	uint32_t vc_mode_shift_val;
-	uint32_t capture_long_pkt_en_shift;
-	uint32_t capture_short_pkt_en_shift;
-	uint32_t capture_cphy_pkt_en_shift;
-	uint32_t capture_long_pkt_dt_shift;
-	uint32_t capture_long_pkt_vc_shift;
-	uint32_t capture_short_pkt_vc_shift;
-	uint32_t capture_cphy_pkt_dt_shift;
-	uint32_t capture_cphy_pkt_vc_shift;
-	uint32_t ecc_correction_shift_en;
-	uint32_t phy_bist_shift_en;
-	uint32_t epd_mode_shift_en;
-	uint32_t eotp_shift_en;
-	uint32_t dyn_sensor_switch_shift_en;
-	uint32_t rup_aup_latch_shift;
-	bool     rup_aup_latch_supported;
-	uint32_t phy_num_mask;
-	uint32_t vc_mask;
-	uint32_t wc_mask;
-	uint32_t dt_mask;
-	uint32_t vc_shift;
-	uint32_t dt_shift;
-	uint32_t wc_shift;
-	uint32_t calc_crc_mask;
-	uint32_t expected_crc_mask;
-	uint32_t calc_crc_shift;
-	uint32_t lane_num_shift;
-	uint32_t lane_cfg_shift;
-	uint32_t phy_type_shift;
-	uint32_t phy_num_shift;
-	uint32_t tpg_mux_en_shift;
-	uint32_t tpg_num_sel_shift;
-	uint32_t long_pkt_strobe_rst_shift;
-	uint32_t short_pkt_strobe_rst_shift;
-	uint32_t cphy_pkt_strobe_rst_shift;
-	uint32_t unmapped_pkt_strobe_rst_shift;
-	uint32_t fatal_err_mask[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	uint32_t part_fatal_err_mask[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	uint32_t non_fatal_err_mask[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	uint32_t debug_irq_mask[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
-	uint32_t top_irq_mask[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
-	uint32_t rx_rx2_irq_mask;
-};
-
-/*
- *struct cam_ife_csid_ver2_rup_aup_mask: place holder for rup/aup mask parameter
- *
- * @rup_mask:                This stores value of rup mask  when rup and aup are split,
- *                           else it store value of unified rup aup mask.
- * @aup_mask:                This stores value of aup mask if rup and aup is split, else
- *                           this is to be ignored.
- * @rup_aup_set_mask:        This is used to store rup_aup_sync register mask when rup
- *                           and aup are split,else this value is to be ignored.
- */
-struct cam_ife_csid_ver2_rup_aup_mask {
-	uint32_t rup_mask;
-	uint32_t aup_mask;
-	uint32_t rup_aup_set_mask;
 };
 
 /*
@@ -282,9 +178,6 @@ struct cam_ife_csid_ver2_rup_aup_mask {
  *                          the corresponding paths
  * @sfe_shdr:               flag to indicate if sfe is inline shdr
  * @lcr_en:                 Flag to indicate if path is part can be input to LCR
- * @ts_comb_vcdt_en:        Indicates if Timestamp combined vcdt flag is enabled
- * @is_aeb_en:              Flag to indicate if aeb mode is enabled
- * @allow_epoch_cb:         Flag to indicate if epoch callback is allowed for last exposure
  *
  */
 struct cam_ife_csid_ver2_path_cfg {
@@ -330,9 +223,6 @@ struct cam_ife_csid_ver2_path_cfg {
 	bool                                 lcr_en;
 	bool                                 csid_out_unpack_msb;
 	bool                                 handle_camif_irq;
-	bool                                 ts_comb_vcdt_en;
-	bool                                 is_aeb_en;
-	bool                                 allow_epoch_cb;
 };
 
 struct cam_ife_csid_ver2_top_reg_info {
@@ -349,27 +239,6 @@ struct cam_ife_csid_ver2_top_reg_info {
 	uint32_t slave_sel_val;
 	uint32_t io_path_cfg_rst_val;
 	uint32_t dual_cfg_rst_val;
-	bool     sfe_pipeline_bypassed;
-};
-
-struct cam_ife_csid_ver2_mc_ctxt_reg_info {
-	uint32_t epoch_irq_cfg_addr;
-};
-
-struct cam_ife_csid_ver2_mc_bcast_reg_info {
-	uint32_t  pix_store_cfg_addr;
-};
-
-struct cam_ife_csid_ver2_mc_reg_info {
-	uint32_t           irq_comp_cfg0_addr;
-	uint32_t           ipp_src_ctxt_mask_shift;
-	uint32_t           ipp_dst_ctxt_mask_shift;
-	uint32_t           comp_sof_mask;
-	uint32_t           comp_eof_mask;
-	uint32_t           comp_epoch0_mask;
-	uint32_t           comp_rup_mask;
-	uint32_t           comp_subgrp0_mask;
-	uint32_t           comp_subgrp2_mask;
 };
 
 struct cam_ife_csid_ver2_path_reg_info {
@@ -381,10 +250,7 @@ struct cam_ife_csid_ver2_path_reg_info {
 	uint32_t ctrl_addr;
 	uint32_t debug_clr_cmd_addr;
 	uint32_t multi_vcdt_cfg0_addr;
-	uint32_t multi_vcdt_cfg1_addr;
 	uint32_t cfg1_addr;
-	uint32_t bin_cfg0_addr;
-	uint32_t pix_store_cfg0_addr;
 	uint32_t sparse_pd_extractor_cfg_addr;
 	uint32_t err_recovery_cfg0_addr;
 	uint32_t err_recovery_cfg1_addr;
@@ -398,7 +264,6 @@ struct cam_ife_csid_ver2_path_reg_info {
 	uint32_t epoch_irq_cfg_addr;
 	uint32_t epoch0_subsample_ptrn_addr;
 	uint32_t epoch1_subsample_ptrn_addr;
-	uint32_t debug_rup_aup_status;
 	uint32_t debug_camif_1_addr;
 	uint32_t debug_camif_0_addr;
 	uint32_t frm_drop_pattern_addr;
@@ -418,7 +283,6 @@ struct cam_ife_csid_ver2_path_reg_info {
 	uint32_t debug_misr_val3_addr;
 	uint32_t format_measure_cfg0_addr;
 	uint32_t format_measure_cfg1_addr;
-	uint32_t format_measure_cfg2_addr;
 	uint32_t format_measure0_addr;
 	uint32_t format_measure1_addr;
 	uint32_t format_measure2_addr;
@@ -430,7 +294,7 @@ struct cam_ife_csid_ver2_path_reg_info {
 	uint32_t timestamp_curr1_eof_addr;
 	uint32_t timestamp_perv0_eof_addr;
 	uint32_t timestamp_perv1_eof_addr;
-	uint32_t lut_bank_cfg_addr;
+        uint32_t lut_bank_cfg_addr;
 	uint32_t batch_id_cfg0_addr;
 	uint32_t batch_id_cfg1_addr;
 	uint32_t batch_period_cfg_addr;
@@ -450,8 +314,6 @@ struct cam_ife_csid_ver2_path_reg_info {
 	uint32_t secure_mask_cfg0;
 	uint32_t path_batch_status;
 	uint32_t path_frame_id;
-	uint32_t cfg2_addr;
-	uint32_t debug_sim_monitor;
 
 	/*Shift Bit Configurations*/
 	uint32_t start_mode_master;
@@ -471,7 +333,7 @@ struct cam_ife_csid_ver2_path_reg_info {
 	uint32_t crop_h_en_shift_val;
 	uint32_t drop_v_en_shift_val;
 	uint32_t drop_h_en_shift_val;
-	uint32_t pix_store_en_shift_val;
+        uint32_t pix_store_en_shift_val;
 	uint32_t early_eof_en_shift_val;
 	uint32_t bin_h_en_shift_val;
 	uint32_t bin_v_en_shift_val;
@@ -508,10 +370,7 @@ struct cam_ife_csid_ver2_path_reg_info {
 	uint32_t epoch0_irq_mask;
 	uint32_t epoch1_irq_mask;
 	uint32_t rup_aup_mask;
-	uint32_t rup_mask;
-	uint32_t aup_mask;
-	uint32_t rup_aup_set_mask;
-	uint32_t top_irq_mask[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
+	uint32_t top_irq_mask;
 	uint32_t epoch0_cfg_val;
 	uint32_t epoch1_cfg_val;
 	uint32_t epoch0_shift_val;
@@ -519,28 +378,21 @@ struct cam_ife_csid_ver2_path_reg_info {
 	uint32_t sof_retiming_dis_shift;
 	uint32_t capabilities;
 	uint32_t default_out_format;
-	bool     crop_drop_enable;
-	bool     disable_sof_retime_default;
-	bool     use_master_slave_default;
 };
 
 struct cam_ife_csid_ver2_common_reg_info {
 	uint32_t hw_version_addr;
 	uint32_t cfg0_addr;
-	uint32_t cfg1_addr;
 	uint32_t global_cmd_addr;
 	uint32_t reset_cfg_addr;
 	uint32_t reset_cmd_addr;
 	uint32_t rup_aup_cmd_addr;
-	uint32_t rup_cmd_addr;
-	uint32_t aup_cmd_addr;
 	uint32_t offline_cmd_addr;
 	uint32_t shdr_master_slave_cfg_addr;
-	uint32_t top_irq_status_addr[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
-	uint32_t top_irq_mask_addr[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
-	uint32_t top_irq_clear_addr[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
-	uint32_t top_irq_set_addr[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
-	uint32_t multi_sensor_mode_addr;
+	uint32_t top_irq_status_addr;
+	uint32_t top_irq_mask_addr;
+	uint32_t top_irq_clear_addr;
+	uint32_t top_irq_set_addr;
 	uint32_t irq_cmd_addr;
 	uint32_t buf_done_irq_status_addr;
 	uint32_t buf_done_irq_mask_addr;
@@ -548,19 +400,13 @@ struct cam_ife_csid_ver2_common_reg_info {
 	uint32_t buf_done_irq_set_addr;
 	uint32_t test_bus_ctrl;
 	uint32_t test_bus_debug;
+	uint32_t path_domain_id_cfg0;
+	uint32_t path_domain_id_cfg1;
 	uint32_t drv_cfg0_addr;
 	uint32_t drv_cfg1_addr;
 	uint32_t drv_cfg2_addr;
 	uint32_t debug_drv_0_addr;
 	uint32_t debug_drv_1_addr;
-	uint32_t debug_sensor_hbi_irq_vcdt_addr;
-	uint32_t debug_violation_addr;
-	uint32_t debug_cfg_addr;
-	uint32_t debug_err_vec_irq[CAM_IFE_CSID_DEBUG_VEC_ERR_REGS];
-	uint32_t debug_err_vec_cfg;
-	uint32_t debug_err_vec_ts_lb;
-	uint32_t debug_err_vec_ts_mb;
-	uint32_t rx_mode_id_cfg1_addr;
 
 	/*Shift Bit Configurations*/
 	uint32_t rst_done_shift_val;
@@ -571,8 +417,6 @@ struct cam_ife_csid_ver2_common_reg_info {
 	uint32_t vfr_en_shift_val;
 	uint32_t decode_format_shift_val;
 	uint32_t decode_format1_shift_val;
-	uint32_t decode_format2_shift_val;
-	uint32_t decode_format3_shift_val;
 	bool     decode_format1_supported;
 	uint32_t decode_format_mask;
 	uint32_t start_mode_shift_val;
@@ -613,12 +457,9 @@ struct cam_ife_csid_ver2_common_reg_info {
 	uint32_t stream_id_y_offset_shift_val;
 	uint32_t multi_vcdt_vc1_shift_val;
 	uint32_t multi_vcdt_dt1_shift_val;
-	uint32_t multi_vcdt_dt2_shift_val;
-	uint32_t multi_vcdt_dt3_shift_val;
 	uint32_t multi_vcdt_ts_combo_en_shift_val;
 	uint32_t multi_vcdt_en_shift_val;
 	uint32_t mup_shift_val;
-	uint32_t rup_aup_set_shift_val;
 	uint32_t shdr_slave_ppp_shift;
 	uint32_t shdr_slave_rdi2_shift;
 	uint32_t shdr_slave_rdi1_shift;
@@ -650,23 +491,16 @@ struct cam_ife_csid_ver2_common_reg_info {
 	uint32_t overflow_ctrl_en;
 	uint32_t early_eof_supported;
 	uint32_t global_reset;
-	uint32_t aup_rup_supported;
+	uint32_t rup_supported;
 	uint32_t only_master_rup;
 	uint32_t sfe_ipp_input_rdi_res;
 	uint32_t phy_sel_base_idx;
-	uint32_t num_dt_supported;
 	bool     timestamp_enabled_in_cfg0;
 	bool     camif_irq_support;
-	bool     ts_comb_vcdt_en;
-	bool     direct_cid_config;
 	uint32_t drv_rup_en_val_map[CAM_IFE_PIX_PATH_RES_MAX];
 	uint32_t drv_path_idle_en_val_map[CAM_ISP_MAX_PATHS];
-	uint32_t path_domain_id_cfg0;
-	uint32_t path_domain_id_cfg1;
-	uint32_t path_domain_id_cfg2;
 
 	/* Masks */
-	uint32_t ts_comb_vcdt_mask;
 	uint32_t pxl_cnt_mask;
 	uint32_t line_cnt_mask;
 	uint32_t hblank_max_mask;
@@ -683,22 +517,17 @@ struct cam_ife_csid_ver2_common_reg_info {
 	uint32_t format_measure_height_shift_val;
 	uint32_t format_measure_width_mask_val;
 	uint32_t format_measure_width_shift_val;
-	uint32_t format_measure_max_hbi_shift;
-	uint32_t format_measure_min_hbi_mask;
 	uint32_t measure_en_hbi_vbi_cnt_mask;
 	uint32_t measure_pixel_line_en_mask;
 	uint32_t ipp_irq_mask_all;
 	uint32_t rdi_irq_mask_all;
 	uint32_t ppp_irq_mask_all;
 	uint32_t udi_irq_mask_all;
-	uint32_t top_err_irq_mask[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
-	uint32_t top_reset_irq_mask[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
+	uint32_t top_err_irq_mask;
+	uint32_t top_reset_irq_mask;
 	uint32_t top_buf_done_irq_mask;
-	uint32_t top_top2_irq_mask;
 	uint32_t epoch_factor;
 	uint32_t decode_format_payload_only;
-	uint32_t capabilities;
-	uint32_t sync_reset_ctrl_testbus_val;
 };
 
 /**
@@ -735,29 +564,19 @@ struct cam_ife_csid_ver2_reg_info {
 	struct cam_irq_controller_reg_info               *path_irq_reg_info[
 		CAM_IFE_PIX_PATH_RES_MAX];
 	const struct cam_ife_csid_ver2_common_reg_info   *cmn_reg;
-	const struct cam_ife_csid_ver2_csi2_rx_reg_info  *csi2_reg;
+	const struct cam_ife_csid_csi2_rx_reg_info       *csi2_reg;
 	const struct cam_ife_csid_ver2_path_reg_info     *path_reg[
 						    CAM_IFE_PIX_PATH_RES_MAX];
 	const struct cam_ife_csid_ver2_top_reg_info      *top_reg;
-	const struct cam_ife_csid_ver2_mc_reg_info       *ipp_mc_reg;
 	const uint32_t                                    need_top_cfg;
 	const uint32_t                                    csid_cust_node_map[
 		    CAM_IFE_CSID_HW_NUM_MAX];
 	const int                                         input_core_sel[
 		    CAM_IFE_CSID_HW_NUM_MAX][CAM_IFE_CSID_INPUT_CORE_SEL_MAX];
-	const struct cam_ife_csid_top_irq_desc           (*top_irq_desc)[][32];
-	const struct cam_ife_csid_irq_desc               (*rx_irq_desc)[][32];
-	const char*                                      (*debug_vec_desc)[][32];
+	const struct cam_ife_csid_irq_desc               *rx_irq_desc;
 	const struct cam_ife_csid_irq_desc               *path_irq_desc;
-	const uint32_t                                   *num_top_err_irqs;
-	const uint32_t                                   *num_rx_err_irqs;
-	const uint32_t                                    num_path_err_irqs;
-	const struct cam_ife_csid_top_debug_mask         *top_debug_mask;
-	const struct cam_ife_csid_rx_debug_mask          *rx_debug_mask;
-	const uint32_t                                    num_top_regs;
-	const uint32_t                                    num_rx_regs;
-	bool                                              is_ife_sfe_mapped;
-	bool                                              dynamic_drv_supported;
+	const struct cam_ife_csid_top_irq_desc           *top_irq_desc;
+	const uint32_t                                    num_top_err_irqs;
 };
 
 /*
@@ -794,14 +613,10 @@ struct cam_ife_csid_ver2_reg_info {
  * @buf_done_irq_handle:      Buf done irq handle
  * @top_err_irq_handle:       Top Err IRQ handle
  * @top_info_irq_handle:      Top Info IRQ handle
- * @top_mc_irq_handle:        Top multi context irq handle
  * @sync_mode:                Master/Slave modes
  * @mup:                      MUP for incoming VC of next frame
  * @discard_frame_per_path:   Count of paths dropping initial frames
  * @drv_init_done:            Indicates if drv init config is done
- * @is_drv_config_en:         If drv config is enabled
- * @standby_asserted:         Standby was asserted at stream off
- * @crc_error_threshold:      CRC error threshold to be treated as fatal error
  *
  */
 struct cam_ife_csid_ver2_hw {
@@ -809,10 +624,10 @@ struct cam_ife_csid_ver2_hw {
 						    [CAM_IFE_PIX_PATH_RES_MAX];
 	struct cam_ife_csid_cid_data           cid_data[CAM_IFE_CSID_CID_MAX];
 	struct cam_ife_csid_ver2_top_cfg       top_cfg;
-	struct cam_ife_csid_ver2_rx_cfg        rx_cfg;
+	struct cam_ife_csid_rx_cfg             rx_cfg;
 	struct cam_ife_csid_hw_counters        counters;
 	struct cam_ife_csid_hw_flags           flags;
-	struct cam_ife_csid_ver2_debug_info    debug_info;
+	struct cam_ife_csid_debug_info         debug_info;
 	struct cam_ife_csid_timestamp          timestamp;
 	struct cam_ife_csid_ver2_evt_payload   rx_evt_payload[
 						CAM_IFE_CSID_VER2_PAYLOAD_MAX];
@@ -823,10 +638,8 @@ struct cam_ife_csid_ver2_hw {
 	spinlock_t                             lock_state;
 	spinlock_t                             path_payload_lock;
 	spinlock_t                             rx_payload_lock;
-	void                                  *top_irq_controller
-						[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
-	void                                  *rx_irq_controller
-						[CAM_IFE_CSID_RX_IRQ_STATUS_REG_MAX];
+	void                                  *top_irq_controller;
+	void                                  *rx_irq_controller;
 	void                                  *path_irq_controller[CAM_IFE_PIX_PATH_RES_MAX];
 	void                                  *buf_done_irq_controller;
 	struct cam_hw_intf                    *hw_intf;
@@ -842,19 +655,12 @@ struct cam_ife_csid_ver2_hw {
 	void                                  *tasklet;
 	int                                    reset_irq_handle;
 	int                                    buf_done_irq_handle;
-	int                                    top_err_irq_handle
-						[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
-	int                                    top_info_irq_handle
-						[CAM_IFE_CSID_TOP_IRQ_STATUS_REG_MAX];
-	int                                    top_mc_irq_handle;
-	int                                    top_top2_irq_handle;
+	int                                    top_err_irq_handle;
+	int                                    top_info_irq_handle;
 	enum cam_isp_hw_sync_mode              sync_mode;
 	uint32_t                               mup;
 	atomic_t                               discard_frame_per_path;
 	bool                                   drv_init_done;
-	bool                                   is_drv_config_en;
-	bool                                   standby_asserted;
-	uint32_t                               crc_error_threshold;
 };
 
 /*
@@ -882,7 +688,7 @@ struct cam_ife_csid_ver2_res_mini_dump {
 struct cam_ife_csid_ver2_mini_dump_data {
 	struct cam_ife_csid_ver2_res_mini_dump  res[CAM_IFE_PIX_PATH_RES_MAX];
 	struct cam_ife_csid_hw_flags            flags;
-	struct cam_ife_csid_ver2_rx_cfg         rx_cfg;
+	struct cam_ife_csid_rx_cfg              rx_cfg;
 	struct cam_ife_csid_cid_data            cid_data[CAM_IFE_CSID_CID_MAX];
 	uint64_t                                clk_rate;
 	uint8_t                                 hw_state;

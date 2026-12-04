@@ -12,7 +12,7 @@
 #include "cam_cpas_api.h"
 
 #define SFE_CORE_BASE_IDX           0
-#define CAM_SFE_PERF_CNT_MAX        8
+#define CAM_SFE_PERF_CNT_MAX        2
 
 enum cam_sfe_core_id {
 	CAM_SFE_CORE_0,
@@ -66,7 +66,6 @@ struct cam_sfe_generic_debug_config {
 	uint32_t  sfe_sensor_sel;
 	uint32_t  num_counters;
 	uint32_t  sfe_perf_counter_val[CAM_SFE_PERF_CNT_MAX];
-	uint32_t  sfe_bus_wr_perf_counter_val[CAM_SFE_PERF_CNT_MAX];
 };
 
 /*
@@ -121,12 +120,10 @@ struct cam_sfe_fe_update_args {
  *
  * @node_res:                ISP Resource
  * @clk_rate:                Clock rate requested
- * @vote_level:              DRV vote level corresponding to requested rate
  */
 struct cam_sfe_clock_update_args {
 	struct cam_isp_resource_node      *node_res;
 	uint64_t                           clk_rate;
-	uint32_t                           vote_level;
 };
 
 /*
@@ -203,7 +200,6 @@ struct cam_sfe_top_irq_evt_payload {
  * @error_type:              Identify different errors
  * @evt_id:                  IRQ event
  * @ts:                      Timestamp
- * @last_consumed_addr:      Last consumed addr for resource
  */
 struct cam_sfe_bus_wr_irq_evt_payload {
 	struct list_head           list;
@@ -215,7 +211,6 @@ struct cam_sfe_bus_wr_irq_evt_payload {
 	uint32_t                   error_type;
 	uint32_t                   evt_id;
 	struct cam_isp_timestamp   ts;
-	uint32_t                   last_consumed_addr;
 };
 
 /*
@@ -316,7 +311,6 @@ struct cam_sfe_hw_sfe_in_acquire_args {
  * @is_master:               In case of Dual SFE, this is Master or Slave.
  * @cdm_ops:                 CDM operations
  * @use_wm_pack:             Flag to indicalte packing at WM side
- * @comp_grp_id:             SFE bus comp group id
  */
 struct cam_sfe_hw_sfe_out_acquire_args {
 	struct cam_isp_resource_node         *rsrc_node;
@@ -327,7 +321,6 @@ struct cam_sfe_hw_sfe_out_acquire_args {
 	uint32_t                              is_master;
 	struct cam_cdm_utils_ops             *cdm_ops;
 	bool                                  use_wm_pack;
-	uint32_t                              comp_grp_id;
 };
 
 /*
@@ -358,13 +351,13 @@ struct cam_sfe_acquire_args {
 };
 
 /*
- * cam_sfe_get_num_hws()
+ * cam_sfe_get_num_sfes()
  *
  * @brief : Populates number of SFEs.
  *
  * @num_sfes : Fills number of SFEs in the address passed.
  */
-void cam_sfe_get_num_hws(uint32_t *num_sfes);
+void cam_sfe_get_num_sfes(uint32_t *num_sfes);
 
 /*
  * cam_sfe_hw_init()

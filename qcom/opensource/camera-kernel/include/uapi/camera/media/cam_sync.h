@@ -320,7 +320,11 @@ struct cam_generic_fence_input_info {
 	__u32 num_valid_params;
 	__u32 valid_param_mask;
 	__s32 params[3];
-	struct cam_generic_fence_config fence_cfg[1];
+	/* One-element placeholder keeps sizeof() and the UAPI layout */
+	union {
+		struct cam_generic_fence_config __fence_cfg_1elem;
+		__DECLARE_FLEX_ARRAY(struct cam_generic_fence_config, fence_cfg);
+	};
 };
 
 /**

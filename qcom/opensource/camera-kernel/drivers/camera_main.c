@@ -328,4 +328,8 @@ module_init(camera_init);
 module_exit(camera_exit);
 
 MODULE_DESCRIPTION("Spectra camera driver");
+#if KERNEL_VERSION(5, 16, 0) <= LINUX_VERSION_CODE
+/* Linux 5.16 moved the dma-buf exports into the DMA_BUF namespace. */
+MODULE_IMPORT_NS(DMA_BUF);
+#endif
 MODULE_LICENSE("GPL v2");

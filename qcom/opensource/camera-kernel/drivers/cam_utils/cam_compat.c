@@ -441,6 +441,40 @@ int cam_req_mgr_ordered_list_cmp(void *priv,
 		list_entry(head_2, struct cam_subdev, list));
 }
 
+#if (KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE)
+int cam_compat_util_get_dmabuf_va(struct dma_buf *dmabuf, uintptr_t *vaddr)
+{
+	struct iosys_map mapping = {0};
+#if (KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE)
+	int error_code = dma_buf_vmap_unlocked(dmabuf, &mapping);
+#else
+	int error_code = dma_buf_vmap(dmabuf, &mapping);
+#endif
+
+	if (error_code) {
+		*vaddr = 0;
+	} else {
+		*vaddr = (mapping.is_iomem) ?
+			(uintptr_t)mapping.vaddr_iomem : (uintptr_t)mapping.vaddr;
+		CAM_DBG(CAM_MEM,
+			"dmabuf=%p, *vaddr=%p, is_iomem=%d, vaddr_iomem=%p, vaddr=%p",
+			dmabuf, *vaddr, mapping.is_iomem, mapping.vaddr_iomem, mapping.vaddr);
+	}
+
+	return error_code;
+}
+
+void cam_compat_util_put_dmabuf_va(struct dma_buf *dmabuf, void *vaddr)
+{
+	struct iosys_map mapping = IOSYS_MAP_INIT_VADDR(vaddr);
+
+#if (KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE)
+	dma_buf_vunmap_unlocked(dmabuf, &mapping);
+#else
+	dma_buf_vunmap(dmabuf, &mapping);
+#endif
+}
+#else
 int cam_compat_util_get_dmabuf_va(struct dma_buf *dmabuf, uintptr_t *vaddr)
 {
 	struct dma_buf_map mapping;
@@ -465,6 +499,7 @@ void cam_compat_util_put_dmabuf_va(struct dma_buf *dmabuf, void *vaddr)
 
 	dma_buf_vunmap(dmabuf, &mapping);
 }
+#endif
 
 void cam_i3c_driver_remove(struct i3c_device *client)
 {
@@ -561,3 +596,80 @@ int cam_get_subpart_info(uint32_t *part_info, int *num_cam)
 	return 0;
 }
 #endif
+
+int16_t cam_get_gpio_counts(struct cam_hw_soc_info *soc_info)
+{
+	struct device_node *of_node = NULL;
+	int16_t gpio_array_size = 0;
+
+	of_node = soc_info->dev->of_node;
+#if KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE
+	gpio_array_size = of_count_phandle_with_args(
+		of_node, "gpios", "#gpio-cells");
+#else
+	gpio_array_size = of_gpio_count(of_node);
+#endif
+
+	return gpio_array_size;
+}
+
+uint16_t cam_get_named_gpio(struct cam_hw_soc_info *soc_info,
+	int index)
+{
+	struct device_node *of_node = NULL;
+	uint16_t gpio_pin = 0;
+
+	of_node = soc_info->dev->of_node;
+#if KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE
+	gpio_pin = of_get_named_gpio(of_node, "gpios", index);
+#else
+	gpio_pin = of_get_gpio(of_node, index);
+#endif
+
+	return gpio_pin;
+}
+
+/*
+ * Linux 6.2 takes the dma-buf reservation lock in the callers of the map,
+ * vmap and attachment functions; use the _unlocked variants there.
+ */
+struct sg_table *cam_compat_dmabuf_map_attach(struct dma_buf_attachment *attach,
+	enum dma_data_direction dma_dir)
+{
+#if (KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE)
+	return dma_buf_map_attachment_unlocked(attach, dma_dir);
+#else
+	return dma_buf_map_attachment(attach, dma_dir);
+#endif
+}
+
+void cam_compat_dmabuf_unmap_attach(struct dma_buf_attachment *attach,
+	struct sg_table *table, enum dma_data_direction dma_dir)
+{
+#if (KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE)
+	dma_buf_unmap_attachment_unlocked(attach, table, dma_dir);
+#else
+	dma_buf_unmap_attachment(attach, table, dma_dir);
+#endif
+}
+
+/* Linux 6.3 added the gfp argument of iommu_map() and iommu_map_sg(). */
+int cam_iommu_map(struct iommu_domain *domain,
+	unsigned long iova, phys_addr_t paddr, size_t size, int prot)
+{
+#if KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE
+	return iommu_map(domain, iova, paddr, size, prot, GFP_ATOMIC);
+#else
+	return iommu_map(domain, iova, paddr, size, prot);
+#endif
+}
+
+ssize_t cam_iommu_map_sg(struct iommu_domain *domain,
+	unsigned long iova, struct scatterlist *sg, unsigned int nents, int prot)
+{
+#if KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE
+	return iommu_map_sg(domain, iova, sg, nents, prot, GFP_ATOMIC);
+#else
+	return iommu_map_sg(domain, iova, sg, nents, prot);
+#endif
+}

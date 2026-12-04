@@ -157,7 +157,11 @@ struct cam_cdm_bl_request {
 	uint32_t cmd_arrary_count;
 	struct cam_kmd_buf_info *genirq_buff;
 	uint64_t cookie;
-	struct cam_cdm_bl_cmd cmd[1];
+	/* One-element placeholder keeps sizeof() and the UAPI layout */
+	union {
+		struct cam_cdm_bl_cmd __cmd_1elem;
+		__DECLARE_FLEX_ARRAY(struct cam_cdm_bl_cmd, cmd);
+	};
 };
 
 /**

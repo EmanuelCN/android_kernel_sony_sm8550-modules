@@ -537,10 +537,31 @@ static const struct of_device_id cam_actuator_i2c_driver_dt_match[] = {
 };
 MODULE_DEVICE_TABLE(of, cam_actuator_i2c_driver_dt_match);
 
+#if KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE
+/*
+ * Linux 6.3 dropped the i2c_device_id argument of the I2C probe and 6.1 the
+ * return value of remove. Look the ID up as the I2C core used to.
+ */
+static int cam_actuator_driver_i2c_probe_compat(struct i2c_client *client)
+{
+	return cam_actuator_driver_i2c_probe(client, i2c_client_get_device_id(client));
+}
+
+static void cam_actuator_driver_i2c_remove_compat(struct i2c_client *client)
+{
+	cam_actuator_driver_i2c_remove(client);
+}
+#endif
+
 struct i2c_driver cam_actuator_i2c_driver = {
 	.id_table = i2c_id,
+#if KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE
+	.probe  = cam_actuator_driver_i2c_probe_compat,
+	.remove = cam_actuator_driver_i2c_remove_compat,
+#else
 	.probe  = cam_actuator_driver_i2c_probe,
 	.remove = cam_actuator_driver_i2c_remove,
+#endif
 	.driver = {
 		.of_match_table = cam_actuator_i2c_driver_dt_match,
 		.owner = THIS_MODULE,

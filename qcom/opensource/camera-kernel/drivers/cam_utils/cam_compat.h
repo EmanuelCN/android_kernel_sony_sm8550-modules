@@ -11,9 +11,16 @@
 #include <linux/platform_device.h>
 #include <linux/component.h>
 #include <linux/iommu.h>
+#if KERNEL_VERSION(6, 2, 0) <= LINUX_VERSION_CODE
+#include <linux/firmware/qcom/qcom_scm.h>
+#else
 #include <linux/qcom_scm.h>
+#endif
 #include <linux/list_sort.h>
+#if KERNEL_VERSION(6, 1, 0) > LINUX_VERSION_CODE
 #include <linux/dma-iommu.h>
+#endif
+#include <linux/of_gpio.h>
 #include <soc/qcom/of_common.h>
 
 #include "cam_csiphy_dev.h"
@@ -76,5 +83,22 @@ int cam_i3c_driver_remove(struct i3c_device *client);
 long cam_dma_buf_set_name(struct dma_buf *dmabuf, const char *name);
 
 int cam_get_subpart_info(uint32_t *part_info, int *num_cam);
+
+int16_t cam_get_gpio_counts(struct cam_hw_soc_info *soc_info);
+
+uint16_t cam_get_named_gpio(struct cam_hw_soc_info *soc_info,
+	int index);
+
+struct sg_table *cam_compat_dmabuf_map_attach(struct dma_buf_attachment *attach,
+	enum dma_data_direction dma_dir);
+
+void cam_compat_dmabuf_unmap_attach(struct dma_buf_attachment *attach,
+	struct sg_table *table, enum dma_data_direction dma_dir);
+
+int cam_iommu_map(struct iommu_domain *domain,
+	unsigned long iova, phys_addr_t paddr, size_t size, int prot);
+
+ssize_t cam_iommu_map_sg(struct iommu_domain *domain,
+	unsigned long iova, struct scatterlist *sg, unsigned int nents, int prot);
 
 #endif /* _CAM_COMPAT_H_ */

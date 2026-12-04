@@ -9837,7 +9837,7 @@ static int cam_isp_packet_generic_blob_handler(void *user_data,
 			prepare->priv;
 		clock_config_size = sizeof(struct cam_isp_clock_config) +
 			((clock_config->num_rdi - 1) *
-			sizeof(clock_config->rdi_hz));
+			sizeof(clock_config->__rdi_hz_1elem));
 		memcpy(&prepare_hw_data->bw_clk_config.ife_clock_config, clock_config,
 			clock_config_size);
 		prepare_hw_data->bw_clk_config.ife_clock_config_valid = true;
@@ -10634,7 +10634,7 @@ static int cam_sfe_packet_generic_blob_handler(void *user_data,
 			prepare->priv;
 		clock_config_size = sizeof(struct cam_isp_clock_config) +
 			((clock_config->num_rdi - 1) *
-			sizeof(clock_config->rdi_hz));
+			sizeof(clock_config->__rdi_hz_1elem));
 		memcpy(&prepare_hw_data->bw_clk_config.sfe_clock_config, clock_config,
 			clock_config_size);
 		prepare_hw_data->bw_clk_config.sfe_clock_config_valid = true;

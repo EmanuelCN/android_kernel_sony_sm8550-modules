@@ -669,10 +669,31 @@ static const struct of_device_id cam_eeprom_i2c_dt_match[] = {
 
 MODULE_DEVICE_TABLE(of, cam_eeprom_i2c_dt_match);
 
+#if KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE
+/*
+ * Linux 6.3 dropped the i2c_device_id argument of the I2C probe and 6.1 the
+ * return value of remove. Look the ID up as the I2C core used to.
+ */
+static int cam_eeprom_i2c_driver_probe_compat(struct i2c_client *client)
+{
+	return cam_eeprom_i2c_driver_probe(client, i2c_client_get_device_id(client));
+}
+
+static void cam_eeprom_i2c_driver_remove_compat(struct i2c_client *client)
+{
+	cam_eeprom_i2c_driver_remove(client);
+}
+#endif
+
 struct i2c_driver cam_eeprom_i2c_driver = {
 	.id_table = cam_eeprom_i2c_id,
+#if KERNEL_VERSION(6, 3, 0) <= LINUX_VERSION_CODE
+	.probe  = cam_eeprom_i2c_driver_probe_compat,
+	.remove = cam_eeprom_i2c_driver_remove_compat,
+#else
 	.probe  = cam_eeprom_i2c_driver_probe,
 	.remove = cam_eeprom_i2c_driver_remove,
+#endif
 	.driver = {
 		.name = EEPROM_DRIVER_I2C,
 		.owner = THIS_MODULE,
@@ -681,6 +702,14 @@ struct i2c_driver cam_eeprom_i2c_driver = {
 	},
 };
 
+#if KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE
+/* Linux 5.18 dropped the return value of the SPI remove. */
+static void cam_eeprom_spi_driver_remove_compat(struct spi_device *sdev)
+{
+	cam_eeprom_spi_driver_remove(sdev);
+}
+#endif
+
 static struct spi_driver cam_eeprom_spi_driver = {
 	.driver = {
 		.name = "qcom_eeprom",
@@ -688,7 +717,11 @@ static struct spi_driver cam_eeprom_spi_driver = {
 		.of_match_table = cam_eeprom_dt_match,
 	},
 	.probe = cam_eeprom_spi_driver_probe,
+#if KERNEL_VERSION(5, 18, 0) <= LINUX_VERSION_CODE
+	.remove = cam_eeprom_spi_driver_remove_compat,
+#else
 	.remove = cam_eeprom_spi_driver_remove,
+#endif
 };
 
 static struct i3c_device_id eeprom_i3c_id[MAX_I3C_DEVICE_ID_ENTRIES + 1];

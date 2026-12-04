@@ -5,6 +5,7 @@
  */
 
 #include <linux/interconnect.h>
+#include <linux/version.h>
 #include <dt-bindings/interconnect/qcom,icc.h>
 #include "cam_soc_bus.h"
 
@@ -90,6 +91,20 @@ end:
 
 }
 
+/*
+ * Linux 6.5 dropped icc_get() with global node IDs; look the path up by its
+ * name in the interconnect-names of the device node instead.
+ */
+static struct icc_path *cam_soc_icc_get(struct device *dev,
+	struct cam_soc_bus_client_common_data *common_data)
+{
+#if KERNEL_VERSION(6, 5, 0) <= LINUX_VERSION_CODE
+	return of_icc_get(dev, common_data->name);
+#else
+	return icc_get(dev, common_data->src_id, common_data->dst_id);
+#endif
+}
+
 int cam_soc_bus_client_register(struct platform_device *pdev,
 	struct device_node *dev_node, void **client,
 	struct cam_soc_bus_client_common_data *common_data)
@@ -118,8 +133,7 @@ int cam_soc_bus_client_register(struct platform_device *pdev,
 	bus_client->client_data = bus_client_data;
 	bus_client->common_data = common_data;
 	if (bus_client->common_data->is_drv_port) {
-		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_HIGH] = icc_get(&pdev->dev,
-			bus_client->common_data->src_id, bus_client->common_data->dst_id);
+		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_HIGH] = cam_soc_icc_get(&pdev->dev, bus_client->common_data);
 		if (IS_ERR_OR_NULL(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_HIGH])) {
 			CAM_ERR(CAM_UTIL,
 				"Failed to register DRV bus client Bus Client=[%s] : src=%d, dst=%d bus_path:%d",
@@ -129,8 +143,7 @@ int cam_soc_bus_client_register(struct platform_device *pdev,
 			goto error;
 		}
 
-		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_LOW] = icc_get(&pdev->dev,
-			bus_client->common_data->src_id, bus_client->common_data->dst_id);
+		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_LOW] = cam_soc_icc_get(&pdev->dev, bus_client->common_data);
 		if (IS_ERR_OR_NULL(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_DRV_LOW])) {
 			CAM_ERR(CAM_UTIL,
 				"Failed to register DRV bus client Bus Client=[%s] : src=%d, dst=%d bus_path:%d",
@@ -160,8 +173,7 @@ int cam_soc_bus_client_register(struct platform_device *pdev,
 			goto fail_unregister_client;
 		}
 	} else {
-		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_HLOS] = icc_get(&pdev->dev,
-			bus_client->common_data->src_id, bus_client->common_data->dst_id);
+		bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_HLOS] = cam_soc_icc_get(&pdev->dev, bus_client->common_data);
 		if (IS_ERR_OR_NULL(bus_client_data->icc_data[CAM_SOC_BUS_PATH_DATA_HLOS])) {
 			CAM_ERR(CAM_UTIL, "failed to register HLOS bus client");
 			rc = -EINVAL;

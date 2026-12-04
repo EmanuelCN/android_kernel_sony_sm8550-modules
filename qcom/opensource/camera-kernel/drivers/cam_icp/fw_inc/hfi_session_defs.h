@@ -53,7 +53,11 @@ struct mem_map_region_data {
 struct hfi_cmd_ipe_bps_map {
 	uint64_t                   user_data;
 	uint32_t                   mem_map_request_num;
-	struct mem_map_region_data mem_map_region_sets[1];
+	/* One-element placeholder keeps sizeof() and the UAPI layout */
+	union {
+		struct mem_map_region_data __mem_map_region_sets_1elem;
+		__DECLARE_FLEX_ARRAY(struct mem_map_region_data, mem_map_region_sets);
+	};
 } __packed;
 
 /**
@@ -77,7 +81,11 @@ struct hfi_cmd_ipe_bps_map_ack {
  */
 struct abort_data {
 	uint32_t num_req_ids;
-	uint32_t num_req_id[1];
+	/* One-element placeholder keeps sizeof() and the UAPI layout */
+	union {
+		uint32_t __num_req_id_1elem;
+		__DECLARE_FLEX_ARRAY(uint32_t, num_req_id);
+	};
 };
 
 /**
@@ -171,7 +179,14 @@ struct hfi_cmd_ipebps_async {
 	uint32_t num_fw_handles;
 	uint32_t fw_handles[1];
 	union {
-		uint32_t direct[1];
+		/*
+		 * direct[] keeps its one-element size for the packet size
+		 * computations; the payload is copied through direct_flex.
+		 */
+		union {
+			uint32_t direct[1];
+			__DECLARE_FLEX_ARRAY(uint32_t, direct_flex);
+		};
 		uint32_t indirect;
 	} payload;
 } __packed;
@@ -217,7 +232,11 @@ struct hfi_msg_ipebps_async_ack {
 	uint64_t user_data1;
 	uint64_t user_data2;
 	uint32_t err_type;
-	uint32_t msg_data[1];
+	/* One-element placeholder keeps sizeof() and the UAPI layout */
+	union {
+		uint32_t __msg_data_1elem;
+		__DECLARE_FLEX_ARRAY(uint32_t, msg_data);
+	};
 } __packed;
 
 /**

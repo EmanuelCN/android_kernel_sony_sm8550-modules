@@ -195,13 +195,25 @@ static int cam_cpas_parse_mnoc_node(struct cam_cpas *cpas_core,
 	int rc = 0, count = 0, i;
 	bool ib_voting_needed = false, is_rt_port = false;
 	struct of_phandle_args src_args = {0}, dst_args = {0};
+	const char *names_prop = "interconnect-names";
+	bool use_path_names;
 
 	ib_voting_needed = of_property_read_bool(curr_node_ptr->tree_dev_node,
 		"ib-bw-voting-needed");
 	is_rt_port = of_property_read_bool(curr_node_ptr->tree_dev_node, "rt-axi-port");
 
 	if (soc_private->bus_icc_based) {
-		count = of_property_count_strings(mnoc_node, "interconnect-names");
+		/*
+		 * Linux 6.5+ can only look interconnect paths up by name: the
+		 * port then names its paths in "cam-icc-path-names", and the
+		 * paths themselves are listed on the CPAS node.
+		 */
+		use_path_names = of_property_count_strings(mnoc_node,
+			"cam-icc-path-names") > 0;
+		if (use_path_names)
+			names_prop = "cam-icc-path-names";
+
+		count = of_property_count_strings(mnoc_node, names_prop);
 		if (count <= 0) {
 			CAM_ERR(CAM_CPAS, "no interconnect-names found");
 			count = 0;
@@ -223,12 +235,15 @@ static int cam_cpas_parse_mnoc_node(struct cam_cpas *cpas_core,
 			}
 
 			cpas_core->axi_port[*mnoc_idx].axi_port_node = mnoc_node;
-			rc = of_property_read_string_index(mnoc_node, "interconnect-names", i,
+			rc = of_property_read_string_index(mnoc_node, names_prop, i,
 				&cpas_core->axi_port[*mnoc_idx].bus_client.common_data.name);
 			if (rc) {
-				CAM_ERR(CAM_CPAS, "failed to read interconnect-names rc=%d", rc);
+				CAM_ERR(CAM_CPAS, "failed to read %s rc=%d", names_prop, rc);
 				return rc;
 			}
+
+			if (use_path_names)
+				goto path_ids_done;
 
 			rc = of_parse_phandle_with_args(mnoc_node, "interconnects",
 				"#interconnect-cells", (2 * i), &src_args);
@@ -265,6 +280,7 @@ static int cam_cpas_parse_mnoc_node(struct cam_cpas *cpas_core,
 
 			cpas_core->axi_port[*mnoc_idx].bus_client.common_data.dst_id =
 				dst_args.args[0];
+path_ids_done:
 			cpas_core->axi_port[*mnoc_idx].bus_client.common_data.num_usecases = 2;
 			cpas_core->axi_port[*mnoc_idx].axi_port_name =
 				cpas_core->axi_port[*mnoc_idx].bus_client.common_data.name;

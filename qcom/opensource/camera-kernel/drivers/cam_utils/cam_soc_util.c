@@ -14,6 +14,7 @@
 #include "cam_debug_util.h"
 #include "cam_cx_ipeak.h"
 #include "cam_mem_mgr.h"
+#include "cam_compat.h"
 #include "cam_presil_hw_access.h"
 
 #define CAM_TO_MASK(bitn)          (1 << (int)(bitn))
@@ -2173,7 +2174,7 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 		return -EINVAL;
 	}
 
-	gpio_array_size = of_gpio_count(of_node);
+	gpio_array_size = cam_get_gpio_counts(soc_info);
 
 	if (gpio_array_size <= 0)
 		return 0;
@@ -2185,7 +2186,7 @@ static int cam_soc_util_get_gpio_info(struct cam_hw_soc_info *soc_info)
 		goto free_gpio_conf;
 
 	for (i = 0; i < gpio_array_size; i++) {
-		gpio_array[i] = of_get_gpio(of_node, i);
+		gpio_array[i] = cam_get_named_gpio(soc_info, i);
 		CAM_DBG(CAM_UTIL, "gpio_array[%d] = %d", i, gpio_array[i]);
 	}
 
@@ -2359,6 +2360,33 @@ static uint32_t next_dummy_irq_line_num = 0x000f;
 struct resource dummy_irq_line[512];
 #endif
 
+/*
+ * Linux 6.0 no longer adds the DT interrupts to the platform device's
+ * resources. Resolve the named interrupt and describe it in a resource of
+ * our own, as the rest of the driver uses irq_line->start.
+ */
+static struct resource *cam_soc_util_get_irq_resource(
+	struct cam_hw_soc_info *soc_info)
+{
+	struct resource *res;
+	int irq;
+
+	irq = platform_get_irq_byname(soc_info->pdev, soc_info->irq_name);
+	if (irq < 0)
+		return NULL;
+
+	res = devm_kzalloc(&soc_info->pdev->dev, sizeof(*res), GFP_KERNEL);
+	if (!res)
+		return NULL;
+
+	res->start = irq;
+	res->end = irq;
+	res->flags = IORESOURCE_IRQ;
+	res->name = soc_info->irq_name;
+
+	return res;
+}
+
 int cam_soc_util_get_dt_properties(struct cam_hw_soc_info *soc_info)
 {
 	struct device_node *of_node = NULL;
@@ -2426,6 +2454,9 @@ int cam_soc_util_get_dt_properties(struct cam_hw_soc_info *soc_info)
 		soc_info->irq_line =
 			platform_get_resource_byname(soc_info->pdev,
 			IORESOURCE_IRQ, soc_info->irq_name);
+		if (!soc_info->irq_line)
+			soc_info->irq_line = cam_soc_util_get_irq_resource(
+				soc_info);
 		if (!soc_info->irq_line) {
 			CAM_ERR(CAM_UTIL, "no irq resource");
 #ifndef CONFIG_CAM_PRESIL

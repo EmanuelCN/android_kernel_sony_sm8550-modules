@@ -208,7 +208,11 @@ struct ope_clk_bw_request_v2 {
 	__u32 rt_flag;
 	__u32 reserved;
 	__u32 num_paths;
-	struct cam_axi_per_path_bw_vote   axi_path[1];
+	/* One-element placeholder keeps sizeof() and the UAPI layout */
+	union {
+		struct cam_axi_per_path_bw_vote __axi_path_1elem;
+		__DECLARE_FLEX_ARRAY(struct cam_axi_per_path_bw_vote, axi_path);
+	};
 };
 
 /**

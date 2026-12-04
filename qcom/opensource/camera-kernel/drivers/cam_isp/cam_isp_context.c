@@ -4029,13 +4029,25 @@ static int __cam_isp_ctx_epoch_in_applied(struct cam_isp_context *ctx_isp,
 	struct cam_isp_hw_epoch_event_data *epoch_done_event_data =
 		(struct cam_isp_hw_epoch_event_data *)evt_data;
 #endif
+/* sony extension begin */
+#if 0
 	struct cam_isp_ctx_irq_ops         *irq_ops;
+#endif
+/* sony extension end */
 
 	if (!evt_data) {
 		CAM_ERR(CAM_ISP, "invalid event data");
 		return -EINVAL;
 	}
 
+/* sony extension begin */
+	/*
+	 * Sony's camx handles a late reg update itself: the reg_update_pending
+	 * path below moves the applied request to the active list at epoch.
+	 * The upstream bubble-recovery-disabled shortcut returns before that,
+	 * so the request never becomes active and the frame is dropped.
+	 */
+#if 0
 	if (ctx_isp->bubble_recover_dis && !ctx_isp->sfe_en) {
 		if (atomic_read(&ctx_isp->unserved_rup)) {
 			CAM_INFO(CAM_ISP, "Processed a unserved rup, ctx:%u link: 0x%x",
@@ -4059,6 +4071,8 @@ static int __cam_isp_ctx_epoch_in_applied(struct cam_isp_context *ctx_isp,
 		}
 		return 0;
 	}
+#endif
+/* sony extension end */
 
 #if 0
 	ctx_isp->frame_id_meta = epoch_done_event_data->frame_id_meta;
@@ -7272,12 +7286,17 @@ static int __cam_isp_ctx_rdi_only_sof_in_bubble_applied(
 	struct cam_isp_hw_sof_event_data      *sof_event_data = evt_data;
 	uint64_t  request_id = 0;
 
+/* sony extension begin */
+	/* See __cam_isp_ctx_epoch_in_applied(): Sony handles the late RUP. */
+#if 0
 	if (ctx_isp->bubble_recover_dis && !ctx_isp->sfe_en) {
 		CAM_INFO(CAM_ISP, "Bubble Recovery Disabled");
 		__cam_isp_ctx_send_sof_timestamp(ctx_isp, 0,
 			CAM_REQ_MGR_SOF_EVENT_SUCCESS);
 		return 0;
 	}
+#endif
+/* sony extension end */
 
 /* sony extension begin */
 #if 0

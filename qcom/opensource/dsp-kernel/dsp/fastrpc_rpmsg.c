@@ -19,7 +19,6 @@
 
 void fastrpc_channel_ctx_put(struct fastrpc_channel_ctx *cctx);
 void fastrpc_update_gctx(struct fastrpc_channel_ctx *cctx, int flag);
-void fastrpc_lowest_capacity_corecount(struct device *dev, struct fastrpc_channel_ctx *cctx);
 int fastrpc_init_privileged_gids(struct device *dev, char *prop_name,
 						struct gid_list *gidlist);
 int fastrpc_setup_service_locator(struct fastrpc_channel_ctx *cctx, char *client_name,
@@ -96,11 +95,6 @@ static int fastrpc_rpmsg_probe(struct rpmsg_device *rpdev)
 
 	of_property_read_u32(rdev->of_node, "qcom,rpc-latency-us",
 			&data->qos_latency);
-
-	fastrpc_lowest_capacity_corecount(rdev, data);
-	if (data->lowest_capacity_core_count > 0 &&
-	    of_property_read_bool(rdev->of_node, "qcom,single-core-latency-vote"))
-		data->lowest_capacity_core_count = 1;
 
 	kref_init(&data->refcount);
 	dev_set_drvdata(&rpdev->dev, data);

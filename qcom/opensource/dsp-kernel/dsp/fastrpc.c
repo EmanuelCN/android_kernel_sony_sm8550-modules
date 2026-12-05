@@ -3930,7 +3930,6 @@ static int fastrpc_internal_control(struct fastrpc_user *fl,
 {
 	int err = 0;
 	struct fastrpc_channel_ctx *cctx = fl->cctx;
-	u32 latency = 0, cpu = 0;
 	unsigned long flags = 0;
 
 	if (!fl) {
@@ -3942,46 +3941,12 @@ static int fastrpc_internal_control(struct fastrpc_user *fl,
 
 	switch (cp->req) {
 	case FASTRPC_CONTROL_LATENCY:
-		if (cp->lp.enable)
-			latency =  cctx->qos_latency;
-		else
-			latency = PM_QOS_RESUME_LATENCY_DEFAULT_VALUE;
-		if (latency == 0)
-			return -EINVAL;
-		if (!(cctx->lowest_capacity_core_count && fl->dev_pm_qos_req)) {
-			dev_err(fl->cctx->dev, "Skipping PM QoS latency voting, core count: %u\n",
-						cctx->lowest_capacity_core_count);
-			return -EINVAL;
-		}
 		/*
-		 * Add voting request for all possible cores corresponding to cluster
-		 * id 0. If DT property 'qcom,single-core-latency-vote' is enabled
-		 * then add voting request for only one core of cluster id 0.
+		 * The latency vote used to be placed on the CPUs of cluster 0,
+		 * a fixed set of CPUs the client threads don't necessarily run
+		 * on. CPU placement is left to the scheduler, so accept the
+		 * request without pinning a vote to fixed CPUs.
 		 */
-		 mutex_lock(&fl->pm_qos_mutex);
-		 for (cpu = 0; cpu < cctx->lowest_capacity_core_count; cpu++) {
-			if (!fl->qos_request) {
-				err = dev_pm_qos_add_request(
-						get_cpu_device(cpu),
-						&fl->dev_pm_qos_req[cpu],
-						DEV_PM_QOS_RESUME_LATENCY,
-						latency);
-			} else {
-				err = dev_pm_qos_update_request(
-						&fl->dev_pm_qos_req[cpu],
-						latency);
-			}
-			if (err < 0) {
-				dev_err(fl->cctx->dev, "QoS with lat %u failed for CPU %d, err %d, req %d\n",
-					latency, cpu, err, fl->qos_request);
-				break;
-			}
-		}
-		if (err >= 0) {
-			fl->qos_request = 1;
-			err = 0;
-		}
-		mutex_unlock(&fl->pm_qos_mutex);
 		break;
 	case FASTRPC_CONTROL_SMMU:
 		fl->sharedcb = cp->smmu.sharedcb;
@@ -6086,20 +6051,6 @@ int fastrpc_device_register(struct device *dev, struct fastrpc_channel_ctx *cctx
 
 	return err;
 }
-
-void fastrpc_lowest_capacity_corecount(struct device *dev, struct fastrpc_channel_ctx *cctx)
-{
-	u32 cpu = 0;
-
-	cpu =  cpumask_first(cpu_possible_mask);
-	for_each_cpu(cpu, cpu_possible_mask) {
-		if (topology_cluster_id(cpu) == 0)
-			cctx->lowest_capacity_core_count++;
-	}
-	dev_info(dev, "Lowest capacity core count: %u\n",
-					cctx->lowest_capacity_core_count);
-}
-
 int fastrpc_setup_service_locator(struct fastrpc_channel_ctx *cctx, char *client_name,
 					char *service_name, char *service_path, int spd_session)
 {

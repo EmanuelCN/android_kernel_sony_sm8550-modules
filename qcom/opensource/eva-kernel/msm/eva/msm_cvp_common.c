@@ -942,6 +942,18 @@ int msm_cvp_comm_check_core_init(struct msm_cvp_core *core)
 				core->id, core->state);
 		goto exit;
 	}
+	if (core->state != CVP_CORE_INIT) {
+		/*
+		 * A SYS_ERROR reset the core (and unloaded the firmware)
+		 * after this instance found it initializing. Don't wait for,
+		 * or accept, an init done that doesn't belong to a loaded
+		 * firmware; the next instance will initialize the core again.
+		 */
+		dprintk(CVP_ERR, "%s: core %d not initializing, state %d\n",
+				__func__, core->id, core->state);
+		rc = -EIO;
+		goto exit;
+	}
 	dprintk(CVP_CORE, "Waiting for SYS_INIT_DONE\n");
 	rc = wait_for_completion_timeout(
 		&core->completions[SYS_MSG_INDEX(HAL_SYS_INIT_DONE)],
@@ -1011,6 +1023,13 @@ static int msm_comm_init_core(struct msm_cvp_inst *inst)
 			__func__);
 	}
 	dprintk(CVP_CORE, "%s: core %pK\n", __func__, core);
+	/*
+	 * Drop a SYS_INIT_DONE left over from an earlier firmware boot (one
+	 * that arrived after its waiter timed out), so that it can't make
+	 * msm_cvp_comm_check_core_init() accept this boot before the newly
+	 * loaded firmware has actually finished initializing.
+	 */
+	reinit_completion(&core->completions[SYS_MSG_INDEX(HAL_SYS_INIT_DONE)]);
 	rc = call_hfi_op(hdev, core_init, hdev->hfi_device_data);
 	if (rc) {
 		dprintk(CVP_ERR, "Failed to init core, id = %d\n",

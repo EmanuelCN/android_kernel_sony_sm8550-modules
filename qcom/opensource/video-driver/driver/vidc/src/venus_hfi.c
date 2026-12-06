@@ -168,6 +168,10 @@ static int __flush_debug_queue(struct msm_vidc_core *core,
 			if (msg && sysfs_streq(msg,
 					       "): licence unique code is not matched"))
 				continue;
+
+			if (msg && sysfs_streq(msg,
+					       "): AV1 ERROR code 8a000000 obu_error 0"))
+				continue;
 		}
 		dprintk_firmware(log_level_fw, "%s", log);
 	}

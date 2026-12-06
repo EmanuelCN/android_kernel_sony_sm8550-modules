@@ -13,6 +13,7 @@
 #include <linux/soc/qcom/mdt_loader.h>
 #include <linux/soc/qcom/llcc-qcom.h>
 #include <linux/iopoll.h>
+#include <linux/string.h>
 
 #include "venus_hfi.h"
 #include "msm_vidc_core.h"
@@ -161,6 +162,13 @@ static int __flush_debug_queue(struct msm_vidc_core *core,
 		 * line.
 		 */
 		log = (u8 *)packet + sizeof(struct hfi_debug_header) + 1;
+		if (!local_packet && !(msm_vidc_debug & VIDC_LOW)) {
+			const char *msg = strstr(log, "): ");
+
+			if (msg && sysfs_streq(msg,
+					       "): licence unique code is not matched"))
+				continue;
+		}
 		dprintk_firmware(log_level_fw, "%s", log);
 	}
 

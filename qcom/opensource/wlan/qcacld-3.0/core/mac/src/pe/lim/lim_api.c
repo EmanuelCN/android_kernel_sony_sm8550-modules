@@ -4215,6 +4215,13 @@ lim_validate_probe_rsp_link_info(struct pe_session *session_entry,
 	}
 
 	ml_partner_info = session_entry->lim_join_req->partner_info;
+	if (partner_info.num_partner_links > ARRAY_SIZE(partner_info.partner_link_info) ||
+	    ml_partner_info.num_partner_links > ARRAY_SIZE(ml_partner_info.partner_link_info)) {
+		pe_err("Invalid partner link counts: received %u, expected %u",
+		       partner_info.num_partner_links, ml_partner_info.num_partner_links);
+		return QDF_STATUS_E_PROTO;
+	}
+
 	for (i = 0; i < ml_partner_info.num_partner_links; i++) {
 		if (!lim_match_link_info(ml_partner_info.partner_link_info[i].link_id,
 					 &ml_partner_info.partner_link_info[i].link_addr,

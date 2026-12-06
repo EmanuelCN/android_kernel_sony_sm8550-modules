@@ -65,17 +65,17 @@ void *msm_vb2_attach_dmabuf(struct vb2_buffer *vb, struct device *dev,
 	struct msm_vidc_inst *inst;
 	struct msm_vidc_core *core;
 	struct msm_vidc_buffer *buf = NULL;
-	struct msm_vidc_buffer *ro_buf, *dummy;
+	struct msm_vidc_buffer *ro_buf;
 
 	if (!vb || !dev || !dbuf || !vb->vb2_queue) {
 		d_vpr_e("%s: invalid params\n", __func__);
-		return NULL;
+		return ERR_PTR(-EINVAL);
 	}
 	inst = vb->vb2_queue->drv_priv;
 	inst = get_inst_ref(g_core, inst);
 	if (!inst) {
 		d_vpr_e("%s: invalid inst\n", __func__);
-		return NULL;
+		return ERR_PTR(-EINVAL);
 	}
 	core = inst->core;
 
@@ -90,12 +90,16 @@ void *msm_vb2_attach_dmabuf(struct vb2_buffer *vb, struct device *dev,
 	buf->buffer_size = size;
 
 	if (is_decode_session(inst) && is_output_buffer(buf->type)) {
-		list_for_each_entry_safe(ro_buf, dummy, &inst->buffers.read_only.list, list) {
-			if (ro_buf->dmabuf != buf->dmabuf)
+		list_for_each_entry(ro_buf, &inst->buffers.read_only.list, list) {
+			if (ro_buf->dmabuf != dbuf || !ro_buf->attach ||
+			    !ro_buf->sg_table || ro_buf->attach->dev != dev)
 				continue;
 			print_vidc_buffer(VIDC_LOW, "low ", "attach: found ro buf", inst, ro_buf);
 			buf->attach = ro_buf->attach;
+			buf->sg_table = ro_buf->sg_table;
+			buf->device_addr = ro_buf->device_addr;
 			ro_buf->attach = NULL;
+			ro_buf->sg_table = NULL;
 			goto exit;
 		}
 	}
@@ -114,7 +118,7 @@ exit:
 	if (!buf)
 		msm_vidc_change_state(inst, MSM_VIDC_ERROR, __func__);
 	put_inst(inst);
-	return buf;
+	return buf ? buf : ERR_PTR(-EINVAL);
 }
 #endif
 
@@ -130,7 +134,6 @@ int msm_vb2_mmap(void *buf_priv, struct vm_area_struct *vma)
 void msm_vb2_detach_dmabuf(void *buf_priv)
 {
 	struct msm_vidc_buffer *vbuf = buf_priv;
-	struct msm_vidc_buffer *ro_buf, *dummy;
 	struct msm_vidc_core *core;
 	struct msm_vidc_inst *inst;
 
@@ -145,24 +148,16 @@ void msm_vb2_detach_dmabuf(void *buf_priv)
 	}
 	core = inst->core;
 
-	if (is_decode_session(inst) && is_output_buffer(vbuf->type)) {
-		list_for_each_entry_safe(ro_buf, dummy, &inst->buffers.read_only.list, list) {
-			if (ro_buf->dmabuf != vbuf->dmabuf)
-				continue;
-			print_vidc_buffer(VIDC_LOW, "low ", "detach: found ro buf", inst, ro_buf);
-			ro_buf->attach = vbuf->attach;
-			vbuf->attach = NULL;
-			goto exit;
-		}
-	}
+	/* A reused mapping can be present even if vb2 never reached map_dmabuf. */
+	if (vbuf->sg_table)
+		msm_vb2_unmap_dmabuf(vbuf);
 
 	print_vidc_buffer(VIDC_LOW, "low ", "detach", inst, vbuf);
-	if (vbuf->attach && vbuf->dmabuf) {
-		call_mem_op(core, dma_buf_detach, core, vbuf->dmabuf, vbuf->attach);
+	if (vbuf->attach) {
+		call_mem_op(core, dma_buf_detach, core, vbuf->attach->dmabuf, vbuf->attach);
 		vbuf->attach = NULL;
 	}
 
-exit:
 	vbuf->dmabuf = NULL;
 	vbuf->inst = NULL;
 	return;
@@ -174,7 +169,6 @@ int msm_vb2_map_dmabuf(void *buf_priv)
 	struct msm_vidc_buffer *buf = buf_priv;
 	struct msm_vidc_core *core;
 	struct msm_vidc_inst *inst;
-	struct msm_vidc_buffer *ro_buf, *dummy;
 
 	if (!buf || !buf->inst) {
 		d_vpr_e("%s: invalid params\n", __func__);
@@ -188,17 +182,8 @@ int msm_vb2_map_dmabuf(void *buf_priv)
 	}
 	core = inst->core;
 
-	if (is_decode_session(inst) && is_output_buffer(buf->type)) {
-		list_for_each_entry_safe(ro_buf, dummy, &inst->buffers.read_only.list, list) {
-			if (ro_buf->dmabuf != buf->dmabuf)
-				continue;
-			print_vidc_buffer(VIDC_LOW, "low ", "map: found ro buf", inst, ro_buf);
-			buf->sg_table = ro_buf->sg_table;
-			buf->device_addr = ro_buf->device_addr;
-			ro_buf->sg_table = NULL;
-			goto exit;
-		}
-	}
+	if (buf->sg_table)
+		goto exit;
 
 	buf->sg_table = call_mem_op(core, dma_buf_map_attachment, core, buf->attach);
 	if (!buf->sg_table || !buf->sg_table->sgl) {
@@ -234,7 +219,7 @@ exit:
 void msm_vb2_unmap_dmabuf(void *buf_priv)
 {
 	struct msm_vidc_buffer *vbuf = buf_priv;
-	struct msm_vidc_buffer *ro_buf, *dummy;
+	struct msm_vidc_buffer *ro_buf;
 	struct msm_vidc_core *core;
 	struct msm_vidc_inst *inst;
 
@@ -249,27 +234,30 @@ void msm_vb2_unmap_dmabuf(void *buf_priv)
 	}
 	core = inst->core;
 
+	if (!vbuf->attach || !vbuf->sg_table)
+		return;
+
 	if (is_decode_session(inst) && is_output_buffer(vbuf->type)) {
-		list_for_each_entry_safe(ro_buf, dummy, &inst->buffers.read_only.list, list) {
-			if (ro_buf->dmabuf != vbuf->dmabuf)
+		list_for_each_entry(ro_buf, &inst->buffers.read_only.list, list) {
+			if (ro_buf->dmabuf != vbuf->attach->dmabuf ||
+			    ro_buf->device_addr != vbuf->device_addr ||
+			    !ro_buf->dbuf_get || ro_buf->attach || ro_buf->sg_table)
 				continue;
+			/* Keep the mapping and its attachment under the same owner. */
 			print_vidc_buffer(VIDC_LOW, "low ", "unmap: found ro buf", inst, ro_buf);
+			ro_buf->attach = vbuf->attach;
 			ro_buf->sg_table = vbuf->sg_table;
-			vbuf->sg_table = NULL;
-			vbuf->device_addr = 0x0;
+			vbuf->attach = NULL;
 			goto exit;
 		}
 	}
 
 	print_vidc_buffer(VIDC_HIGH, "high", "unmap", inst, vbuf);
-	if (vbuf->attach && vbuf->sg_table) {
-		call_mem_op(core, dma_buf_unmap_attachment, core, vbuf->attach, vbuf->sg_table);
-		vbuf->sg_table = NULL;
-		vbuf->device_addr = 0x0;
-	}
+	call_mem_op(core, dma_buf_unmap_attachment, core, vbuf->attach, vbuf->sg_table);
 
 exit:
-	return;
+	vbuf->sg_table = NULL;
+	vbuf->device_addr = 0;
 }
 
 int msm_vb2_queue_setup(struct vb2_queue *q,

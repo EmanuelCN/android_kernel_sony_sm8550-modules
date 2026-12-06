@@ -4506,7 +4506,7 @@ int msm_vidc_flush_read_only_buffers(struct msm_vidc_inst *inst,
 	list_for_each_entry_safe(ro_buf, dummy, &inst->buffers.read_only.list, list) {
 		if (ro_buf->attr & MSM_VIDC_ATTR_READ_ONLY)
 			continue;
-		print_vidc_buffer(VIDC_ERR, "high", "flush ro buf", inst, ro_buf);
+		print_vidc_buffer(VIDC_LOW, "low ", "flush ro buf", inst, ro_buf);
 		if (ro_buf->attach && ro_buf->sg_table)
 			call_mem_op(core, dma_buf_unmap_attachment, core,
 				ro_buf->attach, ro_buf->sg_table);

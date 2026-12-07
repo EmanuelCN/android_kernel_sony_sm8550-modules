@@ -583,7 +583,7 @@ static void gen7_patch_pwrup_reglist(struct adreno_device *adreno_dev)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	struct gen7_device *gen7_dev = container_of(adreno_dev, struct gen7_device, adreno_dev);
-	struct adreno_reglist_list reglist[3];
+	struct adreno_reglist_list reglist[4];
 	void *ptr = adreno_dev->pwrup_reglist->hostptr;
 	struct cpu_gpu_lock *lock = ptr;
 	u32 items = 0, i, j, pipe_id;
@@ -610,7 +610,8 @@ static void gen7_patch_pwrup_reglist(struct adreno_device *adreno_dev)
 		}
 	}
 
-	if (adreno_is_gen7_9_x(adreno_dev)) {
+	if (adreno_is_gen7_2_0(adreno_dev) || adreno_is_gen7_2_1(adreno_dev) ||
+		adreno_is_gen7_9_x(adreno_dev)) {
 		reglist[items].regs = gen7_9_x_ifpc_pwrup_reglist;
 		reglist[items].count = ARRAY_SIZE(gen7_9_x_ifpc_pwrup_reglist);
 		lock->ifpc_list_len += reglist[items].count;
@@ -696,6 +697,9 @@ static void gen7_patch_pwrup_reglist(struct adreno_device *adreno_dev)
 			gen7_dev->ext_pwrup_list_len++;
 		}
 	}
+
+	/* Clear aperture register */
+	gen7_host_aperture_set(adreno_dev, 0);
 
 	lock->dynamic_list_len = gen7_dev->ext_pwrup_list_len;
 }
@@ -898,7 +902,8 @@ int gen7_start(struct adreno_device *adreno_dev)
 			FIELD_PREP(GENMASK(2, 1), hbb_lo));
 
 	/* Configure TP bicubic registers */
-	if (adreno_is_gen7_9_x(adreno_dev)) {
+	if (adreno_is_gen7_2_0(adreno_dev) || adreno_is_gen7_2_1(adreno_dev) ||
+		adreno_is_gen7_9_x(adreno_dev)) {
 		kgsl_regwrite(device, GEN7_TPL1_BICUBIC_WEIGHTS_TABLE_1, 0x3fe05ff4);
 		kgsl_regwrite(device, GEN7_TPL1_BICUBIC_WEIGHTS_TABLE_2, 0x3fa0ebee);
 		kgsl_regwrite(device, GEN7_TPL1_BICUBIC_WEIGHTS_TABLE_3, 0x3f5193ed);
@@ -943,13 +948,15 @@ int gen7_start(struct adreno_device *adreno_dev)
 	if (adreno_is_gen7_9_x(adreno_dev)) {
 		/* Disable ubwc merged UFC request feature */
 		kgsl_regrmw(device, GEN7_RB_CMP_DBG_ECO_CNTL, BIT(19), BIT(19));
-
-		/* Enable TP flaghint and other performance settings */
-		kgsl_regwrite(device, GEN7_TPL1_DBG_ECO_CNTL1, 0xc0700);
 	} else {
 		/* Disable non-ubwc read reqs from passing write reqs */
 		kgsl_regrmw(device, GEN7_RB_CMP_DBG_ECO_CNTL, BIT(11), BIT(11));
 	}
+
+	/* Enable TP flaghint and other performance settings */
+	if (adreno_is_gen7_2_0(adreno_dev) || adreno_is_gen7_2_1(adreno_dev) ||
+		adreno_is_gen7_9_x(adreno_dev))
+		kgsl_regwrite(device, GEN7_TPL1_DBG_ECO_CNTL1, 0xc0700);
 
 	/* Enable GMU power counter 0 to count GPU busy */
 	kgsl_regwrite(device, GEN7_GPU_GMU_AO_GPU_CX_BUSY_MASK, 0xff000000);

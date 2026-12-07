@@ -406,7 +406,7 @@ int __init rmnet_mem_module_init(void)
 		INIT_LIST_HEAD(&(rmnet_mem_pool[i]));
 	}
 
-	mem_wq = alloc_workqueue("mem_wq", WQ_HIGHPRI, 0);
+	mem_wq = alloc_workqueue("mem_wq", WQ_HIGHPRI | WQ_PERCPU, 0);
 	if (!mem_wq) {
 		pr_err("%s(): Failed to alloc workqueue \n", __func__);
 		return -ENOMEM;

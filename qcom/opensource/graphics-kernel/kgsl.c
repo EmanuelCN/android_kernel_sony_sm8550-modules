@@ -4735,6 +4735,22 @@ unsigned long kgsl_get_align(struct kgsl_memdesc *memdesc)
 	return PAGE_SIZE;
 }
 
+/*
+ * Kernels with the mm->get_unmapped_area() removal (upstream 529ce23a764f,
+ * "mm: switch mm->get_unmapped_area() to a flag") have MMF_TOPDOWN and
+ * mm_get_unmapped_area() for the current mm instead.
+ */
+static unsigned long kgsl_mm_get_unmapped_area(struct file *file,
+		unsigned long addr, unsigned long len, unsigned long pgoff,
+		unsigned long flags)
+{
+#ifdef MMF_TOPDOWN
+	return mm_get_unmapped_area(file, addr, len, pgoff, flags);
+#else
+	return current->mm->get_unmapped_area(file, addr, len, pgoff, flags);
+#endif
+}
+
 static unsigned long set_svm_area(struct file *file,
 		struct kgsl_mem_entry *entry,
 		unsigned long addr, unsigned long len,
@@ -4748,7 +4764,7 @@ static unsigned long set_svm_area(struct file *file,
 	 * Do additoinal constraints checking on the address. Passing MAP_FIXED
 	 * ensures that the address we want gets checked
 	 */
-	ret = current->mm->get_unmapped_area(file, addr, len, 0,
+	ret = kgsl_mm_get_unmapped_area(file, addr, len, 0,
 		flags & MAP_FIXED);
 
 	/* If it passes, attempt to set the region in the SVM */
@@ -4849,7 +4865,7 @@ kgsl_get_unmapped_area(struct file *file, unsigned long addr,
 	}
 
 	if (!kgsl_memdesc_use_cpu_map(&entry->memdesc)) {
-		val = current->mm->get_unmapped_area(file, addr, len, 0, flags);
+		val = kgsl_mm_get_unmapped_area(file, addr, len, 0, flags);
 		if (IS_ERR_VALUE(val))
 			dev_err_ratelimited(device->dev,
 					       "get_unmapped_area: pid %d addr %lx pgoff %lx len %ld failed error %d\n",

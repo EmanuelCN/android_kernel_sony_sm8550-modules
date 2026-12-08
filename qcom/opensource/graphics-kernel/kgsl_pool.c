@@ -690,7 +690,12 @@ static int kgsl_of_parse_mempool(struct kgsl_page_pool *pool,
 	return 0;
 }
 
-#if (KERNEL_VERSION(6, 7, 0) <= LINUX_VERSION_CODE)
+/*
+ * shrinker_alloc() replaced register_shrinker() in 6.7 (upstream
+ * f2383e01507e, "mm: shrinker: remove old APIs"); kernels that carry the
+ * shrinker backport define SHRINKER_ALLOCATED with the new API.
+ */
+#if (KERNEL_VERSION(6, 7, 0) <= LINUX_VERSION_CODE) || defined(SHRINKER_ALLOCATED)
 static void kgsl_pool_shrinker_init(void)
 {
 	kgsl_driver.pool_shrinker = shrinker_alloc(0, "kgsl_pool_shrinker");

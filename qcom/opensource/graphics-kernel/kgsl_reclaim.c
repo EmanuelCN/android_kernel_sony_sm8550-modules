@@ -479,7 +479,12 @@ void kgsl_reclaim_proc_private_init(struct kgsl_process_private *process)
 	atomic_set(&process->unpinned_page_count, 0);
 }
 
-#if (KERNEL_VERSION(6, 7, 0) <= LINUX_VERSION_CODE)
+/*
+ * shrinker_alloc() replaced register_shrinker() in 6.7 (upstream
+ * f2383e01507e, "mm: shrinker: remove old APIs"); kernels that carry the
+ * shrinker backport define SHRINKER_ALLOCATED with the new API.
+ */
+#if (KERNEL_VERSION(6, 7, 0) <= LINUX_VERSION_CODE) || defined(SHRINKER_ALLOCATED)
 static int kgsl_reclaim_shrinker_init(void)
 {
 	kgsl_driver.reclaim_shrinker = shrinker_alloc(0, "kgsl_reclaim_shrinker");

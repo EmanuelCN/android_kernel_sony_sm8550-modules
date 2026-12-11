@@ -85,71 +85,16 @@
 #define __weak __attribute__((weak))
 #endif
 
-enum _LXS_TS_DBG_FLAG {
-	DBG_NONE		= 0,
-	DBG_BASE		= BIT(0),
-	DBG_TRACE		= BIT(1),
-	DBG_TRC_ERR		= BIT(2),
-	DBG_RSVD03		= BIT(3),
-	//
-	DBG_EVENT		= BIT(4),
-	DBG_EVENT_M		= BIT(5),
-	DBG_RSVD06		= BIT(6),
-	DBG_RSVD07		= BIT(7),
-	//
-	DBG_IRQ			= BIT(8),
-	DBG_IRQ_STS		= BIT(9),
-	DBG_RSVD10		= BIT(10),
-	DBG_RSVD11		= BIT(11),
-	//
-	DBG_ABS			= BIT(12),
-	DBG_EVT			= BIT(13),
-	DBG_RSVD14		= BIT(14),
-	DBG_RSVD15		= BIT(15),
-	//
-	DBG_FWUP		= BIT(16),
-	DBG_FWUP_WR		= BIT(17),
-	DBG_FWUP_DBG	= BIT(18),
-	DBG_RSVD19		= BIT(19),
-	//
-	DBG_RSVD20		= BIT(20),
-	DBG_RSVD21		= BIT(21),
-	DBG_RSVD22		= BIT(22),
-	DBG_RSVD23		= BIT(23),
-	//
-	DBG_RSVD24		= BIT(24),
-	DBG_RSVD25		= BIT(25),
-	DBG_RSVD26		= BIT(26),
-	DBG_RSVD27		= BIT(27),
-	//
-	DBG_RSVD28		= BIT(28),
-	DBG_RSVD29		= BIT(29),
-	DBG_RSVD30		= BIT(30),
-	DBG_RSVD31		= BIT(31),
-};
-
-extern u32 t_pr_dbg_mask;
-extern u32 t_dev_dbg_mask;
-extern u32 t_bus_dbg_mask;
-
 #define LOG_SIG_INFO		"(I) "
 #define LOG_SIG_NOTI		"(N) "
 #define LOG_SIG_WARN		"(W) "
 #define LOG_SIG_ERR			"(E) "
 #define LOG_SIG_TRACE		"(T) "
-#define LOG_SIG_DBG			"(D) "
 
 #define t_pr_info(fmt, args...)		pr_info(fmt, ##args)
 #define t_pr_noti(fmt, args...)		pr_notice(fmt, ##args)
 #define t_pr_warn(fmt, args...)		pr_warning(fmt, ##args)
 #define t_pr_err(fmt, args...)		pr_err(fmt, ##args)
-
-#define t_pr_dbg(condition, fmt, args...)			\
-		do {							\
-			if (unlikely(t_pr_dbg_mask & (condition)))	\
-				pr_info(fmt, ##args);	\
-		} while (0)
-
 
 #define __t_dev_none(_dev, fmt, args...)	\
 		do{	\
@@ -160,12 +105,10 @@ extern u32 t_bus_dbg_mask;
 #define __t_dev_warn(_dev, fmt, args...)	dev_warn(_dev, fmt, ##args)
 #define __t_dev_err(_dev, fmt, args...)		dev_err(_dev, fmt, ##args)
 #define __t_dev_trace(_dev, fmt, args...)	dev_info(_dev, fmt, ##args)
-#define __t_dev_dbg(_dev, fmt, args...)		dev_info(_dev, fmt, ##args)
 
 #define __t_dev_warn_tag(_dev, fmt, args...)	__t_dev_warn(_dev, LOG_SIG_WARN fmt, ##args)
 #define __t_dev_err_tag(_dev, fmt, args...)		__t_dev_err(_dev, LOG_SIG_ERR fmt, ##args)
 #define __t_dev_trace_tag(_dev, fmt, args...)	__t_dev_trace(_dev, LOG_SIG_TRACE fmt, ##args)
-#define __t_dev_dbg_tag(_dev, fmt, args...)		__t_dev_dbg(_dev, LOG_SIG_DBG fmt, ##args)
 
 #define t_dev_info_once(_dev, fmt, args...)	\
 		({						\
@@ -213,45 +156,6 @@ extern u32 t_bus_dbg_mask;
 			if (_prt)	\
 				__t_dev_info(_dev, fmt, ##args);	\
 		} while (0)
-
-#define t_dev_dbg(condition, _dev, fmt, args...)			\
-		do {							\
-			if (unlikely(t_dev_dbg_mask & (condition)))	\
-				__t_dev_dbg_tag(_dev, fmt, ##args);	\
-		} while (0)
-
-#define t_dev_dbg_base(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_BASE, _dev, fmt, ##args)
-
-#define t_dev_dbg_trace(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_TRACE, _dev, fmt, ##args)
-
-#define t_dev_dbg_event(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_EVENT, _dev, fmt, ##args)
-
-#define t_dev_dbg_event_m(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_EVENT_M, _dev, fmt, ##args)
-
-#define t_dev_dbg_irq(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_IRQ, _dev, fmt, ##args)
-
-#define t_dev_dbg_irq_sts(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_IRQ_STS, _dev, fmt, ##args)
-
-#define t_dev_dbg_abs(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_ABS, _dev, fmt, ##args)
-
-#define t_dev_dbg_evt(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_EVT, _dev, fmt, ##args)
-
-#define t_dev_dbg_fwup(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_FWUP, _dev, fmt, ##args)
-
-#define t_dev_dbg_fwup_wr(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_FWUP_WR, _dev, fmt, ##args)
-
-#define t_dev_dbg_fwup_dbg(_dev, fmt, args...)	\
-		t_dev_dbg(DBG_FWUP_DBG, _dev, fmt, ##args)
 
 #define ETDBOOTFAIL			((ENOMEDIUM<<3) + 0x00)
 #define ETDSENTESD			((ENOMEDIUM<<3) + 0x01)
@@ -1572,7 +1476,6 @@ enum {
 #define LXS_BUS_TAG 		"bus: "
 #define LXS_BUS_TAG_ERR 	"bus(E): "
 #define LXS_BUS_TAG_WARN	"bus(W): "
-#define LXS_BUS_TAG_DBG		"bus(D): "
 
 #define t_bus_info(_dev, fmt, args...)	\
 		__t_dev_info(_dev, LXS_BUS_TAG fmt, ##args)
@@ -1582,18 +1485,6 @@ enum {
 
 #define t_bus_err(_dev, fmt, args...)	\
 		__t_dev_err(_dev, LXS_BUS_TAG_ERR fmt, ##args)
-
-#define t_bus_dbg(condition, _dev, fmt, args...)			\
-		do {							\
-			if (unlikely(t_bus_dbg_mask & (condition)))	\
-				__t_dev_info(_dev, LXS_BUS_TAG_DBG fmt, ##args);	\
-		} while (0)
-
-#define t_bus_dbg_base(_dev, fmt, args...)	\
-		t_bus_dbg(DBG_BASE, _dev, fmt, ##args)
-
-#define t_bus_dbg_trace(_dev, fmt, args...)	\
-		t_bus_dbg(DBG_TRACE, _dev, fmt, ##args)
 
 struct lxs_ts_bus_msg {
 	int tx_size;
@@ -1616,10 +1507,6 @@ struct lxs_ts_plat_data {
 	u32 max_x;
 	u32 max_y;
 	int mt_tool_max;
-
-	u32 area_indicator;
-	u32 area_navigation;
-	u32 area_edge;
 
 	/* use option */
 	bool use_pen;
@@ -1736,17 +1623,12 @@ struct lxs_ts {
 	u32 intr_palm;
 	u32 intr_status;
 	u32 intr_gesture;
-	u16 event_cnt_finger;
 	/* */
 	u32 new_mask;
 	u32 old_mask;
 	int tcount;
 	struct touch_data tdata[MAX_FINGER];
 	int is_cancel;
-
-	int mc[MAX_FINGER];
-	int pre_x[MAX_FINGER];
-	int pre_y[MAX_FINGER];
 
 	char test_fwpath[PATH_MAX];
 	u32 force_fwup;

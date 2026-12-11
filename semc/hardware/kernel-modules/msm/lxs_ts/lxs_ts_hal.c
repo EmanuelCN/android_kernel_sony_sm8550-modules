@@ -177,15 +177,11 @@ int lxs_hal_reg_read(struct lxs_ts *ts, u32 addr, void *data, int size)
 	struct lxs_ts_chip *chip = &ts->chip;
 	struct lxs_hal_reg *reg = chip->reg;
 
-	if (!size) {
-		t_bus_dbg_base(ts->dev, "rd: size zero\n");
+	if (!size)
 		return 0;
-	}
 
-	if (lxs_addr_is_skip(addr)) {
-		t_bus_dbg_base(ts->dev, "rd: skip by ADDR_SKIP_MASK\n");
+	if (lxs_addr_is_skip(addr))
 		return 0;
-	}
 
 	if (!data) {
 		t_bus_err(ts->dev, "rd: NULL data(0x%04X, 0x%04X)\n", addr, size);
@@ -206,15 +202,11 @@ int lxs_hal_reg_read(struct lxs_ts *ts, u32 addr, void *data, int size)
 
 int lxs_hal_reg_write(struct lxs_ts *ts, u32 addr, void *data, int size)
 {
-	if (!size) {
-		t_bus_dbg_base(ts->dev, "wr: size zero\n");
+	if (!size)
 		return 0;
-	}
 
-	if (lxs_addr_is_skip(addr)) {
-		t_bus_dbg_base(ts->dev, "wr: skip by ADDR_SKIP_MASK\n");
+	if (lxs_addr_is_skip(addr))
 		return 0;
-	}
 
 	if (!data) {
 		t_bus_err(ts->dev, "wr: NULL data(0x%04X, 0x%04X)\n", addr, size);
@@ -695,18 +687,6 @@ static int __irq_abs_data_default(struct lxs_ts *ts)
 			tdata->orientation = (s8)data->angle;
 
 			finger_index++;
-
-			t_dev_dbg_abs(ts->dev,
-				"touch data [id %d, t %d, e %d, x %d, y %d, z %d - %d, %d, %d]\n",
-				tdata->id,
-				tdata->type,
-				tdata->event,
-				tdata->x,
-				tdata->y,
-				tdata->pressure,
-				tdata->width_major,
-				tdata->width_minor,
-				tdata->orientation);
 		}
 	}
 
@@ -720,21 +700,11 @@ out:
 static int __irq_abs_pre_default(struct lxs_ts *ts)
 {
 	struct lxs_hal_touch_info *info = lxs_report_info(ts);
-	struct lxs_hal_touch_data *data = lxs_report_data(ts);
 	int touch_cnt = info->touch_cnt;
 
 	/* check if touch cnt is valid */
-	if (!touch_cnt || (touch_cnt > MAX_FINGER)) {
-		t_dev_dbg_abs(ts->dev, "Invalid touch count, %d\n", touch_cnt);
-
-		/* debugging */
-		t_dev_dbg_abs(ts->dev, "t %d, ev %d, id %d, x %d, y %d, p %d, a %d, w %d %d\n",
-			data->tool_type, data->event, data->track_id,
-			data->x, data->y, data->pressure, data->angle,
-			data->width_major, data->width_minor);
-
+	if (!touch_cnt || (touch_cnt > MAX_FINGER))
 		return -ERANGE;
-	}
 
 	return 0;
 }
@@ -787,18 +757,6 @@ static int __irq_abs_data_type_1(struct lxs_ts *ts)
 			tdata->orientation = (s8)data->angle;
 
 			finger_index++;
-
-			t_dev_dbg_abs(ts->dev,
-				"touch data [id %d, t %d, e %d, x %d, y %d, z %d - %d, %d, %d]\n",
-				tdata->id,
-				tdata->type,
-				tdata->event,
-				tdata->x,
-				tdata->y,
-				tdata->pressure,
-				tdata->width_major,
-				tdata->width_minor,
-				tdata->orientation);
 		}
 	}
 
@@ -880,18 +838,6 @@ static int lxs_hal_chk_status_type(struct lxs_ts *ts)
 	mask_bit->error_mem = lxs_hal_get_status_mask(ts, STS_ID_ERROR_MEM);
 	mask_bit->valid_tv_drv = lxs_hal_get_status_mask(ts, STS_ID_VALID_TC_DRV);
 	mask_bit->error_disp = lxs_hal_get_status_mask(ts, STS_ID_ERROR_DISP);
-
-	t_dev_dbg_base(ts->dev, "mask[v_dev]  : %08Xh\n", mask_bit->valid_dev_ctl);
-	t_dev_dbg_base(ts->dev, "mask[v_code] : %08Xh\n", mask_bit->valid_code_crc);
-	t_dev_dbg_base(ts->dev, "mask[v_cfg]  : %08Xh\n", mask_bit->valid_cfg_crc);
-	t_dev_dbg_base(ts->dev, "mask[e_abn]  : %08Xh\n", mask_bit->error_abnormal);
-	t_dev_dbg_base(ts->dev, "mask[e_sys]  : %08Xh\n", mask_bit->error_system);
-	t_dev_dbg_base(ts->dev, "mask[e_mis]  : %08Xh\n", mask_bit->error_mismtach);
-	t_dev_dbg_base(ts->dev, "mask[v_i_p]  : %08Xh\n", mask_bit->valid_irq_pin);
-	t_dev_dbg_base(ts->dev, "mask[v_i_e]  : %08Xh\n", mask_bit->valid_irq_en);
-	t_dev_dbg_base(ts->dev, "mask[e_mem]  : %08Xh\n", mask_bit->error_mem);
-	t_dev_dbg_base(ts->dev, "mask[v_tc]   : %08Xh\n", mask_bit->valid_tv_drv);
-	t_dev_dbg_base(ts->dev, "mask[e_disp] : %08Xh\n", mask_bit->error_disp);
 
 	chip->status_mask_normal = mask_bit->valid_dev_ctl |
 						mask_bit->valid_code_crc |
@@ -1349,8 +1295,6 @@ int lxs_hal_init(struct lxs_ts *ts)
 		goto out;
 	}
 
-	t_dev_dbg_base(ts->dev, "charger_state = 0x%02X\n", chip->charger);
-
 	for (i = 0; i < init_retry; i++) {
 		ret = lxs_hal_ic_info(ts);
 		if (ret >= 0)
@@ -1361,8 +1305,6 @@ int lxs_hal_init(struct lxs_ts *ts)
 			if (ts->state_core == TS_CORE_PROBE)
 				break;
 		}
-
-		t_dev_dbg_base(ts->dev, "retry getting ic info (%d)\n", i);
 
 		lxs_hal_init_reset(ts);
 	}
@@ -1457,7 +1399,6 @@ static int __sw_reset_type_5(struct lxs_ts *ts)
 	u32 addr = reg->spr_rst_ctl;
 	u32 value = 1;
 
-	t_dev_dbg_trace(ts->dev, "spr_rst_ctl[%04Xh] = %08Xh\n", addr, value);
 	lxs_hal_write_value(ts, addr, value);
 
 	lxs_ts_delay(20);
@@ -1806,12 +1747,8 @@ static int lxs_hal_disp_frame_rate(struct lxs_ts *ts, int mode)
 		return 0;
 
 	//AOD or OFF(EWU)
-	if (!is_u3) {
-		int __value = (is_resume) ? ts->d_frame_rate_aod : ts->d_frame_rate_off;
-		if (value != __value)
-			t_dev_dbg_trace(ts->dev, "display frame rate: invalid %d\n", value);
-		value = __value;
-	}
+	if (!is_u3)
+		value = (is_resume) ? ts->d_frame_rate_aod : ts->d_frame_rate_off;
 
 	if (touch_lookup_frame_tbl(d_frame_tbl, value) < 0 )
 		return 0;
@@ -2020,7 +1957,6 @@ int lxs_hal_tc_driving(struct lxs_ts *ts, int mode)
 
 		rdata = chip->drv_delay;
 		lxs_ts_delay(rdata);
-		t_dev_dbg_base(ts->dev, "waiting %d msecs\n", rdata);
 	}
 
 	ret = lxs_hal_read_value(ts, reg->tc_status, &tc_status);
@@ -2747,8 +2683,6 @@ static int lxs_hal_check_status_type_x(struct lxs_ts *ts,
 	case TC_STS_IRQ_TYPE_REPORT:	/* Touch report */
 		break;
 	default:
-		t_dev_dbg_irq_sts(ts->dev, "[%d] irq_type %Xh\n",
-			irq, irq_type);
 		ret = -ERANGE;
 		break;
 	}
@@ -2786,9 +2720,6 @@ static int lxs_hal_do_check_status(struct lxs_ts *ts,
 	int_norm_mask = chip->status_mask_normal;
 
 	status_mask = status ^ int_norm_mask;
-
-	t_dev_dbg_irq_sts(ts->dev, "[%d] status %08Xh(%Xh), ic_status %08Xh\n",
-		irq, status, status_mask, ic_status);
 
 	if (status_mask & reset_clr_bit) {
 		t_dev_err(ts->dev,
@@ -2954,7 +2885,6 @@ static int lxs_hal_irq_get_report(struct lxs_ts *ts)
 {
 	struct lxs_ts_chip *chip = &ts->chip;
 	struct lxs_hal_reg *reg = chip->reg;
-	struct lxs_hal_report_ops *ops = &chip->report_ops;
 	int is_flex_report = chip->opt.f_flex_report;
 	u32 addr = reg->tc_ic_status;
 	char *buf = (char *)lxs_report_info(ts);
@@ -2981,9 +2911,6 @@ static int lxs_hal_irq_get_report(struct lxs_ts *ts)
 	 * Dynamic read access
 	 */
 	if (is_flex_report) {
-		t_dev_dbg_irq(ts->dev, "get dynamic report%s, 0x%04X %d\n",
-			ops->abs_name, addr, size);
-
 		ret = lxs_hal_reg_read(ts, addr, (void *)buf, size);
 		if (ret < 0)
 			return ret;
@@ -3090,8 +3017,6 @@ int lxs_hal_irq_handler(struct lxs_ts *ts)
 
 	wakeup_type = lxs_report_info_wakeup_type(ts);
 	touch_cnt = lxs_report_info_touch_cnt(ts);
-
-	t_dev_dbg_irq(ts->dev, "hal irq handler: wakeup_type %d\n", wakeup_type);
 
 	if (lxs_hal_irq_skip_event(ts))
 		goto out;
@@ -3513,8 +3438,6 @@ static int lxs_hal_watchdog_chk_id(struct lxs_ts *ts)
 		return -EINVAL;
 	}
 
-	t_dev_dbg_trace(ts->dev, "%s: ok\n", __func__);
-
 	return 0;
 }
 
@@ -3544,8 +3467,6 @@ static int lxs_hal_watchdog_chk_status(struct lxs_ts *ts)
 	case -ETDSENTESDIRQ:
 		return ret;
 	}
-
-	t_dev_dbg_trace(ts->dev, "%s: ok\n", __func__);
 
 	return 0;
 }

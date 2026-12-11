@@ -314,55 +314,6 @@ int lxs_ts_power_reset(struct lxs_ts *ts, int ctrl)
 
 #define __LAYER_BUS__
 
-static void __lxs_bus_err(struct lxs_ts *ts, u32 addr, u8 *buf, int size, int wr)
-{
-	int prt_len = 0;
-	int prt_idx = 0;
-	int prd_sz = size;
-
-	if (!unlikely(t_bus_dbg_mask & DBG_TRC_ERR))
-		return;
-
-	while (size) {
-		prt_len = min(size, 16);
-
-		t_bus_err(ts->dev,
-			"%s 0x%04X, 0x%04X buf[%3d~%3d] %*ph\n",
-			(wr) ? "bus_write" : "bus_read",
-			addr, prd_sz,
-			prt_idx, prt_idx + prt_len - 1,
-			prt_len, &buf[prt_idx]);
-
-		size -= prt_len;
-		prt_idx += prt_len;
-	}
-}
-
-
-static void __lxs_bus_dbg(struct lxs_ts *ts, u32 addr, u8 *buf, int size, int wr)
-{
-	int prt_len = 0;
-	int prt_idx = 0;
-	int prd_sz = size;
-
-	if (!unlikely(t_bus_dbg_mask & DBG_TRACE))
-		return;
-
-	while (size) {
-		prt_len = min(size, 16);
-
-		t_bus_dbg_trace(ts->dev,
-			"%s 0x%04X, 0x%04X buf[%3d~%3d] %*ph\n",
-			(wr) ? "bus_write" : "bus_read",
-			addr, prd_sz,
-			prt_idx, prt_idx + prt_len - 1,
-			prt_len, &buf[prt_idx]);
-
-		size -= prt_len;
-		prt_idx += prt_len;
-	}
-}
-
 int lxs_ts_bus_read(struct lxs_ts *ts, u32 addr, void *data, int size)
 {
 	struct lxs_ts_bus_msg *msg = &ts->rd_msg;
@@ -414,13 +365,10 @@ int lxs_ts_bus_read(struct lxs_ts *ts, u32 addr, void *data, int size)
 	if (ret < 0) {
 		t_bus_err(ts->dev, "bus_read error(0x%04X, 0x%04X, %*ph), %d\n",
 			addr, size, tx_size, tx_buf, ret);
-		__lxs_bus_err(ts, addr, dbuf, size, 0);
 		goto out;
 	}
 
 	memcpy(data, dbuf, size);
-
-	__lxs_bus_dbg(ts, addr, dbuf, size, 0);
 
 	ret = size;
 
@@ -476,11 +424,8 @@ int lxs_ts_bus_write(struct lxs_ts *ts, u32 addr, void *data, int size)
 	if (ret < 0) {
 		t_bus_err(ts->dev, "bus_write error(0x%04X, 0x%04X, %*ph), %d\n",
 			addr, size, bus_tx_hdr_size, tx_buf, ret);
-		__lxs_bus_err(ts, addr, dbuf, size, 1);
 		goto out;
 	}
-
-	__lxs_bus_dbg(ts, addr, dbuf, size, 1);
 
 	ret = size;
 

@@ -46,12 +46,6 @@ static int lxs_hal_condition_wait(struct lxs_ts *ts,
 				if (value)
 					*value = data;
 
-				t_dev_dbg_fwup(ts->dev,
-					"wait done: addr[%04Xh] data[%08Xh], "
-					"mask[%08Xh], expect[%s%08Xh]\n",
-					addr, data, mask,
-					(cond == NOT_COND) ? "not " : "",
-					expect);
 				return 0;
 			}
 		}
@@ -85,10 +79,6 @@ static int lxs_hal_fw_rd_value(struct lxs_ts *ts, u32 addr, u32 *value, char *ti
 	if (title == NULL)
 		title = "FW upgrade";
 
-	t_dev_dbg_fwup_wr(ts->dev,
-		"%s: read: addr[%04Xh]\n",
-		title, addr);
-
 	ret = lxs_hal_read_value(ts, addr, &data);
 	if (ret < 0) {
 		t_dev_err(ts->dev,
@@ -107,10 +97,6 @@ static int lxs_hal_fw_wr_value(struct lxs_ts *ts, u32 addr, u32 value)
 {
 	int ret;
 
-	t_dev_dbg_fwup_wr(ts->dev,
-		"%s: write: addr[%04Xh], value[%08Xh]\n",
-		__func__, addr, value);
-
 	ret = lxs_hal_write_value(ts, addr, value);
 	if (ret < 0) {
 		t_dev_err(ts->dev,
@@ -120,28 +106,6 @@ static int lxs_hal_fw_wr_value(struct lxs_ts *ts, u32 addr, u32 value)
 	}
 
 	return 0;
-}
-
-static void __fw_wr_data_dbg(struct lxs_ts *ts, u8 *buf, int size)
-{
-	int prt_len = 0;
-	int prt_idx = 0;
-	int prd_sz = size;
-
-	if (!(t_dev_dbg_mask & DBG_FWUP_DBG))
-		return;
-
-	while (size) {
-		prt_len = min(size, 16);
-
-		__t_dev_dbg_tag(ts->dev,
-			" 0x%04X buf[%3d~%3d] %*ph\n",
-			(u32)prd_sz, prt_idx, prt_idx + prt_len - 1,
-			prt_len, &buf[prt_idx]);
-
-		size -= prt_len;
-		prt_idx += prt_len;
-	}
 }
 
 static int lxs_hal_fw_wr_data(struct lxs_ts *ts,
@@ -155,11 +119,6 @@ static int lxs_hal_fw_wr_data(struct lxs_ts *ts,
 
 	if (!dn_size)
 		goto out;
-
-	t_dev_dbg_fwup_wr(ts->dev,
-		"%s: wdata: addr 0x%04X, size 0x%08X\n",
-		__func__, addr, dn_size);
-	__fw_wr_data_dbg(ts, dn_buf, dn_size);
 
 	ret = lxs_hal_fw_wr_value(ts, offset, addr);
 	if (ret < 0) {
@@ -328,40 +287,9 @@ static int lxs_hal_oled_fw_sw_crc(struct lxs_ts *ts, const char *title)
 	return ret;
 }
 
-static int lxs_hal_oled_fwup_rst_ctl(struct lxs_ts *ts, int val, const char *str)
+static int lxs_hal_oled_fwup_rst_ctl(struct lxs_ts *ts, int val)
 {
-	struct lxs_ts_chip *chip = &ts->chip;
-	struct lxs_hal_reg *reg = chip->reg;
-	u32 spr_rst_ctl = reg->spr_rst_ctl;
-	char log[64] = { 0, };
-	char *name = NULL;
-	int ret = 0;
-
-	switch (val) {
-	case 2:
-		name = "system hold";
-		break;
-	case 1:
-		name = "release cm3";
-		break;
-	default:
-		name = "system release";
-		break;
-	}
-
-	if (str == NULL)
-		snprintf(log, sizeof(log), "%s", name);
-	else
-		snprintf(log, sizeof(log), "%s for %s", name, str);
-
-	ret = lxs_hal_fw_wr_value(ts, spr_rst_ctl, val);
-	if (ret < 0)
-		goto out;
-
-	t_dev_dbg_fwup(ts->dev, "FW upgrade: spr_rst_ctl(%d) - %s\n", val, log);
-
-out:
-	return ret;
+	return lxs_hal_fw_wr_value(ts, ts->chip.reg->spr_rst_ctl, val);
 }
 
 static int __used lxs_hal_oled_fwup_flash_crc(struct lxs_ts *ts, u32 *crc_val)
@@ -665,7 +593,7 @@ static int lxs_hal_oled_fwup_fw_pre(struct lxs_ts *ts)
 	struct lxs_ts_chip *chip = &ts->chip;
 	int ret = 0;
 
-	ret = lxs_hal_oled_fwup_rst_ctl(ts, 2, NULL);
+	ret = lxs_hal_oled_fwup_rst_ctl(ts, 2);
 	if (ret < 0)
 		goto out;
 
@@ -682,7 +610,7 @@ static int lxs_hal_oled_fwup_fw_pre(struct lxs_ts *ts)
 
 	switch (chip->opt.t_oled) {
 	case 1:
-		ret = lxs_hal_oled_fwup_rst_ctl(ts, 0, NULL);
+		ret = lxs_hal_oled_fwup_rst_ctl(ts, 0);
 		if (ret < 0)
 			goto out;
 		break;
@@ -771,7 +699,7 @@ static int lxs_hal_oled_fwup_fw_core(struct lxs_ts *ts, u8 *dn_buf, int dn_size)
 		dn_wr_en_mid = 1;
 		fallthrough;
 	case 1:
-		ret = lxs_hal_oled_fwup_rst_ctl(ts, 2, "flash write");
+		ret = lxs_hal_oled_fwup_rst_ctl(ts, 2);
 		if (ret < 0)
 			goto out;
 		break;
@@ -795,8 +723,6 @@ static int lxs_hal_oled_fwup_fw_core(struct lxs_ts *ts, u8 *dn_buf, int dn_size)
 
 	while (fw_size) {
 		curr_size = min(fw_size, buf_size);
-
-		t_dev_dbg_fwup(ts->dev, "FW upgrade: flash write %08Xh %04Xh\n", fw_addr, curr_size);
 
 		ret = lxs_hal_fw_wr_data(ts, 0, fw_data, curr_size);
 		if (ret < 0)
@@ -843,7 +769,7 @@ static int lxs_hal_oled_fwup_fw_core(struct lxs_ts *ts, u8 *dn_buf, int dn_size)
 out:
 	lxs_hal_oled_fwup_flash_write_en(ts, 0);
 
-//	lxs_hal_oled_fwup_rst_ctl(ts, 0, NULL);
+//	lxs_hal_oled_fwup_rst_ctl(ts, 0);
 
 	return ret;
 }
@@ -864,7 +790,7 @@ static int lxs_hal_oled_fwup_fw_post(struct lxs_ts *ts)
 
 	lxs_ts_delay(100);
 
-	ret = lxs_hal_oled_fwup_rst_ctl(ts, 0, NULL);
+	ret = lxs_hal_oled_fwup_rst_ctl(ts, 0);
 	if (ret < 0)
 		goto out;
 
@@ -917,14 +843,14 @@ static int lxs_hal_oled_fwup_post(struct lxs_ts *ts)
 	int ret = 0;
 
 	if (boot_code_addr) {
-		ret = lxs_hal_oled_fwup_rst_ctl(ts, 0, NULL);
+		ret = lxs_hal_oled_fwup_rst_ctl(ts, 0);
 		if (ret < 0)
 			goto out;
 
 		lxs_ts_delay(100);
 	}
 
-	ret = lxs_hal_oled_fwup_rst_ctl(ts, 2, "crc");
+	ret = lxs_hal_oled_fwup_rst_ctl(ts, 2);
 	if (ret < 0)
 		goto out;
 
@@ -943,24 +869,22 @@ static int lxs_hal_oled_fwup_post(struct lxs_ts *ts)
 	}
 	t_dev_info(ts->dev, "FW upgrade: flash crc check done\n");
 
-	ret = lxs_hal_oled_fwup_rst_ctl(ts, 1, NULL);
+	ret = lxs_hal_oled_fwup_rst_ctl(ts, 1);
 	if (ret < 0)
 		goto out;
 
 	lxs_ts_delay(100);
 
-	ret = lxs_hal_oled_fwup_rst_ctl(ts, 0, NULL);
+	ret = lxs_hal_oled_fwup_rst_ctl(ts, 0);
 	if (ret < 0)
 		goto out;
 
 	lxs_ts_delay(100);
-
-	t_dev_dbg_fwup(ts->dev, "FW upgrade: post done\n");
 
 	return 0;
 
 out:
-	lxs_hal_oled_fwup_rst_ctl(ts, 0, NULL);
+	lxs_hal_oled_fwup_rst_ctl(ts, 0);
 
 	lxs_ts_delay(100);
 
@@ -993,9 +917,6 @@ static int lxs_hal_oled_fwup_verify(struct lxs_ts *ts, u8 *fw_buf, int fw_size)
 
 	return -EINVAL;
 }
-
-#define t_dev_dbg_fw_setup(_dev, _format, _fw, _element, args...)	\
-		t_dev_dbg_fwup(_dev, "%-20s = " _format "\n", #_element, _fw->_element, ##args)
 
 static void lxs_hal_oled_fwup_setup(struct lxs_ts *ts)
 {
@@ -1086,39 +1007,6 @@ static void lxs_hal_oled_fwup_setup(struct lxs_ts *ts)
 		fw->gdma_crc_pass = 0x08D;
 		break;
 	}
-
-	t_dev_dbg_fw_setup(ts->dev, "0x%08X", fw, sizeof_flash);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, boot_code_addr);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, gdma_saddr);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, gdma_ctrl);
-	t_dev_dbg_fw_setup(ts->dev, "0x%08X", fw, gdma_ctrl_en);
-	t_dev_dbg_fw_setup(ts->dev, "0x%08X", fw, gdma_ctrl_ro);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, gdma_start);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, fc_ctrl);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, fc_prot);
-	t_dev_dbg_fw_setup(ts->dev, "0x%08X", fw, fc_ctrl_mass_erase);
-	t_dev_dbg_fw_setup(ts->dev, "0x%08X", fw, fc_ctrl_wr_en);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, fc_start);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, fc_addr);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, flash_status);
-	t_dev_dbg_fw_setup(ts->dev, "%d", fw, fc_erase_wait_cnt);
-	t_dev_dbg_fw_setup(ts->dev, "%d", fw, fc_erase_wait_time);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, bdma_saddr);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, bdma_daddr);
-	if (fw->bdma_cal_op)
-		t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, bdma_cal_op);
-
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, bdma_ctrl);
-	t_dev_dbg_fw_setup(ts->dev, "0x%08X", fw, bdma_ctrl_en);
-	t_dev_dbg_fw_setup(ts->dev, "0x%08X", fw, bdma_ctrl_bst);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, bdma_start);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, bdma_sts);
-	t_dev_dbg_fw_setup(ts->dev, "0x%08X", fw, bdma_sts_tr_busy);
-	t_dev_dbg_fw_setup(ts->dev, "0x%08X", fw, datasram_addr);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, info_ptr);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, gdma_crc_result);
-	t_dev_dbg_fw_setup(ts->dev, "0x%04X", fw, gdma_crc_pass);
-	t_dev_dbg_fw_setup(ts->dev, "0x%08X", fw, crc_fixed_value);
 }
 
 static int __used lxs_hal_oled_fwup_upgrade(struct lxs_ts *ts,
@@ -1134,9 +1022,6 @@ static int __used lxs_hal_oled_fwup_upgrade(struct lxs_ts *ts,
 
 	t_dev_info(ts->dev, "FW upgrade:%s include conf data\n",
 			(include_conf) ? "" : " not");
-
-	t_dev_dbg_fwup(ts->dev, "FW upgrade: fw size %08Xh, fw_size_max %08Xh\n",
-			fw_size, fw_size_max);
 
 	ret = lxs_hal_oled_fwup_verify(ts, fw_buf, fw_size);
 	switch (ret) {
@@ -1293,11 +1178,7 @@ static int __used lxs_hal_fw_compare(struct lxs_ts *ts, u8 *fw_buf)
 		return -EINVAL;
 	}
 
-	t_dev_dbg_fwup(ts->dev, "ver %06Xh, pid %06Xh\n",
-		bin_ver_offset, bin_pid_offset);
-
 	memcpy(pid, &fw_buf[bin_pid_offset], 8);
-	t_dev_dbg_fwup(ts->dev, "pid %s\n", pid);
 
 	if (lxs_hal_fw_check_pid(pid)) {
 		t_dev_err(ts->dev, "[fw-bin] invalid pid - \"%s\"\n", pid);

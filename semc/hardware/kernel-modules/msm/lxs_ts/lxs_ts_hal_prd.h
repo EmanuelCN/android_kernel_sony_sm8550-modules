@@ -552,32 +552,6 @@ enum {
 	REPORT_MAX,
 };
 
-static const char *prd_app_mode_str[] = {
-	[REPORT_OFF]			= "OFF",
-	[REPORT_RAW]			= "RAW",
-	[REPORT_BASE]			= "BASE",
-	[REPORT_LABEL]			= "LABEL",
-	[REPORT_DELTA]			= "DELTA",
-	[REPORT_DEBUG_BUG]		= "DEBUG_BUF",
-	/* */
-	[REPORT_P_POS_RAW]		= "P_POS_RAW",
-	[REPORT_P_POS_BASE]		= "P_POS_BASE",
-	[REPORT_P_POS_DELTA]	= "P_POS_DELTA",
-	[REPORT_P_POS_LABEL]	= "P_POS_LABEL",
-	[REPORT_P_POS_DEBUG]	= "P_POS_DEBUG",
-	/* */
-	[REPORT_P_RAW]			= "RAW_P",
-	[REPORT_P_BASE]			= "BASE_P",
-	[REPORT_P_DELTA]		= "DELTA_P",
-	/* */
-	[REPORT_SYSR]			= "SYSR",
-	[REPORT_SYSB]			= "SYSB",
-	[REPORT_SYSD]			= "SYSD",
-	[REPORT_P_POS_SYSR]		= "SYSR_P_POS",
-	[REPORT_P_SYSR]			= "SYSR_P",
-	[REPORT_P_SYS_DEBUG]	= "SYS_P_DEBUG",
-};
-
 static const int prd_app_mode_ctrl_id[] = {
 	[REPORT_OFF]			= -1,
 	[REPORT_RAW]			= PRD_CTRL_IDX_RAW,
@@ -632,7 +606,6 @@ enum {
 #define LXS_PRD_TAG 		"prd: "
 #define LXS_PRD_TAG_ERR 	"prd(E): "
 #define LXS_PRD_TAG_WARN	"prd(W): "
-#define LXS_PRD_TAG_DBG		"prd(D): "
 
 #define t_prd_info(_prd, fmt, args...)	\
 		__t_dev_info(_prd->dev, LXS_PRD_TAG fmt, ##args)
@@ -642,18 +615,6 @@ enum {
 
 #define t_prd_warn(_prd, fmt, args...)	\
 		__t_dev_warn(_prd->dev, LXS_PRD_TAG_WARN fmt, ##args)
-
-#define t_prd_dbg(condition, _prd, fmt, args...)	\
-		do {	\
-			if (unlikely(t_prd_dbg_mask & (condition)))	\
-				__t_dev_info(_prd->dev, LXS_PRD_TAG_DBG fmt, ##args);	\
-		} while (0)
-
-#define t_prd_dbg_base(_prd, fmt, args...)	\
-		t_prd_dbg(DBG_BASE, _prd, fmt, ##args)
-
-#define t_prd_dbg_trace(_prd, fmt, args...)	\
-		t_prd_dbg(DBG_TRACE, _prd, fmt, ##args)
 
 #define lxs_prd_buf_snprintf(_prt_buf, _prt_size, _fmt, _args...) \
 		__lxs_snprintf(_prt_buf, PRD_LOG_POOL_SIZE, _prt_size, _fmt, ##_args);

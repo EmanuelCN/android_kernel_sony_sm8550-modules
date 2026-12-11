@@ -12,28 +12,6 @@
 
 #include "lxs_ts.h"
 
-u32 t_pr_dbg_mask;
-u32 t_dev_dbg_mask = DBG_NONE;
-u32 t_bus_dbg_mask;
-
-/* usage
- * (1) echo <value> > /sys/module/{Touch Module Name}/parameters/pr_dbg_mask
- * (2) insmod {Touch Module Name}.ko pr_dbg_mask=<value>
- */
-module_param_named(pr_dbg_mask, t_pr_dbg_mask, uint, S_IRUGO|S_IWUSR|S_IWGRP);
-
-/* usage
- * (1) echo <value> > /sys/module/{Touch Module Name}/parameters/dev_dbg_mask
- * (2) insmod {Touch Module Name}.ko dev_dbg_mask=<value>
- */
-module_param_named(dev_dbg_mask, t_dev_dbg_mask, uint, S_IRUGO|S_IWUSR|S_IWGRP);
-
-/* usage
- * (1) echo <value> > /sys/module/{Touch Module Name}/parameters/bus_dbg_mask
- * (2) insmod {Touch Module Name}.ko bus_dbg_mask=<value>
- */
-module_param_named(bus_dbg_mask, t_bus_dbg_mask, uint, S_IRUGO|S_IWUSR|S_IWGRP);
-
 static void lxs_ts_options(struct lxs_ts *ts)
 {
 #if defined(__LXS_SUPPORT_PINCTRL)
@@ -175,88 +153,6 @@ static inline void lxs_ts_free_pm(struct lxs_ts *ts)
 }
 #endif
 
-#define TS_LOCATION_DETECT_SIZE	6
-
-static void location_detect(struct lxs_ts *ts, char *loc, int x, int y)
-{
-	int i;
-
-	for (i = 0; i < TS_LOCATION_DETECT_SIZE; ++i)
-		loc[i] = 0;
-
-	if (x < ts->plat_data->area_edge)
-		strcat(loc, "E.");
-	else if (x < (ts->plat_data->max_x - ts->plat_data->area_edge))
-		strcat(loc, "C.");
-	else
-		strcat(loc, "e.");
-
-	if (y < ts->plat_data->area_indicator)
-		strcat(loc, "S");
-	else if (y < (ts->plat_data->max_y - ts->plat_data->area_navigation))
-		strcat(loc, "C");
-	else
-		strcat(loc, "N");
-}
-
-static void lxs_ts_finger_log(struct lxs_ts *ts,
-		u32 new_mask, u32 press_mask, u32 release_mask, int release_all)
-{
-	struct input_dev *input = ts->input;
-	const char *iname = dev_name(&input->dev);
-	struct touch_data *tdata = ts->tdata;
-	int tcount = ts->tcount;
-	char location[TS_LOCATION_DETECT_SIZE] = { 0, };
-	int i;
-	int *mc = ts->mc;
-	int *pre_x = ts->pre_x;
-	int *pre_y = ts->pre_y;
-
-	for (i = 0; i < ts->max_finger; i++, tdata++) {
-		if (new_mask & BIT(i)) {
-			location_detect(ts, location, tdata->x, tdata->y);
-			if (press_mask & BIT(i)) {
-				t_dev_dbg_event(ts->dev,
-					"[P] tID:%d.%d x:%d y:%d z:%d major:%d minor:%d or:%d loc:%s tc:%d type:%X %s\n",
-					i, (input->mt->trkid - 1) & TRKID_MAX,
-					tdata->x, tdata->y, tdata->pressure,
-					tdata->width_major, tdata->width_minor,
-					tdata->orientation, location, tcount, tdata->type, iname);
-				pre_x[i] = tdata->x;
-				pre_y[i] = tdata->y;
-				mc[i] = 0;
-				continue;
-			}
-
-			mc[i]++;
-			t_dev_dbg_event_m(ts->dev,
-				"[C] tID:%d.%d x:%d y:%d z:%d major:%d minor:%d or:%d loc:%s tc:%d type:%X %s\n",
-				i, (input->mt->trkid - 1) & TRKID_MAX,
-				tdata->x, tdata->y, tdata->pressure,
-				tdata->width_major, tdata->width_minor,
-				tdata->orientation, location, tcount, tdata->type, iname);
-			continue;
-		}
-
-		if (release_mask & BIT(i)) {
-			char *rstr = "[R]";
-
-			if (release_all)
-				rstr = "[RA]";
-			else if ((ts->intr_palm & BIT(16)) || (ts->intr_palm & BIT(i)))
-				rstr = "[RP]";
-
-			t_dev_dbg_event(ts->dev,
-				"%s tID:%d dd:%d,%d mc:%d tc:%d lx:%d ly:%d %s\n",
-				rstr, i, pre_x[i] - tdata->x, pre_y[i] - tdata->y,
-				mc[i], tcount, tdata->x, tdata->y, iname);
-			mc[i]= 0;
-			pre_x[i] = 0;
-			pre_y[i] = 0;
-		}
-	}
-}
-
 static void report_clear(struct touch_data *tdata)
 {
 	tdata->report_flag = false;
@@ -274,7 +170,6 @@ static void report_save(struct touch_data *tdata)
 
 static void report_touch(struct lxs_ts *ts, struct touch_data *tdata, int i, bool stored)
 {
-	char location[TS_LOCATION_DETECT_SIZE] = { 0, };
 	u16 x, y;
 	struct input_dev *input = ts->input;
 
@@ -309,17 +204,8 @@ static void report_touch(struct lxs_ts *ts, struct touch_data *tdata, int i, boo
 	if (ts->plat_data->mt_tool_max)
 		input_report_abs(input, ABS_MT_TOOL_TYPE, tdata->type);
 
-	if (stored) {
+	if (stored)
 		input_sync(input);
-
-		location_detect(ts, location, x, y);
-		t_dev_dbg_event(ts->dev,
-			"[G] tID:%d.%d x:%d y:%d z:%d major:%d minor:%d or:%d loc:%s tc:%d type:%X %s\n",
-			i, (input->mt->trkid - 1) & TRKID_MAX,
-			x, y, tdata->pressure,
-			tdata->width_major, tdata->width_minor,
-			tdata->orientation, location, ts->tcount, tdata->type, dev_name(&input->dev));
-	}
 }
 
 static int get_location(struct lxs_ts *ts, u32 x, u32 y)
@@ -377,17 +263,15 @@ static bool check_area(struct lxs_ts *ts, int location, u32 x, u32 y)
 	}
 }
 
-static void lxs_ts_finger_report_event(struct lxs_ts *ts, int release_all)
+static void lxs_ts_finger_report_event(struct lxs_ts *ts)
 {
 	struct input_dev *input = ts->input;
 	struct touch_data *tdata = ts->tdata;
-	const char *iname = NULL;
 	u32 old_mask = ts->old_mask;
 	u32 new_mask = ts->new_mask;
 	u32 press_mask = 0;
 	u32 release_mask = 0;
 	u32 change_mask = 0;
-	u32 event_cnt = ts->event_cnt_finger;
 	int is_finger = !!(ts->intr_status & TS_IRQ_FINGER);
 //	int tcount = ts->tcount;
 	int i;
@@ -414,21 +298,12 @@ static void lxs_ts_finger_report_event(struct lxs_ts *ts, int release_all)
 		return;
 	}
 
-	iname = dev_name(&input->dev);
-
 	if (!is_finger)
 		return;
 
 	change_mask = old_mask ^ new_mask;
 	press_mask = new_mask & change_mask;
 	release_mask = old_mask & change_mask;
-
-	t_dev_dbg_evt(ts->dev,
-		"%s: <%d> mask [new: %04x, old: %04x]\n",
-		iname, event_cnt, new_mask, old_mask);
-	t_dev_dbg_evt(ts->dev,
-		"%s: <%d> mask [change: %04x, press: %04x, release: %04x]\n",
-		iname, event_cnt, change_mask, press_mask, release_mask);
 
 	/* Palm state - Report Pressure value 255 */
 	if (ts->is_cancel) {
@@ -512,10 +387,6 @@ static void lxs_ts_finger_report_event(struct lxs_ts *ts, int release_all)
 	ts->old_mask = new_mask;
 
 	input_sync(input);
-
-	lxs_ts_finger_log(ts, new_mask, press_mask, release_mask, release_all);
-
-	ts->event_cnt_finger++;
 }
 
 static void lxs_ts_finger_release_all_event(struct lxs_ts *ts)
@@ -524,7 +395,7 @@ static void lxs_ts_finger_release_all_event(struct lxs_ts *ts)
 	if (ts->old_mask) {
 		ts->new_mask = 0;
 		ts->intr_status = TS_IRQ_FINGER;
-		lxs_ts_finger_report_event(ts, 1);
+		lxs_ts_finger_report_event(ts);
 		ts->tcount = 0;
 		memset(ts->tdata, 0, sizeof(ts->tdata));
 	}
@@ -533,7 +404,7 @@ static void lxs_ts_finger_release_all_event(struct lxs_ts *ts)
 
 static void lxs_ts_report_event(struct lxs_ts *ts)
 {
-	lxs_ts_finger_report_event(ts, 0);
+	lxs_ts_finger_report_event(ts);
 }
 
 void lxs_ts_release_all_event(struct lxs_ts *ts)
@@ -564,8 +435,6 @@ static int lxs_ts_finger_init(struct lxs_ts *ts)
 	int max_width = FINGER_MAX_WIDTH;
 	int max_orient = FINGER_MAX_ORIENT;
 	int ret = 0;
-
-	ts->event_cnt_finger = 0;
 
 	if (ts->input) {
 		t_dev_err(ts->dev, "input device has been already allocated!\n");
@@ -753,8 +622,6 @@ static int __lxs_ts_irq_thread(struct lxs_ts *ts)
 
 	ret = lxs_hal_irq_handler(ts);
 	if (ret < 0) {
-		t_dev_dbg_irq(ts->dev, "Err in irq_handler of %s, %d",
-				ts->chip_name, ret);
 		if (ret == -ETDSENTESDIRQ) {
 			lxs_ts_irq_control(ts, 0);
 
@@ -777,8 +644,6 @@ static irqreturn_t __used lxs_ts_irq_thread(int irq, void *dev_id)
 {
 	struct lxs_ts *ts = (struct lxs_ts *)dev_id;
 	int ret = 0;
-
-	t_dev_dbg_irq(ts->dev, "irq_thread %d\n", irq);
 
 	if (ts->power_enabled == TS_POWER_OFF) {
 		return IRQ_HANDLED;
@@ -810,11 +675,8 @@ void lxs_ts_irq_control(struct lxs_ts *ts, bool on)
 		return;
 	}
 
-	t_dev_dbg_irq(ts->dev, "touch_irq_control(%d)\n", on);
-
 	if (on) {
 		if (ts->state_irq_enable) {
-			t_dev_dbg_irq(ts->dev, "(warn) already irq enabled\n");
 			return;
 		}
 
@@ -829,7 +691,6 @@ void lxs_ts_irq_control(struct lxs_ts *ts, bool on)
 		ts->state_irq_enable = 1;
 	} else {
 		if (!ts->state_irq_enable) {
-			t_dev_dbg_irq(ts->dev, "(warn) already irq disabled\n");
 			return;
 		}
 
@@ -908,7 +769,6 @@ static int lxs_ts_request_irq(struct lxs_ts *ts,
 		ts->irq, name, (u32)flags);
 
 	disable_irq_nosync(ts->irq);
-//	t_dev_dbg_irq(ts->dev, "disable irq until init completed\n");
 
 	return 0;
 }
@@ -970,7 +830,6 @@ int lxs_ts_pw_lock(struct lxs_ts *ts, incell_pw_lock status)
 
 	switch (ret) {
 	case INCELL_OK:
-		t_dev_dbg_base(ts->dev, "power status: %s\n", status ? "LOCK" : "UNLOCK");
 		if (status == INCELL_DISPLAY_POWER_LOCK)
 			ts->lock_cnt++;
 		else
@@ -984,7 +843,6 @@ int lxs_ts_pw_lock(struct lxs_ts *ts, incell_pw_lock status)
 		break;
 	}
 out:
-	t_dev_dbg_base(ts->dev, "POWER_LOCK_COUNT [%d]\n", ts->lock_cnt);
 	mutex_unlock(&ts->pw_lock);
 	return ret;
 }
@@ -1011,8 +869,6 @@ static int lxs_ts_watchdog_work(struct lxs_ts *ts)
 		ts->watchdog_run = 0;
 		return 0;
 	}
-
-	t_dev_dbg_base(ts->dev, "%s: ok (%d ms)\n", __func__, ts->watchdog_time);
 
 	schedule_delayed_work(&ts->watchdog_work, msecs_to_jiffies(ts->watchdog_time));
 
@@ -1490,8 +1346,6 @@ static void lxs_ts_init_work_func(struct work_struct *work)
 
 	ts->state_core = TS_CORE_NORMAL;
 
-	t_dev_dbg_base(ts->dev, "init work done\n");
-
 	if (lxs_ts_irq_level_check(ts))
 		lxs_ts_irq_thread(ts->irq, ts);
 
@@ -1696,7 +1550,6 @@ static int lxs_ts_parse_dts_pt(struct lxs_ts *ts, struct lxs_ts_plat_data *plat_
 static int lxs_ts_parse_dts(struct lxs_ts *ts, struct lxs_ts_plat_data *plat_data)
 {
 	struct device_node *np = ts->dev->of_node;
-	u32 tmp[3] = { 0, };
 	u32 rejection_buff[4];
 	u32 val;
 	int pin_val = -1;
@@ -1740,19 +1593,6 @@ static int lxs_ts_parse_dts(struct lxs_ts *ts, struct lxs_ts_plat_data *plat_dat
 
 	t_dev_info(ts->dev, "coord(dt): max_x %d, max_y %d\n",
 		plat_data->max_x, plat_data->max_y);
-
-	if (of_property_read_u32_array(np, "area-size", tmp, 3)) {
-		t_dev_info(ts->dev, "coord(dt): zone's size not found\n");
-		plat_data->area_indicator = 48;
-		plat_data->area_navigation = 96;
-		plat_data->area_edge = 60;
-	} else {
-		plat_data->area_indicator = tmp[0];
-		plat_data->area_navigation = tmp[1];
-		plat_data->area_edge = tmp[2];
-	}
-	t_dev_info(ts->dev, "coord(dt): zone's size - indicator:%d, navigation:%d, edge:%d\n",
-		plat_data->area_indicator, plat_data->area_navigation, plat_data->area_edge);
 
 	if (!of_property_read_u32(np, "mt_tool_max", &val))
 		plat_data->mt_tool_max = val;

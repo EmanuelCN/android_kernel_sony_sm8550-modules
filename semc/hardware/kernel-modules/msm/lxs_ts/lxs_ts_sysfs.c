@@ -1753,73 +1753,6 @@ static ssize_t store_dbg_driving(struct device *dev,
 	return count;
 }
 
-static ssize_t show_dbg_mask(struct device *dev, char *buf)
-{
-//	struct lxs_ts *ts = dev_get_drvdata(dev);
-	int size = 0;
-
-	size += lxs_snprintf(buf, size,
-				"t_dev_dbg_mask %08Xh\n", t_dev_dbg_mask);
-	size += lxs_snprintf(buf, size,
-				"t_pr_dbg_mask  %08Xh\n", t_pr_dbg_mask);
-	size += lxs_snprintf(buf, size,
-				"t_bus_dbg_mask %08Xh\n", t_bus_dbg_mask);
-
-	size += lxs_snprintf(buf, size,
-				"Usage:\n");
-	size += lxs_snprintf(buf, size,
-				" t_dev_dbg_mask : echo 0 {mask_value} > dbg_mask\n");
-	size += lxs_snprintf(buf, size,
-				" t_pr_dbg_mask  : echo 1 {mask_value} > dbg_mask\n");
-	size += lxs_snprintf(buf, size,
-				" t_bus_dbg_mask : echo 3 {mask_value} > dbg_mask\n");
-
-	return (ssize_t)size;
-}
-
-static ssize_t store_dbg_mask(struct device *dev,
-				const char *buf, size_t count)
-{
-//	struct lxs_ts *ts = dev_get_drvdata(dev);
-	int type = 0;
-	u32 old_value, new_value = 0;
-
-	if (sscanf(buf, "%d %X", &type, &new_value) <= 0)
-		return count;
-
-	switch (type) {
-	case 0 :
-		old_value = t_dev_dbg_mask;
-		t_dev_dbg_mask = new_value;
-		t_dev_info(dev, "t_dev_dbg_mask changed : %08Xh -> %08xh\n",
-			old_value, new_value);
-		break;
-	case 1 :
-		old_value = t_pr_dbg_mask;
-		t_pr_dbg_mask = new_value;
-		t_dev_info(dev, "t_pr_dbg_mask changed : %08Xh -> %08xh\n",
-			old_value, new_value);
-		break;
-	case 2 :
-		/* TBD */
-		break;
-	case 3 :
-		old_value = t_bus_dbg_mask;
-		t_bus_dbg_mask = new_value;
-		t_dev_info(dev, "t_bus_dbg_mask changed : %08Xh -> %08xh\n",
-			old_value, new_value);
-		break;
-	default :
-		t_dev_info(dev, "Usage:\n");
-		t_dev_info(dev, " t_dev_dbg_mask : echo 0 {mask_value(hex)} > dbg_mask\n");
-		t_dev_info(dev, " t_pr_dbg_mask  : echo 1 {mask_value(hex)} > dbg_mask\n");
-		t_dev_info(dev, " t_bus_dbg_mask : echo 3 {mask_value(hex)} > dbg_mask\n");
-		break;
-	}
-
-	return count;
-}
-
 static ssize_t show_dbg_mode_async(struct device *dev, char *buf)
 {
 	struct lxs_ts *ts = dev_get_drvdata(dev);
@@ -1920,7 +1853,6 @@ static TS_ATTR(rst_level, show_rst_level, NULL);
 static TS_ATTR(module_info, show_module_info, NULL);
 static TS_ATTR(dbg_state, show_dbg_state, NULL);
 static TS_ATTR(dbg_driving, show_dbg_driving, store_dbg_driving);
-static TS_ATTR(dbg_mask, show_dbg_mask, store_dbg_mask);
 static TS_ATTR(dbg_mode_async, show_dbg_mode_async, store_dbg_mode_async);
 #if defined(__LXS_SUPPORT_WATCHDOG)
 static TS_ATTR(dbg_watchdog, show_dbg_watchdog, store_dbg_watchdog);
@@ -1972,7 +1904,6 @@ static struct attribute *lxs_ts_default_attrs[] = {
 	&ts_attr_module_info.attr,
 	&ts_attr_dbg_state.attr,
 	&ts_attr_dbg_driving.attr,
-	&ts_attr_dbg_mask.attr,
 	&ts_attr_dbg_mode_async.attr,
 #if defined(__LXS_SUPPORT_WATCHDOG)
 	&ts_attr_dbg_watchdog.attr,

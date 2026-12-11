@@ -20,14 +20,6 @@ static u32 t_prd_dbg_flag;
  */
 module_param_named(s_prd_dbg_flag, t_prd_dbg_flag, int, S_IRUGO|S_IWUSR|S_IWGRP);
 
-static u32 t_prd_dbg_mask;
-
-/* usage
- * (1) echo <value> > /sys/module/{Touch Module Name}/parameters/s_prd_dbg_mask
- * (2) insmod {Touch Module Name}.ko s_prd_dbg_mask=<value>
- */
-module_param_named(s_prd_dbg_mask, t_prd_dbg_mask, int, S_IRUGO|S_IWUSR|S_IWGRP);
-
 static int prd_upd_swap_info(struct lxs_ts *ts);
 
 static struct lxs_prd_data *__dev_get_prd(struct device *dev)
@@ -235,10 +227,6 @@ static int prd_stop_firmware(struct lxs_prd_data *prd, struct lxs_prd_raw_ctrl *
 		}
 		lxs_hal_read_value(ts, addr, &read_val);
 
-		if (!prd->app_read)
-			t_prd_dbg_base(prd, "Read RS_IMAGE = [%x] , OK RS_IMAGE = [%x]\n",
-				read_val, (u32)RS_IMAGE);
-
 		lxs_ts_delay(2);
 	} while (read_val != (u32)RS_IMAGE);
 
@@ -280,9 +268,6 @@ static int prd_start_firmware(struct lxs_prd_data *prd, struct lxs_prd_raw_ctrl 
 	if (ret < 0)
 		goto out;
 
-	if (!prd->app_read)
-		t_prd_dbg_base(prd, "check_data : %Xh\n", check_data);
-
 	if (ctrl->flag & PRD_RAW_FLAG_FW_NO_STS) {
 		lxs_ts_delay(10);
 		return 0;
@@ -296,8 +281,6 @@ static int prd_start_firmware(struct lxs_prd_data *prd, struct lxs_prd_raw_ctrl 
 	ret = lxs_hal_read_value(ts, addr, &read_val);
 	if (ret < 0)
 		goto out;
-
-	t_prd_dbg_base(prd, "Read RS_IMAGE = [%x]\n", read_val);
 
 out:
 	return ret;
@@ -1351,9 +1334,6 @@ static void prd_mod_self_adj(struct lxs_prd_data *prd,
 	int self_step_row = 1;
 	int i;
 
-	t_prd_dbg_base(prd, "%s: row %d, col %d, fmt 0x%X, flag 0x%X, get %d\n",
-		__func__, row_size, col_size, data_fmt, flag, is_get);
-
 	if (!raw_buf || !row_size || !col_size)
 		return;
 
@@ -1588,16 +1568,13 @@ static void prd_mod_raw_alt(struct lxs_prd_data *prd,
 	if (dim_ctl->swap) {
 		swap(ctrl->row_size, ctrl->col_size);
 		if (is_self) {
-			t_prd_dbg_base(prd, "%s: data_fmt(1) 0x%08X\n", __func__, ctrl->data_fmt);
 			if (!!(dim_ctl->rev_rx) ^ !!(dim_ctl->rev_tx)) {
 				ctrl->data_fmt ^= PRD_DATA_FMT_SELF_REV_DIR;
-				t_prd_dbg_base(prd, "%s: data_fmt(2) 0x%08X\n", __func__, ctrl->data_fmt);
 			}
 		}
 	}
 	if (is_self)
 		ctrl->data_fmt ^= dim_ctl->data_fmt;
-	t_prd_dbg_base(prd, "%s: data_fmt(3) 0x%08X\n", __func__, ctrl->data_fmt);
 
 	ctrl->mod_raw_func = prd_mod_raw_data;
 }
@@ -1939,16 +1916,13 @@ static void prd_mod_sd_alt(struct lxs_prd_data *prd,
 	if (dim_ctl->swap) {
 		swap(sd_ctrl->row_size, sd_ctrl->col_size);
 		if (is_self) {
-			t_prd_dbg_base(prd, "%s: data_fmt(1) 0x%08X\n", __func__, sd_ctrl->data_fmt);
 			if (!!(dim_ctl->rev_rx) ^ !!(dim_ctl->rev_tx)) {
 				sd_ctrl->data_fmt ^= PRD_DATA_FMT_SELF_REV_DIR;
-				t_prd_dbg_base(prd, "%s: data_fmt(2) 0x%08X\n", __func__, sd_ctrl->data_fmt);
 			}
 		}
 	}
 	if (is_self)
 		sd_ctrl->data_fmt ^= dim_ctl->data_fmt;
-	t_prd_dbg_base(prd, "%s: data_fmt(3) 0x%08X\n", __func__, sd_ctrl->data_fmt);
 
 	sd_ctrl->mod_sd_func = prd_mod_sd_data;
 }
@@ -2089,7 +2063,6 @@ static int prd_chk_sd_base(struct lxs_prd_data *prd,
 	int prt_size = 0;
 	int min_raw = PRD_RAWDATA_MAX;
 	int max_raw = PRD_RAWDATA_MIN;
-	int cnt = 0;
 	int i, j;
 	int cmp_result = SD_RESULT_PASS;
 
@@ -2132,8 +2105,6 @@ static int prd_chk_sd_base(struct lxs_prd_data *prd,
 			if (empty_node &&
 				((i >= empty_row_s) && (i <= empty_row_e)) &&
 				((j >= empty_col_s) && (j <= empty_col_e))) {
-				t_prd_dbg_trace(prd, "empty node: [%d, %d] <= [%d, %d] < [%d, %d]\n",
-					empty_row_s, empty_col_s, i, j, empty_row_e, empty_col_e);
 				continue;
 			}
 
@@ -2164,11 +2135,8 @@ static int prd_chk_sd_base(struct lxs_prd_data *prd,
 			if (!is_cmp)
 				continue;
 
-			if ((curr_raw >= curr_lower) && (curr_raw <= curr_upper)) {
-				t_prd_dbg_trace(prd, "cnt %d, %d(lower) <= %d <= %d(upper)\n",
-					cnt++, curr_lower, curr_raw, curr_upper);
+			if ((curr_raw >= curr_lower) && (curr_raw <= curr_upper))
 				continue;
-			}
 
 			snprintf(prd->log_line, sizeof(prd->log_line),
 				"F [%d][%d] = %d\n", i, j, curr_raw);
@@ -2378,10 +2346,6 @@ static int __used prd_sd_sync_test(void *prd_data, void *ctrl_data)
 			ret = lxs_hal_read_value(ts, addr, &rdata);
 			if (ret < 0)
 				goto out;
-
-			if (ret >= 0)
-				t_prd_dbg_base(prd, "rdata[%04Xh] = 0x%x\n",
-					addr, rdata);
 
 			if (rdata_lsb)
 				rdata &= 0xFFFF;
@@ -2621,8 +2585,6 @@ static void __used __cal_gap_h(struct lxs_prd_data *prd, char *dst, char *src,
 	int offset, offset2;
 	int i, j;
 
-	t_prd_dbg_base(prd, "%s\n", __func__);
-
 	if (dst == NULL) {
 		t_prd_err(prd, "%s: dst is null\n", __func__);
 		return;
@@ -2664,8 +2626,6 @@ static void __used __cal_gap_v(struct lxs_prd_data *prd, char *dst, char *src,
 	int is_u16bit = !!(data_fmt & PRD_DATA_FMT_U16);
 	int offset, offset2;
 	int i, j;
-
-	t_prd_dbg_base(prd, "%s\n", __func__);
 
 	if (dst == NULL) {
 		t_prd_err(prd, "%s: dst is null\n", __func__);
@@ -2842,10 +2802,6 @@ static int prd_write_test_mode(struct lxs_prd_data *prd, struct lxs_prd_sd_ctrl 
 		ret = lxs_hal_read_value(ts, addr, &rdata);
 		if (ret < 0)
 			return ret;
-
-		if (ret >= 0)
-			t_prd_dbg_base(prd, "rdata[%04Xh] = 0x%x\n",
-				addr, rdata);
 
 		if (rdata_lsb)
 			rdata &= 0xFFFF;
@@ -3942,11 +3898,6 @@ static ssize_t prd_show_app_common(struct device *dev, char *buf, int mode)
 		goto out;
 	}
 
-	if (mode < REPORT_MAX) {
-		t_prd_dbg_base(prd, "show app mode : %s(%d)\n",
-			prd_app_mode_str[mode], mode);
-	}
-
 	if (mode == REPORT_OFF) {
 		data_size = prd_show_app_op_end(prd, buf, prev_mode);
 		goto out;
@@ -4166,9 +4117,6 @@ static ssize_t prd_show_dbg_mask(struct device *dev, char *buf)
 	size += lxs_snprintf(buf, size,
 				"t_prd_dbg_flag %08Xh\n",
 				t_prd_dbg_flag);
-	size += lxs_snprintf(buf, size,
-				"t_prd_dbg_mask %08Xh\n",
-				t_prd_dbg_mask);
 
 	size += lxs_snprintf(buf, size,
 				"\nUsage:\n");
@@ -4176,8 +4124,6 @@ static ssize_t prd_show_dbg_mask(struct device *dev, char *buf)
 				" prd->dbg_mask  : echo 0 {mask_value} > prd_dbg_mask\n");
 	size += lxs_snprintf(buf, size,
 				" t_prd_dbg_flag : echo 8 {mask_value} > prd_dbg_mask\n");
-	size += lxs_snprintf(buf, size,
-				" t_prd_dbg_mask : echo 9 {mask_value} > prd_dbg_mask\n");
 
 	return (ssize_t)size;
 }
@@ -4187,7 +4133,6 @@ static void prd_store_dbg_mask_usage(struct lxs_prd_data *prd)
 	t_prd_info(prd, "%s\n", "Usage:");
 	t_prd_info(prd, "%s\n", " prd->dbg_mask  : echo 0 {mask_value(hex)} > prd_dbg_mask");
 	t_prd_info(prd, "%s\n", " t_prd_dbg_flag : echo 8 {mask_value(hex)} > prd_dbg_mask");
-	t_prd_info(prd, "%s\n", " t_prd_dbg_mask : echo 9 {mask_value(hex)} > prd_dbg_mask");
 }
 
 static ssize_t prd_store_dbg_mask(struct device *dev,
@@ -4216,12 +4161,6 @@ static ssize_t prd_store_dbg_mask(struct device *dev,
 		old_value = t_prd_dbg_flag;
 		t_prd_dbg_flag = new_value;
 		t_prd_info(prd, "t_prd_dbg_flag changed : %08Xh -> %08xh\n",
-			old_value, new_value);
-		break;
-	case 9:
-		old_value = t_prd_dbg_mask;
-		t_prd_dbg_mask = new_value;
-		t_prd_info(prd, "t_prd_dbg_mask changed : %08Xh -> %08xh\n",
 			old_value, new_value);
 		break;
 	default:
@@ -5044,7 +4983,6 @@ static int prd_upd_swap_info(struct lxs_ts *ts)
 		return 0;
 
 	if (lxs_addr_is_invalid(reg->dim_eng) || lxs_addr_is_invalid(reg->dim_sys)) {
-		t_prd_dbg_base(prd, "%s: no dim_eng or no dim_sys\n", __func__);
 		return 0;
 	}
 
@@ -5225,8 +5163,6 @@ static struct lxs_prd_data *prd_alloc(struct lxs_ts *ts)
 		return NULL;
 	}
 
-	t_dev_dbg_base(ts->dev, "create prd (0x%X)\n", (int)sizeof(*prd));
-
 	prd->ts = ts;
 
 	prd->dev = ts->dev;
@@ -5243,8 +5179,6 @@ static void prd_free(struct lxs_ts *ts)
 	struct lxs_prd_data *prd = (struct lxs_prd_data *)ts->prd;
 
 	if (prd) {
-		t_dev_dbg_base(ts->dev, "free prd\n");
-
 		mutex_destroy(&prd->lock);
 
 		ts->prd = NULL;
@@ -5282,8 +5216,6 @@ static int prd_create(struct lxs_ts *ts)
 		goto out_sysfs;
 	}
 
-	t_dev_dbg_base(ts->dev, "%s prd sysfs registered\n", ts->chip_name);
-
 	prd->sysfs_done = 1;
 
 	return 0;
@@ -5301,12 +5233,10 @@ static void prd_remove(struct lxs_ts *ts)
 	struct lxs_prd_data *prd = (struct lxs_prd_data *)ts->prd;
 
 	if (prd == NULL) {
-		t_dev_dbg_base(ts->dev, "prd sysfs not initialized\n");
 		return;
 	}
 
 	if (!prd->sysfs_done) {
-		t_dev_dbg_base(ts->dev, "prd sysfs group not initialized\n");
 		goto skip_prd_normal_remove;
 	}
 
@@ -5316,8 +5246,6 @@ static void prd_remove(struct lxs_ts *ts)
 
 skip_prd_normal_remove:
 	prd_free(ts);
-
-	t_dev_dbg_base(ts->dev, "%s prd sysfs unregistered\n", ts->chip_name);
 }
 
 int lxs_hal_prd_sysfs(struct lxs_ts *ts, int on_off)

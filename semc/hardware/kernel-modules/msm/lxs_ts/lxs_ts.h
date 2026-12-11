@@ -1761,6 +1761,7 @@ struct lxs_ts {
 	struct delayed_work upgrade_work;
 	struct delayed_work sys_reset_work;
 	struct delayed_work enable_work;
+	struct work_struct resume_work;
 
 	int mode_async;
 

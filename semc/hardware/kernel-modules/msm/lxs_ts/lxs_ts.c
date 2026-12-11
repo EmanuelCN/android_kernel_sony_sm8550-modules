@@ -1268,6 +1268,14 @@ int lxs_ts_resume(struct lxs_ts *ts)
 	return 0;
 }
 
+static void lxs_ts_resume_work(struct work_struct *work)
+{
+	struct lxs_ts *ts = container_of(work, struct lxs_ts, resume_work);
+
+	if (ts->probe_done || ts->after_probe.err)
+		lxs_ts_resume(ts);
+}
+
 int drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
 	struct drm_ext_event *evdata = (struct drm_ext_event *)data;
@@ -1285,6 +1293,7 @@ int drm_notifier_callback(struct notifier_block *self, unsigned long event, void
 				 "???");
 			switch (blank) {
 			case DRM_BLANK_POWERDOWN:
+				cancel_work_sync(&ts->resume_work);
 				if (!ts->probe_done) {
 					t_dev_info(ts->dev, "not already sleep out\n");
 					return 0;
@@ -1321,25 +1330,16 @@ int drm_notifier_callback(struct notifier_block *self, unsigned long event, void
 					lxs_ts_release_all_event(ts);
 				break;
 			case DRM_BLANK_UNBLANK:
-				if (!ts->probe_done) {
-					t_dev_info(ts->dev, "not already sleep out\n");
-					if (ts->after_probe.err)
-						lxs_ts_resume(ts);
-				} else {
-					ktime_get_boottime_ts64(&time);
-					t_dev_info(ts->dev, "start@%lld.%06ld\n",
-						time.tv_sec, time.tv_nsec);
-					lxs_ts_resume(ts);
-					ktime_get_boottime_ts64(&time);
-					t_dev_info(ts->dev, "end@%lld.%06ld\n",
-						time.tv_sec, time.tv_nsec);
-				}
+				/* Let the display commit finish while touch resets. */
+				queue_work(ts->wq, &ts->resume_work);
 				break;
 			default:
 				break;
 			}
 		} else if (event == DRM_EXT_EVENT_AOD_CHANGE) {
 			int enabled = *(int *)evdata->data;
+
+			flush_work(&ts->resume_work);
 			t_dev_info(ts->dev, "AOD change: %d\n", enabled);
 			mutex_lock(&ts->lock);
 			chip->enable_lpm = enabled;
@@ -1616,6 +1616,7 @@ static int lxs_ts_init_works(struct lxs_ts *ts)
 	INIT_DELAYED_WORK(&ts->init_work, lxs_ts_init_work_func);
 	INIT_DELAYED_WORK(&ts->upgrade_work, lxs_ts_upgrade_work_func);
 	INIT_DELAYED_WORK(&ts->sys_reset_work, lxs_ts_sys_reset_work_func);
+	INIT_WORK(&ts->resume_work, lxs_ts_resume_work);
 
 	init_completion(&ts->resume_done);
 	complete_all(&ts->resume_done);
@@ -2094,6 +2095,9 @@ void lxs_ts_remove(struct lxs_ts *ts, int is_shutdown)
 	ts->shutdown_called = true;
 	mutex_unlock(&ts->lock);
 
+	drm_unregister_client(&ts->drm_notif);
+	cancel_work_sync(&ts->resume_work);
+
 	lxs_ts_watchdog_free(ts);
 
 	lxs_ts_irq_control(ts, 0);
@@ -2109,8 +2113,6 @@ void lxs_ts_remove(struct lxs_ts *ts, int is_shutdown)
 		lxs_hal_remove(ts);
 		ts->probe_done = 0;
 	}
-
-	drm_unregister_client(&ts->drm_notif);
 
 	lxs_ts_free_sysfs(ts);
 

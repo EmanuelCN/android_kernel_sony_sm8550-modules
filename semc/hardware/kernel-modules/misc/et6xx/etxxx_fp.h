@@ -23,12 +23,6 @@
 //#define PLATFORM_SPI
 //#define MTK_PLATFORM
 //#define LSI_PLATFORM
-#define EGIS_DEBUG
-
-
-
-#define DEBUG_PRINT(fmt, arg...) \
-	printk(KERN_DEBUG "[EGISFP]" fmt, ##arg)
 
 #define INFO_PRINT(fmt, arg...) \
 	printk("[EGISFP]" fmt, ##arg)

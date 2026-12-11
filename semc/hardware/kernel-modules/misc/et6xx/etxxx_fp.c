@@ -64,7 +64,6 @@
 #include <linux/compat.h>
 #endif
 
-
 struct egisfp_dev_t *g_data = NULL;
 DECLARE_BITMAP(minors, N_SPI_MINORS);
 LIST_HEAD(device_list);
@@ -119,7 +118,6 @@ void egisfp_interrupt_enable(struct egisfp_dev_t *egis_dev, int enable_mode)
 		return;
 	}
 	spin_lock_irqsave(&egis_dev->irq_lock, irqflags);
-	DEBUG_PRINT(" %s : %s \n", __func__, enable_mode?"enable":"disable");
 	if (enable_mode)
 	{
 		if (!egis_dev->fps_ints.irq_wakeup_enable) {
@@ -156,16 +154,10 @@ void egisfp_interrupt_timer_call(struct timer_list *t)
 	struct egisfp_dev_t *egis_dev;
 
 	egis_dev = container_of(fps_int, struct egisfp_dev_t, fps_ints);
-	INFO_PRINT(" %s : interrupt count = %d \n", __func__, egis_dev->fps_ints.int_count);
 
 	if (egis_dev->fps_ints.int_count >= egis_dev->fps_ints.detect_threshold)
 	{
 		egis_dev->fps_ints.finger_on = 1;
-		INFO_PRINT(" %s : interrupt triggered \n", __func__);
-	}
-	else
-	{
-		INFO_PRINT(" %s : interrupt not triggered \n", __func__);
 	}
 	egis_dev->fps_ints.int_count = 0;
 	wake_up_interruptible(&interrupt_waitq);
@@ -177,16 +169,10 @@ void egisfp_interrupt_timer_call(unsigned long _data)
 	struct egisfp_dev_t *egis_dev;
 
 	egis_dev = container_of(fps_int, struct egisfp_dev_t, fps_ints);
-	INFO_PRINT(" %s : interrupt count = %d \n", __func__, egis_dev->fps_ints.int_count);
 
 	if (egis_dev->fps_ints.int_count >= egis_dev->fps_ints.detect_threshold)
 	{
 		egis_dev->fps_ints.finger_on = 1;
-		INFO_PRINT(" %s : interrupt triggered \n", __func__);
-	}
-	else
-	{
-		INFO_PRINT(" %s : interrupt not triggered \n", __func__);
 	}
 	egis_dev->fps_ints.int_count = 0;
 	wake_up_interruptible(&interrupt_waitq);
@@ -198,7 +184,6 @@ irqreturn_t fp_eint_func(int irq, void *dev_id)
 	if (!egis_dev->fps_ints.int_count)
 		mod_timer(&egis_dev->fps_ints.timer, jiffies + msecs_to_jiffies(egis_dev->fps_ints.detect_period));
 	egis_dev->fps_ints.int_count++;
-	INFO_PRINT(" %s : fps_ints.int_count=%d \n", __func__, egis_dev->fps_ints.int_count);
 	pm_wakeup_event(&egis_dev->dd->dev, WAKE_HOLD_TIME);
 	return IRQ_HANDLED;
 }
@@ -206,7 +191,6 @@ irqreturn_t fp_eint_func(int irq, void *dev_id)
 irqreturn_t fp_eint_func_ll(int irq, void *dev_id)
 {
 	struct egisfp_dev_t *egis_dev = dev_id;
-	INFO_PRINT(" %s \n", __func__);
 	egis_dev->fps_ints.finger_on = 1;
 	egisfp_interrupt_enable(egis_dev, 0);
 	wake_up_interruptible(&interrupt_waitq);
@@ -234,10 +218,7 @@ irqreturn_t fp_eint_func_ll(int irq, void *dev_id)
 
 int egisfp_interrupt_init(struct egisfp_dev_t *egis_dev, int int_mode, int detect_period, int detect_threshold)
 {
-
 	int err = 0;
-	INFO_PRINT(" %s :  mode = %d period = %d threshold = %d \n", __func__, int_mode, detect_period, detect_threshold);
-	INFO_PRINT(" %s :  request_irq_done = %d gpio_irq = %d  pin = %d \n", __func__, egis_dev->request_irq_done, egis_dev->gpio_irq, egis_dev->irqPin);
 
 	egis_dev->fps_ints.detect_period = detect_period;
 	egis_dev->fps_ints.detect_threshold = detect_threshold;
@@ -250,7 +231,6 @@ int egisfp_interrupt_init(struct egisfp_dev_t *egis_dev, int int_mode, int detec
 		if (gpio_is_valid(egis_dev->irqPin))
 		{
 			egis_dev->gpio_irq = gpio_to_irq(egis_dev->irqPin);
-			INFO_PRINT(" %s : fp_irq number %d \n", __func__, egis_dev->gpio_irq);
 		}
 		else
 		{
@@ -263,27 +243,22 @@ int egisfp_interrupt_init(struct egisfp_dev_t *egis_dev, int int_mode, int detec
 			ERROR_PRINT(" %s : gpio_to_irq failed \n", __func__);
 			return -EIO;
 		}
-		INFO_PRINT(" %s : current flag : %d disable: %d enable: %d \n", __func__, egis_dev->fps_ints.drdy_irq_flag, DRDY_IRQ_DISABLE, DRDY_IRQ_ENABLE);
 		egis_dev->request_irq_done = 1;
 		egis_dev->fps_ints.drdy_irq_flag = DRDY_IRQ_ENABLE;
 		if (int_mode == EDGE_TRIGGER_RISING)
 		{
-			INFO_PRINT(" %s : EDGE_TRIGGER_RISING \n", __func__);
 			err = request_irq(egis_dev->gpio_irq, fp_eint_func, IRQ_TYPE_EDGE_RISING, "fp_detect-eint", egis_dev);
 		}
 		else if (int_mode == EDGE_TRIGGER_FALLING)
 		{
-			INFO_PRINT(" %s : EDGE_TRIGGER_FALLING \n", __func__);
 			err = request_irq(egis_dev->gpio_irq, fp_eint_func, IRQ_TYPE_EDGE_FALLING, "fp_detect-eint", egis_dev);
 		}
 		else if (int_mode == LEVEL_TRIGGER_LOW)
 		{
-			INFO_PRINT(" %s : LEVEL_TRIGGER_LOW \n", __func__);
 			err = request_irq(egis_dev->gpio_irq, fp_eint_func_ll, IRQ_TYPE_LEVEL_LOW, "fp_detect-eint", egis_dev);
 		}
 		else if (int_mode == LEVEL_TRIGGER_HIGH)
 		{
-			INFO_PRINT(" %s : LEVEL_TRIGGER_HIGH \n", __func__);
 			err = request_irq(egis_dev->gpio_irq, fp_eint_func_ll, IRQ_TYPE_LEVEL_HIGH, "fp_detect-eint", egis_dev);
 		}
 		else
@@ -300,7 +275,6 @@ int egisfp_interrupt_init(struct egisfp_dev_t *egis_dev, int int_mode, int detec
 			return err;
 		}
 
-		INFO_PRINT(" %s : request_irq return %d \n", __func__, err);
 		egis_dev->fps_ints.irq_mode = int_mode;
 	} 
 	else if (egis_dev->fps_ints.irq_mode != int_mode)
@@ -311,22 +285,18 @@ int egisfp_interrupt_init(struct egisfp_dev_t *egis_dev, int int_mode, int detec
 		egis_dev->fps_ints.drdy_irq_flag = DRDY_IRQ_ENABLE;
 		if (int_mode == EDGE_TRIGGER_RISING)
 		{
-			INFO_PRINT(" %s : EDGE_TRIGGER_RISING \n", __func__);
 			err = request_irq(egis_dev->gpio_irq, fp_eint_func, IRQ_TYPE_EDGE_RISING, "fp_detect-eint", egis_dev);
 		}
 		else if (int_mode == EDGE_TRIGGER_FALLING)
 		{
-			INFO_PRINT(" %s : EDGE_TRIGGER_FALLING \n", __func__);
 			err = request_irq(egis_dev->gpio_irq, fp_eint_func, IRQ_TYPE_EDGE_FALLING, "fp_detect-eint", egis_dev);
 		}
 		else if (int_mode == LEVEL_TRIGGER_LOW)
 		{
-			INFO_PRINT(" %s : LEVEL_TRIGGER_LOW \n", __func__);
 			err = request_irq(egis_dev->gpio_irq, fp_eint_func_ll, IRQ_TYPE_LEVEL_LOW, "fp_detect-eint", egis_dev);
 		}
 		else if (int_mode == LEVEL_TRIGGER_HIGH)
 		{
-			INFO_PRINT(" %s : LEVEL_TRIGGER_HIGH \n", __func__);
 			err = request_irq(egis_dev->gpio_irq, fp_eint_func_ll, IRQ_TYPE_LEVEL_HIGH, "fp_detect-eint", egis_dev);
 		}
 		else
@@ -343,12 +313,9 @@ int egisfp_interrupt_init(struct egisfp_dev_t *egis_dev, int int_mode, int detec
 			return err;
 		}
 
-		INFO_PRINT(" %s : request_irq return %d \n", __func__, err);
 		egis_dev->fps_ints.irq_mode = int_mode;
 	}
 
-	INFO_PRINT(" %s : current flag : %d disable: %d enable: %d \n", __func__, egis_dev->fps_ints.drdy_irq_flag, DRDY_IRQ_DISABLE, DRDY_IRQ_ENABLE);
-	INFO_PRINT(" %s : enable irq with mode = %d \n", __func__, int_mode);
 	egisfp_interrupt_enable(egis_dev, 1);
 	return err;
 }
@@ -366,7 +333,6 @@ int egisfp_interrupt_init(struct egisfp_dev_t *egis_dev, int int_mode, int detec
 
 int egisfp_interrupt_free(struct egisfp_dev_t *egis_dev)
 {
-	DEBUG_PRINT(" %s \n", __func__);
 	egisfp_interrupt_enable(egis_dev, 0);
 	del_timer_sync(&egis_dev->fps_ints.timer);
 	egis_dev->fps_ints.finger_on = 0;
@@ -407,7 +373,6 @@ unsigned int egisfp_interrupt_poll(struct file *file, struct poll_table_struct *
 
 void egisfp_interrupt_abort(struct egisfp_dev_t *egis_dev)
 {
-	DEBUG_PRINT(" %s \n", __func__);
 	egis_dev->fps_ints.finger_on = 0;
 	egis_dev->fps_ints.drdy_irq_abort = 1;
 	wake_up_interruptible(&interrupt_waitq);
@@ -422,43 +387,33 @@ static void send_navi_event(struct egisfp_dev_t *egis_dev, int nav_event)
 	switch (nav_event)
 	{
 	case NAVI_EVENT_ON:
-		DEBUG_PRINT(" %s : finger down \n", __func__);
 		input_event = EGIS_NAV_INPUT_FINGER_DOWN;
 		break;
 	case NAVI_EVENT_OFF:
-		DEBUG_PRINT(" %s : finger up \n", __func__);
 		input_event = EGIS_NAV_INPUT_FINGER_UP;
 		break;
 	case NAVI_EVENT_UP:
-		DEBUG_PRINT(" %s : nav swip up \n", __func__);
 		input_event = EGIS_NAV_INPUT_UP;
 		break;
 	case NAVI_EVENT_DOWN:
-		DEBUG_PRINT(" %s : nav swip down \n", __func__);
 		input_event = EGIS_NAV_INPUT_DOWN;
 		break;
 	case NAVI_EVENT_LEFT:
-		DEBUG_PRINT(" %s : nav swip left \n", __func__);
 		input_event = EGIS_NAV_INPUT_LEFT;
 		break;
 	case NAVI_EVENT_RIGHT:
-		DEBUG_PRINT(" %s : nav swip right \n", __func__);
 		input_event = EGIS_NAV_INPUT_RIGHT;
 		break;
 	case NAVI_EVENT_CLICK:
-		DEBUG_PRINT(" %s : nav finger click \n", __func__);
 		input_event = EGIS_NAV_INPUT_CLICK;
 		break;
 	case NAVI_EVENT_DOUBLE_CLICK:
-		DEBUG_PRINT(" %s : nav finger double click \n", __func__);
 		input_event = EGIS_NAV_INPUT_DOUBLE_CLICK;
 		break;
 	case NAVI_EVENT_LONG_PRESS:
-		DEBUG_PRINT(" %s : nav finger long press \n", __func__);
 		input_event = EGIS_NAV_INPUT_LONG_PRESS;
 		break;
 	default:
-		DEBUG_PRINT(" %s : unknown nav event: %d \n", __func__, nav_event);
 		input_event = 0;
 		break;
 	}
@@ -481,21 +436,15 @@ int do_egisfp_reset(struct egisfp_dev_t *egis_dev)
 	mdelay(Rst_on_delay);
 	if (ret)
 		ERROR_PRINT(" %s : failed ret = %d \n", __func__, ret);
-	else
-		DEBUG_PRINT(" %s : reset_pin = %d \n", __func__, gpio_get_value(egis_dev->rstPin));
 	return ret;
 }
 
 int egisfp_set_screen_onoff(int on)
 {
-	DEBUG_PRINT(" %s \n", __func__);
-
 	if (!g_data)
 		return -ENXIO;
 
 	g_data->screen_onoff = on;
-
-	DEBUG_PRINT(" %s screen_onoff %d \n", __func__, g_data->screen_onoff);
 
 	return 0;
 }
@@ -504,21 +453,15 @@ EXPORT_SYMBOL(egisfp_set_screen_onoff);
 static int egisfp_vreg_setup(struct egisfp_dev_t *egis_dev, bool enable, bool enable_3_8V) {
 	int ret = 0;
 	if (enable) {
-		DEBUG_PRINT(" %s : original voltage = %d \n", __func__, regulator_get_voltage(egis_dev->vcc));
 		if (enable_3_8V) {
-			DEBUG_PRINT(" %s : enable_3_8V \n", __func__);
 			ret = regulator_set_voltage(egis_dev->vcc, egis_dev->regulator_voltage_max,  egis_dev->max_voltage);
 		} else {
-			DEBUG_PRINT(" %s : enable_3_35V \n", __func__);
 			ret = regulator_set_voltage(egis_dev->vcc, egis_dev->regulator_voltage_min,  egis_dev->max_voltage);
 		}
-		DEBUG_PRINT(" %s : modified voltage = %d, ret = %d \n", __func__, regulator_get_voltage(egis_dev->vcc), ret);
 		ret |= regulator_enable(egis_dev->vcc);
-		DEBUG_PRINT(" %s : regulator enable, ret = %d \n", __func__, ret);
 	} else {
 		ret = regulator_set_voltage(egis_dev->vcc, egis_dev->regulator_voltage_min,  egis_dev->max_voltage);
 		ret |= regulator_disable(egis_dev->vcc);
-		DEBUG_PRINT(" %s : regulator disable, ret = %d \n", __func__, ret);
 	}
 	return ret;
 }
@@ -538,8 +481,6 @@ int do_egisfp_power_onoff(struct egisfp_dev_t *egis_dev, struct egisfp_ioctl_cmd
 		INFO_PRINT(" %s : power can not control by driver \n", __func__);
 		return ret;
 	}
-
-	DEBUG_PRINT(" %s : power_onoff = %d \n", __func__, power_onoff);
 
 	if (egis_dev->power_enable == power_onoff)
 	{
@@ -610,13 +551,6 @@ int do_egisfp_power_onoff(struct egisfp_dev_t *egis_dev, struct egisfp_ioctl_cmd
 		}
 	}
 
-	if (egis_dev->pwr_by_gpio)
-	{
-		DEBUG_PRINT(" %s : power_pin value = %d \n", __func__, gpio_get_value(egis_dev->vcc_33v_Pin));
-	}
-	else
-		DEBUG_PRINT(" %s : regulator enable = %d output voltage %d \n", __func__, regulator_is_enabled(egis_dev->vcc), regulator_get_voltage(egis_dev->vcc));
-
 	return ret;
 
 do_egisfp_power_onoff_failed:
@@ -626,7 +560,6 @@ do_egisfp_power_onoff_failed:
 int do_egisfp_reset_set(struct egisfp_dev_t *egis_dev, int reset_high_low)
 {
 	int ret = 0;
-	DEBUG_PRINT(" %s : reset_high_low = %d \n", __func__, reset_high_low);
 
 	if (reset_high_low)
 	{
@@ -639,8 +572,6 @@ int do_egisfp_reset_set(struct egisfp_dev_t *egis_dev, int reset_high_low)
 
 	if (ret)
 		ERROR_PRINT(" %s : failed ret = %d \n", __func__, ret);
-	else
-		DEBUG_PRINT(" %s : reset_pin value = %d \n", __func__, gpio_get_value(egis_dev->rstPin));
 	return ret;
 }
 
@@ -665,7 +596,6 @@ long egisfp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	struct egisfp_dev_t *egis_dev = NULL;
 	struct egisfp_ioctl_cmd_t data = {0};
 
-	INFO_PRINT(" %s : cmd = 0x%X \n", __func__, cmd);
 	egis_dev = (struct egisfp_dev_t *)filp->private_data;
 
 	if (!egis_dev->pars_dtsi_done)
@@ -680,12 +610,10 @@ long egisfp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	switch (cmd)
 	{
 	case FP_GET_RESOURCE:
-		DEBUG_PRINT(" %s : FP_GET_RESOURCE \n", __func__);
 		if (egisfp_platforminit(egis_dev))
 			retval = -EIO;
 		break;
 	case FP_FREE_RESOURCE:
-		DEBUG_PRINT(" %s : FP_FREE_RESOURCE \n", __func__);
 		egisfp_platformfree(egis_dev);
 		break;
 	case FP_SET_SPI_CLOCK:
@@ -694,7 +622,6 @@ long egisfp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		}
 		egis_dev->clk_speed = data.int_mode * 1000000;
-		DEBUG_PRINT(" %s : FP_SET_SPI_CLOCK %d \n", __func__, egis_dev->clk_speed);
 		break;
 	case INT_TRIGGER_INIT:
 		if (copy_from_user(&data, (int __user *)arg, sizeof(data)))
@@ -702,10 +629,8 @@ long egisfp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		}
 		retval = egisfp_interrupt_init(egis_dev, data.int_mode, data.detect_period, data.detect_threshold);
-		DEBUG_PRINT(" %s : INT_TRIGGER_INIT %x \n", __func__, retval);
 		break;
 	case FP_SENSOR_RESET:
-		DEBUG_PRINT(" %s : FP_SENSOR_RESET \n", __func__);
 		do_egisfp_reset(egis_dev);
 		break;
 	case FP_POWER_ONOFF:
@@ -713,7 +638,6 @@ long egisfp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		{
 			return -EFAULT;
 		}
-		DEBUG_PRINT(" %s : FP_POWER_ONOFF \n", __func__);
 		retval = do_egisfp_power_onoff(egis_dev, &data);
 		break;
 	case FP_RESET_SET:
@@ -721,19 +645,15 @@ long egisfp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		{
 			return -EFAULT;
 		}
-		DEBUG_PRINT(" %s : FP_RESET_SET \n", __func__);
 		retval = do_egisfp_reset_set(egis_dev, data.int_mode); // Use data.int_mode as reset setting. 1 = on, 0 = off.
 		break;
 	case FP_WAKELOCK_ENABLE:
-		DEBUG_PRINT(" %s : FP_WAKELOCK_ENABLE \n", __func__);
 		pm_stay_awake(&egis_dev->dd->dev);
 		break;
 	case FP_WAKELOCK_DISABLE:
-		DEBUG_PRINT(" %s : FP_WAKELOCK_DISABLE \n", __func__);
 		pm_relax(&egis_dev->dd->dev);
 		break;
 	case GET_IO_STUS:
-		DEBUG_PRINT(" %s : GET_IO_STUS \n", __func__);
 		egis_get_io_stus(egis_dev);
 		break;
 	case SEND_NAVI_EVENT:
@@ -741,19 +661,15 @@ long egisfp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		{
 			return -EFAULT;
 		}
-		DEBUG_PRINT(" %s : SEND_NAVI_EVENT \n", __func__);
 		send_navi_event(egis_dev, data.int_mode);
 		break;
 	case INT_TRIGGER_CLOSE:
 		retval = egisfp_interrupt_free(egis_dev);
-		DEBUG_PRINT(" %s : INT_TRIGGER_CLOSE %d  \n", __func__, retval);
 		break;
 	case INT_TRIGGER_ABORT:
-		DEBUG_PRINT(" %s : INT_TRIGGER_ABORT \n", __func__);
 		egisfp_interrupt_abort(egis_dev);
 		break;
 	case FP_FREE_GPIO:
-		DEBUG_PRINT(" %s : FP_FREE_GPIO \n", __func__);
 		break;
 	case FP_WAKELOCK_TIMEOUT_ENABLE: //0Xb1
 		if (copy_from_user(&data, (int __user *)arg, sizeof(data)))
@@ -763,18 +679,14 @@ long egisfp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		if (data.int_mode == 0)
 			data.int_mode = WAKE_HOLD_TIME;
 
-		DEBUG_PRINT(" %s : FP_WAKELOCK_TIMEOUT_ENABLE %d ms \n", __func__, data.int_mode);
 		pm_wakeup_event(&egis_dev->dd->dev, data.int_mode);
 		break;
 	case FP_WAKELOCK_TIMEOUT_DISABLE: //0Xb2
-		DEBUG_PRINT(" %s : FP_WAKELOCK_TIMEOUT_DISABLE \n", __func__);
 		break;
 	case DELETE_DEVICE_NODE:
-		DEBUG_PRINT(" %s : DELETE_DEVICE_NODE \n", __func__);
 		//delete_device_node();
 		break;
 	case GET_SCREEN_ONOFF:
-		DEBUG_PRINT(" %s : GET_SCREEN_ONOFF \n", __func__);
 		data.int_mode = egis_dev->screen_onoff;
 		if (copy_to_user((int __user *)arg, &data, sizeof(data)))
 		{
@@ -785,7 +697,6 @@ long egisfp_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 		retval = 0;
 		break;
 	}
-	DEBUG_PRINT(" %s done \n", __func__);
 	return retval;
 }
 
@@ -802,7 +713,6 @@ int egisfp_open(struct inode *inode, struct file *filp)
 {
 	struct egisfp_dev_t *egis_dev = NULL;
 	int status = -ENXIO;
-	DEBUG_PRINT(" %s \n", __func__);
 
 	mutex_lock(&device_list_lock);
 	list_for_each_entry(egis_dev, &device_list, device_entry)
@@ -813,14 +723,11 @@ int egisfp_open(struct inode *inode, struct file *filp)
 			break;
 		}
 	}
-     DEBUG_PRINT(" %s  %d \n", __func__,__LINE__);
 	if (status == 0)
 	{
-			 DEBUG_PRINT(" %s  %d \n", __func__,__LINE__);
 		/* device tree call */
 		if (egis_dev->dd->dev.of_node && !egis_dev->pars_dtsi_done)
 		{
-			 DEBUG_PRINT(" %s  %d \n", __func__,__LINE__);
 			status = egisfp_parse_dt(egis_dev);
 		}
 
@@ -848,7 +755,6 @@ int egisfp_open(struct inode *inode, struct file *filp)
 int egisfp_release(struct inode *inode, struct file *filp)
 {
 	struct egisfp_dev_t *egis_dev;
-	DEBUG_PRINT(" %s \n", __func__);
 	mutex_lock(&device_list_lock);
 	egis_dev = filp->private_data;
 	filp->private_data = NULL;
@@ -866,7 +772,6 @@ int egisfp_platformfree(struct egisfp_dev_t *egis_dev)
 {
 	int status = 0;
 	struct egisfp_ioctl_cmd_t ioctl_data = {0};
-	DEBUG_PRINT(" %s : enter \n", __func__);
 	if (egis_dev->platforminit_done != 1)
 		return status;
 	if (egis_dev != NULL)
@@ -890,7 +795,6 @@ int egisfp_platformfree(struct egisfp_dev_t *egis_dev)
 		}
 		if (egis_dev->vcc)
 		{
-			DEBUG_PRINT(" %s : devm_regulator_put \n", __func__);
 			devm_regulator_put(egis_dev->vcc);
 			egis_dev->vcc = NULL;
 		}
@@ -898,13 +802,11 @@ int egisfp_platformfree(struct egisfp_dev_t *egis_dev)
 
 		if (egis_dev->pinctrl)
 		{
-			DEBUG_PRINT(" %s : devm_pinctrl_put \n", __func__);
 			devm_pinctrl_put(egis_dev->pinctrl);
 			egis_dev->pinctrl = NULL;
 		}
 	}
 	egis_dev->platforminit_done = 0;
-	DEBUG_PRINT(" %s : successful status = %d \n", __func__, status);
 	return status;
 }
 
@@ -1375,8 +1277,6 @@ int egisfp_probe(struct platform_device *pdev)
 
 
 	g_data = egis_dev;
-
-	DEBUG_PRINT(" %s : initialize success %d\n", __func__, status);
 
 	return status;
 

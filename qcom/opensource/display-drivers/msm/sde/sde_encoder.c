@@ -2064,6 +2064,7 @@ static void sde_encoder_cesta_update_on_ept(struct drm_encoder *drm_enc,
 	u64 timeout_us = 0, timeout_ns = 0, timeout_ns_left = 0, ept;
 	ktime_t current_ts, ept_ts, start, end;
 	char atrace_buf[64];
+	bool trace_wait;
 	bool is_cmd = false, needs_modeset = false;
 	u32 loop_count = 0, i, range_in_us = 0;
 
@@ -2088,14 +2089,17 @@ static void sde_encoder_cesta_update_on_ept(struct drm_encoder *drm_enc,
 		loop_count = DIV_ROUND_UP(timeout_us, USEC_PER_MSEC);
 		timeout_ns_left = timeout_ns;
 		range_in_us = 1000;
-		snprintf(atrace_buf, sizeof(atrace_buf), "schedule_timeout_%llu", ept);
+		trace_wait = trace_tracing_mark_write_enabled();
+		if (trace_wait)
+			snprintf(atrace_buf, sizeof(atrace_buf), "schedule_timeout_%llu", ept);
 
 		for (i = 0; i < loop_count; i++) {
-
 			start = ktime_get_ns();
-			SDE_ATRACE_BEGIN(atrace_buf);
+			if (trace_wait)
+				SDE_ATRACE_BEGIN(atrace_buf);
 			usleep_range(range_in_us - 100, range_in_us);
-			SDE_ATRACE_END(atrace_buf);
+			if (trace_wait)
+				SDE_ATRACE_END(atrace_buf);
 			end = ktime_get_ns();
 
 			SDE_EVT32(i, range_in_us, ktime_to_us(timeout_ns),
@@ -6776,6 +6780,7 @@ void _sde_encoder_delay_kickoff_processing(struct sde_encoder_virt *sde_enc)
 	u64 timeout_us = 0, ept, next_vsync_time_ns;
 	bool is_cmd_mode, is_vid_mode;
 	char atrace_buf[64];
+	bool trace_wait;
 	struct drm_connector *drm_conn;
 	struct msm_mode_info *info = &sde_enc->mode_info;
 	struct sde_kms *sde_kms = sde_encoder_get_kms(&sde_enc->base);
@@ -6857,10 +6862,14 @@ void _sde_encoder_delay_kickoff_processing(struct sde_encoder_virt *sde_enc)
 		return;
 	}
 
-	snprintf(atrace_buf, sizeof(atrace_buf), "schedule_timeout_%llu", ept);
-	SDE_ATRACE_BEGIN(atrace_buf);
+	trace_wait = trace_tracing_mark_write_enabled();
+	if (trace_wait) {
+		snprintf(atrace_buf, sizeof(atrace_buf), "schedule_timeout_%llu", ept);
+		SDE_ATRACE_BEGIN(atrace_buf);
+	}
 	usleep_range((timeout_us - USEC_PER_MSEC), timeout_us);
-	SDE_ATRACE_END(atrace_buf);
+	if (trace_wait)
+		SDE_ATRACE_END(atrace_buf);
 
 	SDE_EVT32(DRMID(&sde_enc->base), qsync_mode, avr_step_fps, min_fps, fps,
 		ktime_to_us(current_ts), ktime_to_us(ept_ts), timeout_us, SDE_EVTLOG_FUNC_CASE3);
@@ -8417,6 +8426,7 @@ int sde_encoder_wait_for_event(struct drm_encoder *drm_enc,
 	struct sde_encoder_virt *sde_enc = NULL;
 	int i, ret = 0;
 	char atrace_buf[32];
+	bool trace_wait;
 
 	if (!drm_enc) {
 		SDE_ERROR("invalid encoder\n");
@@ -8424,6 +8434,10 @@ int sde_encoder_wait_for_event(struct drm_encoder *drm_enc,
 	}
 	sde_enc = to_sde_encoder_virt(drm_enc);
 	SDE_DEBUG_ENC(sde_enc, "\n");
+
+	trace_wait = trace_tracing_mark_write_enabled();
+	if (trace_wait)
+		snprintf(atrace_buf, sizeof(atrace_buf), "wait_completion_event_%d", event);
 
 	for (i = 0; i < sde_enc->num_phys_encs; i++) {
 		struct sde_encoder_phys *phys = sde_enc->phys_encs[i];
@@ -8448,11 +8462,11 @@ int sde_encoder_wait_for_event(struct drm_encoder *drm_enc,
 		}
 
 		if (phys && fn_wait) {
-			snprintf(atrace_buf, sizeof(atrace_buf),
-				"wait_completion_event_%d", event);
-			SDE_ATRACE_BEGIN(atrace_buf);
+			if (trace_wait)
+				SDE_ATRACE_BEGIN(atrace_buf);
 			ret = fn_wait(phys);
-			SDE_ATRACE_END(atrace_buf);
+			if (trace_wait)
+				SDE_ATRACE_END(atrace_buf);
 			if (ret) {
 				SDE_ERROR_ENC(sde_enc, "intf_type:%d, event:%d i:%d, failed:%d\n",
 						sde_enc->disp_info.intf_type, event, i, ret);

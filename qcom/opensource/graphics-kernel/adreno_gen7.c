@@ -2183,11 +2183,15 @@ static void gen7_power_stats(struct adreno_device *adreno_dev,
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	struct adreno_busy_data *busy = &adreno_dev->busy_data;
+	unsigned long flags;
 	u64 gpu_busy;
 
-	/* Set the GPU busy counter for frequency scaling */
+	/* Keep the GMU counter read and its timestamp together. */
+	local_irq_save(flags);
 	gpu_busy = counter_delta(device, GEN7_GMU_CX_GMU_POWER_COUNTER_XOCLK_0_L,
 		&busy->gpu_busy);
+	stats->timestamp = ktime_get();
+	local_irq_restore(flags);
 
 	/* Carry fractional microseconds across reads of the 19.2 MHz counter. */
 	stats->busy_time = gpu_busy * 10 + busy->gpu_busy_remainder;

@@ -2179,6 +2179,7 @@ static void a6xx_power_stats(struct adreno_device *adreno_dev,
 	/* Set the GPU busy counter for frequency scaling */
 	gpu_busy = counter_delta(device, A6XX_GMU_CX_GMU_POWER_COUNTER_XOCLK_0_L,
 		&busy->gpu_busy);
+	stats->timestamp = ktime_get();
 
 	gpu_busy += a6xx_read_throttling_counters(adreno_dev);
 	/* If adjustment cycles are more than busy cycles make gpu_busy zero */

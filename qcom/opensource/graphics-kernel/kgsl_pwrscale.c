@@ -67,7 +67,7 @@ void kgsl_pwrscale_sleep(struct kgsl_device *device)
  */
 void kgsl_pwrscale_wake(struct kgsl_device *device)
 {
-	struct kgsl_power_stats stats;
+	struct kgsl_power_stats stats = {};
 	struct kgsl_pwrscale *psc = &device->pwrscale;
 
 	if (!device->pwrscale.enabled)
@@ -79,7 +79,7 @@ void kgsl_pwrscale_wake(struct kgsl_device *device)
 	/* and any hw activity from waking up*/
 	device->ftbl->power_stats(device, &stats);
 
-	psc->time = ktime_get();
+	psc->time = stats.timestamp;
 
 	psc->next_governor_call = ktime_add_us(psc->time,
 			KGSL_GOVERNOR_CALL_INTERVAL);
@@ -93,23 +93,28 @@ void kgsl_pwrscale_wake(struct kgsl_device *device)
  * @device: The device
  *
  * Read hardware busy counters and accumulate the results.
+ *
+ * Return: The timestamp of the busy counter read, or zero if not sampled.
  */
-void kgsl_pwrscale_update_stats(struct kgsl_device *device)
+ktime_t kgsl_pwrscale_update_stats(struct kgsl_device *device)
 {
 	struct kgsl_pwrctrl *pwrctrl = &device->pwrctrl;
 	struct kgsl_pwrscale *psc = &device->pwrscale;
 
 	if (WARN_ON(!mutex_is_locked(&device->mutex)))
-		return;
+		return 0;
 
 	if (!psc->enabled)
-		return;
+		return 0;
 
 	if (device->state == KGSL_STATE_ACTIVE) {
-		struct kgsl_power_stats stats;
-		ktime_t cur_time = ktime_get();
+		struct kgsl_power_stats stats = {};
 
 		device->ftbl->power_stats(device, &stats);
+		/* First boot can reach ACTIVE without a preceding wake. */
+		if (!psc->time)
+			psc->time = stats.timestamp;
+
 		device->pwrscale.accum_stats.busy_time += stats.busy_time;
 		device->pwrscale.accum_stats.ram_time += stats.ram_time;
 		device->pwrscale.accum_stats.ram_wait += stats.ram_wait;
@@ -118,9 +123,13 @@ void kgsl_pwrscale_update_stats(struct kgsl_device *device)
 		if (pwrctrl->thermal_pwrlevel)
 			pwrctrl->thermal_time += stats.busy_time;
 		pwrctrl->time_in_pwrlevel[pwrctrl->active_pwrlevel] +=
-			ktime_us_delta(cur_time, pwrctrl->last_stat_updated);
-		pwrctrl->last_stat_updated = cur_time;
+			ktime_to_us(stats.timestamp) - ktime_to_us(pwrctrl->last_stat_updated);
+		pwrctrl->last_stat_updated = stats.timestamp;
+
+		return stats.timestamp;
 	}
+
+	return 0;
 }
 
 /**
@@ -281,7 +290,7 @@ static int kgsl_devfreq_get_dev_status(struct device *dev,
 	struct kgsl_device *device = dev_get_drvdata(dev);
 	struct kgsl_pwrctrl *pwrctrl;
 	struct kgsl_pwrscale *pwrscale;
-	ktime_t tmp1, tmp2;
+	ktime_t sample_time;
 
 	if (device == NULL)
 		return -ENODEV;
@@ -295,17 +304,17 @@ static int kgsl_devfreq_get_dev_status(struct device *dev,
 
 	mutex_lock(&device->mutex);
 
-	tmp1 = ktime_get();
 	/*
 	 * If the GPU clock is on grab the latest power counter
 	 * values.  Otherwise the most recent ACTIVE values will
 	 * already be stored in accum_stats.
 	 */
-	kgsl_pwrscale_update_stats(device);
+	sample_time = kgsl_pwrscale_update_stats(device) ?: ktime_get();
 
-	tmp2 = ktime_get();
-	stat->total_time = ktime_us_delta(tmp2, pwrscale->time);
-	pwrscale->time = tmp1;
+	/* Adjacent devfreq windows must share the same counter boundary. */
+	stat->total_time = pwrscale->time ?
+		ktime_to_us(sample_time) - ktime_to_us(pwrscale->time) : 0;
+	pwrscale->time = sample_time;
 
 	stat->busy_time = pwrscale->accum_stats.busy_time;
 

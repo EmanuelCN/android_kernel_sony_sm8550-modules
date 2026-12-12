@@ -2785,6 +2785,7 @@ static void gen8_power_stats(struct adreno_device *adreno_dev,
 	/* Set the GPU busy counter for frequency scaling */
 	gpu_busy = counter_delta(device, GEN8_GMUCX_POWER_COUNTER_XOCLK_L_0,
 		&busy->gpu_busy);
+	stats->timestamp = ktime_get();
 
 	stats->busy_time = gpu_busy * 10;
 	do_div(stats->busy_time, 192);

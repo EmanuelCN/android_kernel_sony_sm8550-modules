@@ -2389,6 +2389,7 @@ static void a5xx_power_stats(struct adreno_device *adreno_dev,
 	/* Sometimes this counter can go backwards, so try to detect that */
 	kgsl_regread(device, A5XX_RBBM_PERFCTR_RBBM_0_LO, &lo);
 	kgsl_regread(device, A5XX_RBBM_PERFCTR_RBBM_0_HI, &hi);
+	stats->timestamp = ktime_get();
 
 	if (busy->gpu_busy.valid) {
 		if (lo < busy->gpu_busy.value && hi == rbbm0_hi)

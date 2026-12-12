@@ -19,6 +19,7 @@
 #define KGSL_GOVERNOR_CALL_INTERVAL 10000
 
 struct kgsl_power_stats {
+	ktime_t timestamp;
 	u64 busy_time;
 	u64 ram_time;
 	u64 ram_wait;
@@ -84,7 +85,7 @@ int kgsl_pwrscale_init(struct kgsl_device *device, struct platform_device *pdev,
 void kgsl_pwrscale_close(struct kgsl_device *device);
 
 void kgsl_pwrscale_update(struct kgsl_device *device);
-void kgsl_pwrscale_update_stats(struct kgsl_device *device);
+ktime_t kgsl_pwrscale_update_stats(struct kgsl_device *device);
 void kgsl_pwrscale_sleep(struct kgsl_device *device);
 void kgsl_pwrscale_wake(struct kgsl_device *device);
 

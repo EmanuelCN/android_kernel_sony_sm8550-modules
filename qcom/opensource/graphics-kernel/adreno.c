@@ -42,8 +42,6 @@
 static void adreno_unbind(struct device *dev);
 static void adreno_input_work(struct work_struct *work);
 static int adreno_soft_reset(struct kgsl_device *device);
-static unsigned int counter_delta(struct kgsl_device *device,
-	unsigned int reg, unsigned int *counter);
 static struct device_node *
 	adreno_get_gpu_model_node(struct platform_device *pdev);
 
@@ -2714,13 +2712,13 @@ static int adreno_soft_reset(struct kgsl_device *device)
 	_soft_reset(adreno_dev);
 
 	/* Clear the busy_data stats - we're starting over from scratch */
-	adreno_dev->busy_data.gpu_busy = 0;
-	adreno_dev->busy_data.bif_ram_cycles = 0;
-	adreno_dev->busy_data.bif_ram_cycles_read_ch1 = 0;
-	adreno_dev->busy_data.bif_ram_cycles_write_ch0 = 0;
-	adreno_dev->busy_data.bif_ram_cycles_write_ch1 = 0;
-	adreno_dev->busy_data.bif_starved_ram = 0;
-	adreno_dev->busy_data.bif_starved_ram_ch1 = 0;
+	adreno_dev->busy_data.gpu_busy.valid = false;
+	adreno_dev->busy_data.bif_ram_cycles.valid = false;
+	adreno_dev->busy_data.bif_ram_cycles_read_ch1.valid = false;
+	adreno_dev->busy_data.bif_ram_cycles_write_ch0.valid = false;
+	adreno_dev->busy_data.bif_ram_cycles_write_ch1.valid = false;
+	adreno_dev->busy_data.bif_starved_ram.valid = false;
+	adreno_dev->busy_data.bif_starved_ram_ch1.valid = false;
 
 	/* Reinitialize the GPU */
 	gpudev->start(adreno_dev);

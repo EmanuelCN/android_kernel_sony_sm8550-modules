@@ -408,17 +408,23 @@ struct adreno_preemption {
 	u32 postamble_bootup_len;
 };
 
+/* A zero register value is a valid baseline, including after wrap. */
+struct adreno_counter {
+	u32 value;
+	bool valid;
+};
+
 struct adreno_busy_data {
-	unsigned int gpu_busy;
-	unsigned int bif_ram_cycles;
-	unsigned int bif_ram_cycles_read_ch1;
-	unsigned int bif_ram_cycles_write_ch0;
-	unsigned int bif_ram_cycles_write_ch1;
-	unsigned int bif_starved_ram;
-	unsigned int bif_starved_ram_ch1;
-	unsigned int num_ifpc;
-	unsigned int throttle_cycles[ADRENO_GPMU_THROTTLE_COUNTERS];
-	u32 bcl_throttle;
+	struct adreno_counter gpu_busy;
+	struct adreno_counter bif_ram_cycles;
+	struct adreno_counter bif_ram_cycles_read_ch1;
+	struct adreno_counter bif_ram_cycles_write_ch0;
+	struct adreno_counter bif_ram_cycles_write_ch1;
+	struct adreno_counter bif_starved_ram;
+	struct adreno_counter bif_starved_ram_ch1;
+	struct adreno_counter num_ifpc;
+	struct adreno_counter throttle_cycles[ADRENO_GPMU_THROTTLE_COUNTERS];
+	struct adreno_counter bcl_throttle;
 };
 
 /**
@@ -1750,7 +1756,7 @@ static inline void adreno_ringbuffer_set_pagetable(struct kgsl_device *device,
 }
 
 static inline u32 counter_delta(struct kgsl_device *device,
-			unsigned int reg, unsigned int *counter)
+			unsigned int reg, struct adreno_counter *counter)
 {
 	u32 val, ret = 0;
 
@@ -1759,14 +1765,12 @@ static inline u32 counter_delta(struct kgsl_device *device,
 
 	kgsl_regread(device, reg, &val);
 
-	if (*counter) {
-		if (val >= *counter)
-			ret = val - *counter;
-		else
-			ret = (UINT_MAX - *counter) + val;
-	}
+	/* Unsigned subtraction accounts for wrap of the low 32 bits. */
+	if (counter->valid)
+		ret = val - counter->value;
 
-	*counter = val;
+	counter->value = val;
+	counter->valid = true;
 	return ret;
 }
 

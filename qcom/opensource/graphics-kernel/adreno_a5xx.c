@@ -1249,7 +1249,7 @@ static void _setup_throttling_counters(struct adreno_device *adreno_dev)
 
 	for (i = 0; i < ADRENO_GPMU_THROTTLE_COUNTERS; i++) {
 		/* reset throttled cycles ivalue */
-		adreno_dev->busy_data.throttle_cycles[i] = 0;
+		adreno_dev->busy_data.throttle_cycles[i].valid = false;
 
 		/* Throttle countables start at off set 43 */
 		ret |= adreno_perfcounter_kernel_get(adreno_dev,
@@ -2390,25 +2390,21 @@ static void a5xx_power_stats(struct adreno_device *adreno_dev,
 	kgsl_regread(device, A5XX_RBBM_PERFCTR_RBBM_0_LO, &lo);
 	kgsl_regread(device, A5XX_RBBM_PERFCTR_RBBM_0_HI, &hi);
 
-	if (busy->gpu_busy) {
-		if (lo < busy->gpu_busy) {
-			if (hi == rbbm0_hi) {
-				dev_warn_once(device->dev,
-					"abmormal value from RBBM_0 perfcounter: %x %x\n",
-					lo, busy->gpu_busy);
-				gpu_busy = 0;
-			} else {
-				gpu_busy = (UINT_MAX - busy->gpu_busy) + lo;
-				rbbm0_hi = hi;
-			}
-		} else
-			gpu_busy = lo - busy->gpu_busy;
-	} else {
-		gpu_busy = 0;
-		rbbm0_hi = 0;
+	if (busy->gpu_busy.valid) {
+		if (lo < busy->gpu_busy.value && hi == rbbm0_hi)
+			dev_warn_once(device->dev,
+				"abnormal value from RBBM_0 perfcounter: %x %x\n",
+				lo, busy->gpu_busy.value);
+		else
+			gpu_busy = lo - busy->gpu_busy.value;
 	}
 
-	busy->gpu_busy = lo;
+	/* A wrap between the LO and HI reads belongs to the next sample. */
+	if (!busy->gpu_busy.valid || lo < busy->gpu_busy.value)
+		rbbm0_hi = hi;
+
+	busy->gpu_busy.value = lo;
+	busy->gpu_busy.valid = true;
 
 	adj = a5xx_read_throttling_counters(adreno_dev);
 	if (-adj <= gpu_busy)

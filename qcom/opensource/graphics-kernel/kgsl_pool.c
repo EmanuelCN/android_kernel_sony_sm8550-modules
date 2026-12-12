@@ -300,9 +300,7 @@ int kgsl_pool_size_total(void)
 	for (i = 0; i < kgsl_num_pools; i++) {
 		struct kgsl_page_pool *kgsl_pool = &kgsl_pools[i];
 
-		spin_lock(&kgsl_pool->list_lock);
-		total += kgsl_pool->page_count * (1 << kgsl_pool->pool_order);
-		spin_unlock(&kgsl_pool->list_lock);
+		total += READ_ONCE(kgsl_pool->page_count) << kgsl_pool->pool_order;
 	}
 
 	return total;
@@ -316,12 +314,10 @@ static unsigned long kgsl_pool_size_nonreserved(void)
 
 	for (i = 0; i < kgsl_num_pools; i++) {
 		struct kgsl_page_pool *pool = &kgsl_pools[i];
+		unsigned int count = READ_ONCE(pool->page_count);
 
-		spin_lock(&pool->list_lock);
-		if (pool->page_count > pool->reserved_pages)
-			total += (pool->page_count - pool->reserved_pages) *
-					(1 << pool->pool_order);
-		spin_unlock(&pool->list_lock);
+		if (count > pool->reserved_pages)
+			total += (count - pool->reserved_pages) << pool->pool_order;
 	}
 
 	return total;

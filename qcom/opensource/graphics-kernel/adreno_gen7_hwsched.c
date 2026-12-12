@@ -4,9 +4,11 @@
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
+#include <dt-bindings/interconnect/qcom,icc.h>
 #include <linux/clk.h>
 #include <linux/component.h>
 #include <linux/interconnect.h>
+#include <linux/module.h>
 
 #include "adreno.h"
 #include "adreno_gen7.h"
@@ -15,6 +17,20 @@
 #include "kgsl_bus.h"
 #include "kgsl_device.h"
 #include "kgsl_trace.h"
+
+static bool ddr_wake_boost = true;
+module_param(ddr_wake_boost, bool, 0600);
+MODULE_PARM_DESC(ddr_wake_boost, "Vote for peak Kalama DDR bandwidth on slumber exit");
+
+static struct gen7_hwsched_device *to_gen7_hwsched(struct adreno_device *adreno_dev)
+{
+	return container_of(adreno_dev, struct gen7_hwsched_device, gen7_dev.adreno_dev);
+}
+
+static bool is_kalama(struct adreno_device *adreno_dev)
+{
+	return adreno_is_gen7_2_0(adreno_dev) || adreno_is_gen7_2_1(adreno_dev);
+}
 
 static void _wakeup_hw_fence_waiters(struct adreno_device *adreno_dev, u32 fault)
 {
@@ -290,10 +306,66 @@ gdsc_off:
 	return ret;
 }
 
+static void gen7_put_wake_path(void *data)
+{
+	struct gen7_hwsched_device *hwsched = data;
+
+	icc_put(hwsched->wake_path);
+	hwsched->wake_path = NULL;
+}
+
+static void gen7_init_wake_path(struct device *dev, struct gen7_hwsched_device *hwsched)
+{
+	struct icc_path *path = of_icc_get(dev, "gpu_icc_path");
+
+	if (IS_ERR_OR_NULL(path)) {
+		dev_warn(dev, "DDR wake path unavailable (%ld)\n", PTR_ERR(path));
+		return;
+	}
+
+	/* Keep the temporary peak separate from the driver's normal AB vote. */
+	icc_set_tag(path, QCOM_ICC_TAG_ACTIVE_ONLY | QCOM_ICC_TAG_PERF_MODE);
+	hwsched->wake_path = path;
+	if (devm_add_action_or_reset(dev, gen7_put_wake_path, hwsched))
+		dev_warn(dev, "Failed to register DDR wake path cleanup\n");
+}
+
+static bool gen7_vote_wake_bw(struct adreno_device *adreno_dev)
+{
+	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	struct icc_path *path = to_gen7_hwsched(adreno_dev)->wake_path;
+	u32 level = pwr->pwrlevels[0].bus_max;
+	int ret;
+
+	if (!path || !READ_ONCE(ddr_wake_boost))
+		return false;
+
+	ret = icc_set_bw(path, 0, kBps_to_icc(pwr->ddr_table[level]));
+	if (ret)
+		dev_warn_ratelimited(device->dev, "DDR wake vote failed (%d)\n", ret);
+
+	return !ret;
+}
+
+static void gen7_unvote_wake_bw(struct adreno_device *adreno_dev)
+{
+	struct gen7_hwsched_device *hwsched = to_gen7_hwsched(adreno_dev);
+	int ret = icc_set_bw(hwsched->wake_path, 0, 0);
+
+	if (ret) {
+		/* ICC restored the peak on failure. icc_put retries and detaches it. */
+		dev_warn(KGSL_DEVICE(adreno_dev)->dev, "DDR wake unvote failed (%d)\n", ret);
+		gen7_put_wake_path(hwsched);
+	}
+}
+
 static int gen7_hwsched_gmu_boot(struct adreno_device *adreno_dev)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
+	bool from_slumber = device->state == KGSL_STATE_SLUMBER;
+	bool boosted;
 	int ret = 0;
 
 	kgsl_pwrctrl_request_state(device, KGSL_STATE_AWARE);
@@ -331,7 +403,11 @@ static int gen7_hwsched_gmu_boot(struct adreno_device *adreno_dev)
 	/* Clear any hwsched faults that might have been left over */
 	adreno_clear_gpu_fault(adreno_dev);
 
+	/* Drop the temporary peak as soon as the GMU comes out of reset. */
+	boosted = from_slumber && gen7_vote_wake_bw(adreno_dev);
 	ret = gen7_gmu_device_start(adreno_dev);
+	if (boosted)
+		gen7_unvote_wake_bw(adreno_dev);
 	if (ret)
 		goto err;
 
@@ -1608,6 +1684,9 @@ int gen7_hwsched_probe(struct platform_device *pdev,
 	if (ADRENO_FEATURE(adreno_dev, ADRENO_HW_FENCE))
 		device->max_syncobj_hw_fence_count = min_t(u32, HFI_SYNCOBJ_LEGACY_HW_FENCE_MAX,
 			MAX_SYNCOBJ_QUERY_BITS);
+
+	if (is_kalama(adreno_dev))
+		gen7_init_wake_path(&pdev->dev, gen7_hwsched_dev);
 
 	ret = adreno_hwsched_init(adreno_dev, &gen7_hwsched_ops);
 	if (ret)

@@ -17,6 +17,8 @@ struct gen7_hwsched_device {
 	struct gen7_device gen7_dev;
 	/** @hwsched_hfi: Container for hwscheduling specific hfi resources */
 	struct gen7_hwsched_hfi hwsched_hfi;
+	/** @wake_path: Independent peak DDR vote during GMU startup */
+	struct icc_path *wake_path;
 };
 
 /**

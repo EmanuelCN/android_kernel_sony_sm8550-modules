@@ -24,6 +24,7 @@
 #include <drm/sde_drm.h>
 #include <drm/drm_mode.h>
 #include <drm/drm_crtc.h>
+#include <drm/drm_managed.h>
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_flip_work.h>
 #include <soc/qcom/of_common.h>
@@ -1916,6 +1917,16 @@ struct plane_state {
 	u32 pipe_id;
 };
 
+/*
+ * The CRTC modeset lock serializes checks, but a nonblocking commit can
+ * still be programming the previous frame while the next one is checked.
+ */
+struct sde_crtc_scratch {
+	struct plane_state check[SDE_PSTATES_MAX];
+	struct sde_multirect_plane_states multirect[SDE_MULTIRECT_PLANE_MAX];
+	struct plane_state blend[SDE_PSTATES_MAX];
+};
+
 static int crtc_cmp(const void *a, const void *b)
 {
 	struct sde_crtc_mixer *mixer_a = (struct sde_crtc_mixer *)a;
@@ -2205,7 +2216,7 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 	struct drm_plane_state *state;
 	struct sde_crtc_state *cstate;
 	struct sde_plane_state *pstate = NULL;
-	struct plane_state pstates[SDE_PSTATES_MAX] = {};
+	struct plane_state *pstates;
 	struct sde_format *format;
 	struct sde_hw_ctl *ctl;
 	struct sde_hw_mixer *lm;
@@ -2228,6 +2239,7 @@ static void _sde_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 	ctl = mixer->hw_ctl;
 	lm = mixer->hw_lm;
 	cstate = to_sde_crtc_state(crtc->state);
+	pstates = sde_crtc->scratch->blend;
 
 	memset(active_fetch_pipes, 0, sizeof(active_fetch_pipes));
 	memset(active_pipes, 0, sizeof(active_pipes));
@@ -6650,7 +6662,7 @@ static int _sde_crtc_check_zpos(struct drm_crtc_state *state,
 	if (rc)
 		return rc;
 
-	if (!sde_is_custom_client()) {
+	if (cnt && !sde_is_custom_client()) {
 		int stage_old = pstates[0].stage;
 
 		z_pos = 0;
@@ -6837,11 +6849,9 @@ static int _sde_crtc_atomic_check(struct drm_crtc *crtc,
 {
 	struct drm_device *dev;
 	struct sde_crtc *sde_crtc;
-	struct plane_state pstates[SDE_PSTATES_MAX] = {};
 	struct sde_crtc_state *cstate;
 	struct drm_display_mode *mode;
 	int rc = 0;
-	struct sde_multirect_plane_states multirect_plane[SDE_MULTIRECT_PLANE_MAX] = {};
 	struct drm_connector *conn;
 	struct drm_connector_list_iter conn_iter;
 
@@ -6902,8 +6912,8 @@ static int _sde_crtc_atomic_check(struct drm_crtc *crtc,
 	_sde_crtc_setup_is_ppsplit(state);
 	_sde_crtc_setup_lm_bounds(crtc, state);
 
-	rc = _sde_crtc_atomic_check_pstates(crtc, state, pstates,
-			multirect_plane);
+	rc = _sde_crtc_atomic_check_pstates(crtc, state, sde_crtc->scratch->check,
+					    sde_crtc->scratch->multirect);
 	if (rc) {
 		SDE_ERROR("crtc%d failed pstate check %d\n", crtc->base.id, rc);
 		goto end;
@@ -8876,6 +8886,12 @@ struct drm_crtc *sde_crtc_init(struct drm_device *dev, struct drm_plane *plane)
 	sde_crtc = kzalloc(sizeof(*sde_crtc), GFP_KERNEL);
 	if (!sde_crtc)
 		return ERR_PTR(-ENOMEM);
+
+	sde_crtc->scratch = drmm_kzalloc(dev, sizeof(*sde_crtc->scratch), GFP_KERNEL);
+	if (!sde_crtc->scratch) {
+		kfree(sde_crtc);
+		return ERR_PTR(-ENOMEM);
+	}
 
 	crtc = &sde_crtc->base;
 	crtc->dev = dev;

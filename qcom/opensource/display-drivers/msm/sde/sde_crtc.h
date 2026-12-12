@@ -387,10 +387,12 @@ enum sde_crtc_hw_fence_flags {
  * @skip_blend_planes: array holding skip blend plane list
  * @sde_cesta_client: Pointer to sde_cesta client for the encoder.
  * @mdnie_art_frame_count: number of frames required for mdnie art to converge.
+ * @scratch: Per-CRTC plane arrays for atomic checks and blend programming.
  */
 struct sde_crtc {
 	struct drm_crtc base;
 	char name[SDE_CRTC_NAME_SIZE];
+	struct sde_crtc_scratch *scratch;
 
 	/* HW Resources reserved for the crtc */
 	u32 num_ctls;

@@ -11,6 +11,7 @@
 #include <linux/of.h>
 #include <linux/scatterlist.h>
 #include <linux/version.h>
+#include <linux/vmalloc.h>
 
 #include "kgsl_debugfs.h"
 #include "kgsl_device.h"
@@ -28,13 +29,19 @@ struct kgsl_pool_page_entry {
 
 static struct kmem_cache *addr_page_cache;
 
+/* Four 64-bit levels cover up to 64 GiB of physical addresses at 4 KiB. */
+#define KGSL_POOL_LEVELS 4
+
 /**
  * struct kgsl_page_pool - Structure to hold information for the pool
  * @pool_order: Page order describing the size of the page
  * @page_count: Number of pages currently present in the pool
  * @reserved_pages: Number of pages reserved at init for the pool
  * @list_lock: Spinlock for page list in the pool
- * @pool_rbtree: RB tree with all pages held/reserved in this pool
+ * @bitmap: PFN bitmap and successive levels of nonempty word summaries
+ * @base_pfn: First PFN covered by the bitmap, aligned to the pool order
+ * @nr_pfns: Size of the covered PFN range, including holes
+ * @pool_rbtree: Sorted fallback when no bitmap is available
  * @mempool: Mempool to pre-allocate tracking structs for pages in this pool
  * @debug_root: Pointer to the debugfs root for this pool
  * @max_pages: Limit on number of pages this pool can hold
@@ -44,6 +51,9 @@ struct kgsl_page_pool {
 	unsigned int page_count;
 	unsigned int reserved_pages;
 	spinlock_t list_lock;
+	unsigned long *bitmap[KGSL_POOL_LEVELS];
+	unsigned long base_pfn;
+	unsigned long nr_pfns;
 	struct rb_root_cached pool_rbtree;
 	mempool_t *mempool;
 	struct dentry *debug_root;
@@ -68,22 +78,109 @@ static bool kgsl_pool_page_less(struct rb_node *node, const struct rb_node *pare
 	return a->physaddr < b->physaddr;
 }
 
+/*
+ * Use one bit per aligned compound page on single-node Kalama systems
+ * with a fixed memory map. Holes stay clear because we only set bits for
+ * pages returned to the pool. Choose one index for the pool's lifetime.
+ */
+static void kgsl_pool_bitmap_init(struct kgsl_page_pool *pool)
+{
+	unsigned long sizes[KGSL_POOL_LEVELS], words = 0;
+	unsigned long pages = 1UL << pool->pool_order;
+	unsigned long slots, *map;
+	int i;
+
+	if (!IS_ENABLED(CONFIG_ARM64) || IS_ENABLED(CONFIG_NUMA) ||
+	    IS_ENABLED(CONFIG_MEMORY_HOTPLUG) ||
+	    !of_machine_is_compatible("qcom,kalama"))
+		return;
+
+	pool->base_pfn = round_down(node_start_pfn(0), pages);
+	pool->nr_pfns = node_end_pfn(0) - pool->base_pfn;
+	slots = DIV_ROUND_UP(pool->nr_pfns, pages);
+	for (i = 0; i < KGSL_POOL_LEVELS; i++) {
+		slots = BITS_TO_LONGS(slots);
+		sizes[i] = slots;
+		words += slots;
+	}
+	if (slots != 1)
+		return;
+
+	/* Avoid high-order allocations for the larger maps. */
+	map = vzalloc(array_size(words, sizeof(*map)));
+	if (!map)
+		return;
+
+	for (i = 0; i < KGSL_POOL_LEVELS; i++) {
+		pool->bitmap[i] = map;
+		map += sizes[i];
+	}
+}
+
+/* Update summaries only when a word changes between empty and nonempty. */
+static void kgsl_pool_bitmap_add(struct kgsl_page_pool *pool, unsigned long slot)
+{
+	int i;
+
+	for (i = 0; i < KGSL_POOL_LEVELS; i++) {
+		unsigned long *word = &pool->bitmap[i][BIT_WORD(slot)];
+		unsigned long old = *word;
+
+		*word = old | BIT_MASK(slot);
+		if (old)
+			break;
+		slot = BIT_WORD(slot);
+	}
+}
+
+/* The caller holds list_lock and has checked that the pool is nonempty. */
+static struct page *kgsl_pool_bitmap_take(struct kgsl_page_pool *pool)
+{
+	unsigned long slot = 0, index;
+	int i;
+
+	for (i = KGSL_POOL_LEVELS - 1; i >= 0; i--)
+		slot = slot * BITS_PER_LONG + __ffs(pool->bitmap[i][slot]);
+
+	index = slot;
+	for (i = 0; i < KGSL_POOL_LEVELS; i++) {
+		unsigned long *word = &pool->bitmap[i][BIT_WORD(index)];
+
+		*word &= ~BIT_MASK(index);
+		if (*word)
+			break;
+		index = BIT_WORD(index);
+	}
+
+	return pfn_to_page(pool->base_pfn + (slot << pool->pool_order));
+}
+
 static int
 __kgsl_pool_add_page(struct kgsl_page_pool *pool, struct page *p)
 {
-	struct kgsl_pool_page_entry *new_page;
+	struct kgsl_pool_page_entry *entry;
 	gfp_t gfp_mask = GFP_KERNEL & ~__GFP_DIRECT_RECLAIM;
 
-	new_page = pool->mempool ? mempool_alloc(pool->mempool, gfp_mask) :
+	if (pool->bitmap[0]) {
+		unsigned long offset = page_to_pfn(p) - pool->base_pfn;
+
+		if (unlikely(offset >= pool->nr_pfns))
+			return -ERANGE;
+
+		spin_lock(&pool->list_lock);
+		kgsl_pool_bitmap_add(pool, offset >> pool->pool_order);
+	} else {
+		entry = pool->mempool ? mempool_alloc(pool->mempool, gfp_mask) :
 			kmem_cache_alloc(addr_page_cache, gfp_mask);
-	if (new_page == NULL)
-		return -ENOMEM;
+		if (!entry)
+			return -ENOMEM;
 
-	new_page->physaddr = page_to_phys(p);
-	new_page->page = p;
+		entry->physaddr = page_to_phys(p);
+		entry->page = p;
 
-	spin_lock(&pool->list_lock);
-	rb_add_cached(&new_page->node, &pool->pool_rbtree, kgsl_pool_page_less);
+		spin_lock(&pool->list_lock);
+		rb_add_cached(&entry->node, &pool->pool_rbtree, kgsl_pool_page_less);
+	}
 
 	/*
 	 * page_count may be read without the list_lock held. Use WRITE_ONCE
@@ -99,6 +196,7 @@ __kgsl_pool_add_page(struct kgsl_page_pool *pool, struct page *p)
 static void kgsl_pool_list_init(struct kgsl_page_pool *pool)
 {
 	pool->pool_rbtree = RB_ROOT_CACHED;
+	kgsl_pool_bitmap_init(pool);
 }
 
 static void kgsl_pool_cache_init(void)
@@ -113,7 +211,10 @@ static void kgsl_pool_cache_destroy(void)
 
 static void kgsl_destroy_page_pool(struct kgsl_page_pool *pool)
 {
+	vfree(pool->bitmap[0]);
+	pool->bitmap[0] = NULL;
 	mempool_destroy(pool->mempool);
+	pool->mempool = NULL;
 }
 
 #else
@@ -227,7 +328,7 @@ _kgsl_pool_add_page(struct kgsl_page_pool *pool, struct page *p)
 static struct page *kgsl_pool_take_page(struct kgsl_page_pool *pool, unsigned int reserve)
 {
 #ifdef CONFIG_QCOM_KGSL_SORT_POOL
-	struct kgsl_pool_page_entry *entry;
+	struct kgsl_pool_page_entry *entry = NULL;
 #endif
 	struct page *p;
 
@@ -238,9 +339,14 @@ static struct page *kgsl_pool_take_page(struct kgsl_page_pool *pool, unsigned in
 	}
 
 #ifdef CONFIG_QCOM_KGSL_SORT_POOL
-	entry = rb_entry(rb_first_cached(&pool->pool_rbtree), struct kgsl_pool_page_entry, node);
-	rb_erase_cached(&entry->node, &pool->pool_rbtree);
-	p = entry->page;
+	if (pool->bitmap[0]) {
+		p = kgsl_pool_bitmap_take(pool);
+	} else {
+		entry = rb_entry(rb_first_cached(&pool->pool_rbtree),
+				 struct kgsl_pool_page_entry, node);
+		rb_erase_cached(&entry->node, &pool->pool_rbtree);
+		p = entry->page;
+	}
 #else
 	p = list_first_entry(&pool->page_list, struct page, lru);
 	list_del(&p->lru);
@@ -250,10 +356,12 @@ static struct page *kgsl_pool_take_page(struct kgsl_page_pool *pool, unsigned in
 	spin_unlock(&pool->list_lock);
 
 #ifdef CONFIG_QCOM_KGSL_SORT_POOL
-	if (pool->mempool)
-		mempool_free(entry, pool->mempool);
-	else
-		kmem_cache_free(addr_page_cache, entry);
+	if (entry) {
+		if (pool->mempool)
+			mempool_free(entry, pool->mempool);
+		else
+			kmem_cache_free(addr_page_cache, entry);
+	}
 #endif
 	mod_node_page_state(page_pgdat(p), NR_KERNEL_MISC_RECLAIMABLE,
 			    -(1 << pool->pool_order));
@@ -578,8 +686,9 @@ static void kgsl_pool_reserve_pages(struct kgsl_page_pool *pool,
 	 * Pre-allocate tracking structs for reserved_pages so that
 	 * the pool can hold them even in low memory conditions
 	 */
-	pool->mempool = mempool_create(pool->reserved_pages,
-			_pool_entry_alloc, _pool_entry_free, NULL);
+	if (!pool->bitmap[0])
+		pool->mempool = mempool_create(pool->reserved_pages,
+					       _pool_entry_alloc, _pool_entry_free, NULL);
 #endif
 
 	for (i = 0; i < pool->reserved_pages; i++) {

@@ -194,7 +194,7 @@ void msm_gem_put_pages(struct drm_gem_object *obj)
 	/* when we start tracking the pin count, then do something here */
 }
 
-void msm_gem_sync(struct drm_gem_object *obj)
+static void msm_gem_sync_sg(struct drm_gem_object *obj, bool for_cpu)
 {
 	struct msm_gem_object *msm_obj;
 	struct device *aspace_dev;
@@ -206,18 +206,30 @@ void msm_gem_sync(struct drm_gem_object *obj)
 
 	if (msm_obj->vram_node)
 		return;
-	/*
-	 * dma_sync_sg_for_device synchronises a single contiguous or
-	 * scatter/gather mapping for the CPU and device.
-	 */
+
 	aspace_dev = msm_gem_get_aspace_device(msm_obj->aspace);
-	if (aspace_dev)
-		dma_sync_sg_for_device(aspace_dev, msm_obj->sgt->sgl,
-				msm_obj->sgt->nents, DMA_BIDIRECTIONAL);
-	else
+	if (!aspace_dev) {
 		DRM_ERROR("failed to get aspace_device\n");
+		return;
+	}
+
+	if (for_cpu)
+		dma_sync_sg_for_cpu(aspace_dev, msm_obj->sgt->sgl,
+				    msm_obj->sgt->nents, DMA_BIDIRECTIONAL);
+	else
+		dma_sync_sg_for_device(aspace_dev, msm_obj->sgt->sgl,
+				       msm_obj->sgt->nents, DMA_BIDIRECTIONAL);
 }
 
+void msm_gem_sync_for_cpu(struct drm_gem_object *obj)
+{
+	msm_gem_sync_sg(obj, true);
+}
+
+void msm_gem_sync(struct drm_gem_object *obj)
+{
+	msm_gem_sync_sg(obj, false);
+}
 
 int msm_gem_mmap_obj(struct drm_gem_object *obj,
 		struct vm_area_struct *vma)

@@ -1623,7 +1623,9 @@ static int dsi_message_tx(struct dsi_ctrl *dsi_ctrl, struct dsi_cmd_desc *cmd_de
 		cmd_mem.length = msg->tx_len;
 
 		dsi_ctrl->cmd_len = msg->tx_len;
+		msm_gem_sync_for_cpu(dsi_ctrl->tx_cmd_buf);
 		memcpy(dsi_ctrl->vaddr, msg->tx_buf, msg->tx_len);
+		msm_gem_sync(dsi_ctrl->tx_cmd_buf);
 		DSI_CTRL_DEBUG(dsi_ctrl,
 				"non-embedded mode , size of command =%zd\n",
 					msg->tx_len);
@@ -1656,7 +1658,9 @@ static int dsi_message_tx(struct dsi_ctrl *dsi_ctrl, struct dsi_cmd_desc *cmd_de
 		packet.header[3] |= BIT(7);//set the last cmd bit in header.
 
 	if (*flags & DSI_CTRL_CMD_FETCH_MEMORY) {
-		msm_gem_sync(dsi_ctrl->tx_cmd_buf);
+		/* Keep the buffer CPU-owned until the entire batch is ready. */
+		if (!dsi_ctrl->cmd_len)
+			msm_gem_sync_for_cpu(dsi_ctrl->tx_cmd_buf);
 		cmdbuf = dsi_ctrl->vaddr + dsi_ctrl->cmd_len;
 
 		rc = dsi_ctrl_copy_and_pad_cmd(&packet, cmdbuf, length);
@@ -1676,15 +1680,12 @@ static int dsi_message_tx(struct dsi_ctrl *dsi_ctrl, struct dsi_cmd_desc *cmd_de
 			true : false;
 
 		dsi_ctrl->cmd_len += length;
-		msm_gem_sync(dsi_ctrl->tx_cmd_buf);
-
-		if (*flags & DSI_CTRL_CMD_LAST_COMMAND) {
-			cmd_mem.length = dsi_ctrl->cmd_len;
-			dsi_ctrl->cmd_len = 0;
-		} else {
+		if (!(*flags & DSI_CTRL_CMD_LAST_COMMAND))
 			goto error;
-		}
 
+		msm_gem_sync(dsi_ctrl->tx_cmd_buf);
+		cmd_mem.length = dsi_ctrl->cmd_len;
+		dsi_ctrl->cmd_len = 0;
 	} else if (*flags & DSI_CTRL_CMD_FIFO_STORE) {
 		buffer = devm_kzalloc(&dsi_ctrl->pdev->dev, length,
 					   GFP_KERNEL);

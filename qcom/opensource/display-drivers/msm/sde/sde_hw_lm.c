@@ -564,6 +564,7 @@ static int sde_hw_lm_setup_noise_layer(struct sde_hw_mixer *ctx,
 	val |= (1 << 8);
 	alpha = cfg->attn_factor;
 	SDE_REG_WRITE(c, LM_BLEND0_OP + stage_off, val);
+	__set_bit(cfg->attn_blend_stage, &ctx->dim_stages);
 	SDE_REG_WRITE(c, LM_BLEND0_CONST_ALPHA + stage_off, alpha);
 	val = SDE_REG_READ(c, LM_OP_MODE);
 	val = (1 << cfg->attn_blend_stage) | val;
@@ -636,6 +637,7 @@ static int sde_hw_lm_setup_noise_layer_v1(struct sde_hw_mixer *ctx,
 	val |= (1 << 8);
 	alpha = cfg->attn_factor;
 	SDE_REG_WRITE(c, LM_BLEND0_OP + stage_off, val);
+	__set_bit(cfg->attn_blend_stage, &ctx->dim_stages);
 	SDE_REG_WRITE(c, LM_BLEND0_CONST_ALPHA_V1 + stage_off, alpha);
 	val = SDE_REG_READ(c, LM_OP_MODE);
 	val = (1 << cfg->attn_blend_stage) | val;
@@ -708,6 +710,7 @@ static int sde_hw_lm_setup_noise_layer_10_bits(struct sde_hw_mixer *ctx,
 	val |= (1 << 8);
 	alpha = cfg->attn_factor;
 	SDE_REG_WRITE(c, LM_BLEND0_OP + stage_off, val);
+	__set_bit(cfg->attn_blend_stage, &ctx->dim_stages);
 	SDE_REG_WRITE(c, LM_BLEND0_CONST_ALPHA_V1 + stage_off, alpha);
 	val = SDE_REG_READ(c, LM_OP_MODE);
 	val = (1 << cfg->attn_blend_stage) | val;

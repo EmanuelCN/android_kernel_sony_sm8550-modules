@@ -9340,6 +9340,7 @@ static int _sde_crtc_set_noise_layer(struct sde_crtc *sde_crtc,
 	int ret;
 	struct sde_kms *kms;
 	int alpha_attn_max = DRM_NOISE_ATTN_MAX;
+	u32 old_attn_stage;
 
 	if (!sde_crtc || !cstate) {
 		SDE_ERROR("invalid sde_crtc/state\n");
@@ -9350,10 +9351,14 @@ static int _sde_crtc_set_noise_layer(struct sde_crtc *sde_crtc,
 
 	if (!usr_ptr) {
 		SDE_DEBUG("noise layer removed\n");
+		if (cstate->noise_layer_en)
+			set_bit(SDE_CRTC_DIRTY_DIM_LAYERS, cstate->dirty);
 		cstate->noise_layer_en = false;
 		set_bit(SDE_CRTC_NOISE_LAYER, cstate->dirty);
 		return 0;
 	}
+
+	old_attn_stage = cstate->layer_cfg.zposattn;
 	ret = copy_from_user(&cstate->layer_cfg, usr_ptr,
 		sizeof(cstate->layer_cfg));
 	if (ret) {
@@ -9383,6 +9388,10 @@ static int _sde_crtc_set_noise_layer(struct sde_crtc *sde_crtc,
 			   cstate->layer_cfg.strength, cstate->layer_cfg.alpha_noise);
 		return -EINVAL;
 	}
+
+	/* Clear the old attenuation fill before programming the new layers. */
+	if (cstate->noise_layer_en && old_attn_stage != cstate->layer_cfg.zposattn)
+		set_bit(SDE_CRTC_DIRTY_DIM_LAYERS, cstate->dirty);
 	cstate->noise_layer_en = true;
 	set_bit(SDE_CRTC_NOISE_LAYER, cstate->dirty);
 	return 0;

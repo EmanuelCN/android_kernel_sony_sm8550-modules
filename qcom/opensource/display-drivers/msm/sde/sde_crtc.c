@@ -5674,8 +5674,8 @@ static struct drm_crtc_state *sde_crtc_duplicate_state(struct drm_crtc *crtc)
 			&cstate->property_state, cstate->property_values);
 	sde_cp_duplicate_state_info(&old_cstate->base, &cstate->base);
 
-	if (IS_ENABLED(CONFIG_DRM_SDE_VM) && sde_in_trusted_vm(sde_kms) &&
-	    !atomic_read(&dev->open_count) && sde_vm_owns_hw(sde_kms)) {
+	if (sde_in_trusted_vm(sde_kms) && !atomic_read(&dev->open_count) &&
+	    sde_vm_owns_hw(sde_kms)) {
 		drm_prop = msm_property_index_to_drm_property(
 				&sde_crtc->property_info, CRTC_PROP_VM_REQ_STATE);
 		sde_crtc_atomic_set_property(crtc, &cstate->base,
@@ -9446,6 +9446,7 @@ void sde_crtc_disable_cp_features(struct drm_crtc *crtc)
 	sde_cp_disable_features(crtc);
 }
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 void _sde_crtc_vm_release_notify(struct drm_crtc *crtc)
 {
 	uint32_t val = 1;
@@ -9459,6 +9460,7 @@ void _sde_crtc_vm_reclaim_notify(struct drm_crtc *crtc)
 
 	sde_crtc_event_notify(crtc, DRM_EVENT_VM_RECLAIM, &val, sizeof(val));
 }
+#endif
 
 int sde_crtc_calc_vpadding_param(struct drm_crtc_state *state, u32 crtc_y, uint32_t crtc_h,
 				 u32 *padding_y, u32 *padding_start, u32 *padding_height)

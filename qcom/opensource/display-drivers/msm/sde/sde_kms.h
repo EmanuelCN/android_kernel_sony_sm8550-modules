@@ -698,10 +698,8 @@ static inline bool sde_kms_rect_is_null(const struct sde_rect *r)
  */
 static inline bool sde_in_trusted_vm(const struct sde_kms *sde_kms)
 {
-	if (sde_kms && sde_kms->catalog)
-		return sde_kms->catalog->trusted_vm_env;
-
-	return false;
+	return IS_ENABLED(CONFIG_DRM_SDE_VM) && sde_kms && sde_kms->catalog &&
+	       sde_kms->catalog->trusted_vm_env;
 }
 
 /**

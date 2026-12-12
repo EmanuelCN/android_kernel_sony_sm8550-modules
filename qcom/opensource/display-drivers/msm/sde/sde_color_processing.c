@@ -142,6 +142,7 @@ static enum sde_cp_crtc_pu_features
 		(enum sde_cp_crtc_pu_features) SDE_CP_CRTC_DSPP_DEMURA_INIT,
 };
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 /* explicitly set the features that needs to be treated during handoff */
 static bool feature_handoff_mask[SDE_CP_CRTC_MAX_FEATURES] = {
 	[SDE_CP_CRTC_DSPP_IGC] = 1,
@@ -158,6 +159,7 @@ static bool feature_handoff_mask[SDE_CP_CRTC_MAX_FEATURES] = {
 	[SDE_CP_CRTC_DSPP_SPR_INIT] = 1,
 	[SDE_CP_CRTC_DSPP_DEMURA_INIT] = 1,
 };
+#endif
 
 typedef void (*dspp_cap_update_func_t)(struct sde_crtc *crtc,
 		struct sde_kms_info *info);
@@ -4933,6 +4935,7 @@ static bool _sde_cp_feature_in_dirtylist(u32 feature, struct list_head *list)
 	return false;
 }
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 /* this func needs to be called within crtc_cp_lock mutex */
 static bool _sde_cp_feature_in_activelist(u32 feature, struct list_head *list)
 {
@@ -4945,6 +4948,7 @@ static bool _sde_cp_feature_in_activelist(u32 feature, struct list_head *list)
 
 	return false;
 }
+#endif
 
 /* this func needs to be called within crtc_cp_lock mutex */
 static struct sde_cp_node *_sde_cp_feature_getnode_activelist(u32 feature, struct list_head *list)
@@ -4972,6 +4976,7 @@ static struct sde_cp_node *_sde_cp_feature_getnode_featurelist(u32 feature, stru
 	return NULL;
 }
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 void sde_cp_crtc_vm_primary_handoff(struct drm_crtc *crtc)
 {
 	struct sde_crtc *sde_crtc = NULL;
@@ -5010,6 +5015,7 @@ void sde_cp_crtc_vm_primary_handoff(struct drm_crtc *crtc)
 
 	mutex_unlock(&sde_crtc->crtc_cp_lock);
 }
+#endif
 
 static void _dspp_idx_caps_update(struct sde_crtc *crtc,
 	struct sde_kms_info *info)

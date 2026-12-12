@@ -1074,6 +1074,7 @@ void sde_encoder_complete_commit(struct drm_encoder *drm_enc);
  */
 void sde_encoder_post_commit_bl_sr_work(struct drm_encoder *drm_enc);
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 /**
  * sde_encoder_trusted_vm_release - prepare interface for secure vm transition
  * @sde_enc: pointer to sde encoder
@@ -1087,6 +1088,12 @@ bool sde_encoder_trusted_vm_release(struct sde_encoder_virt *sde_enc);
  */
 void sde_encoder_vhm_trusted_vm_prepare(struct drm_encoder *drm_enc,
 	enum sde_crtc_vm_req vm_req);
+#else
+static inline bool sde_encoder_trusted_vm_release(struct sde_encoder_virt *sde_enc)
+{
+	return false;
+}
+#endif
 
 /**
  * sde_encoder_get_cesta_client - return the SDE CESTA client

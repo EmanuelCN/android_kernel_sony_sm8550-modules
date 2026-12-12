@@ -6386,6 +6386,11 @@ struct sde_mdss_cfg *sde_hw_catalog_init(struct drm_device *dev)
 	if (rc)
 		goto end;
 
+	if (!IS_ENABLED(CONFIG_DRM_SDE_VM) && sde_cfg->trusted_vm_env) {
+		SDE_ERROR("Trusted VM requires display VM support\n");
+		goto end;
+	}
+
 	rc = sde_perf_parse_dt(np, sde_cfg);
 	if (rc)
 		goto end;

@@ -156,6 +156,7 @@ enum sde_enc_rc_events {
 	SDE_ENC_RC_EVENT_EARLY_WAKEUP,
 };
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 bool sde_encoder_trusted_vm_release(struct sde_encoder_virt *sde_enc)
 {
 	enum sde_crtc_vm_req vm_req = VM_REQ_NONE;
@@ -223,6 +224,7 @@ void sde_encoder_vhm_trusted_vm_prepare(struct drm_encoder *drm_enc,
 	if (rc)
 		SDE_EVT32(cmd_bit_mask >> 32, cmd_bit_mask, enable, 0xebad);
 }
+#endif
 
 void sde_encoder_uidle_enable(struct drm_encoder *drm_enc, bool enable)
 {

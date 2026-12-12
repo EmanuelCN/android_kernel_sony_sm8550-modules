@@ -1180,6 +1180,7 @@ static void sde_kms_set_irq_qos(struct sde_kms *sde_kms, bool enable)
 	}
 }
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 int sde_kms_vm_primary_prepare_commit(struct sde_kms *sde_kms,
 				      struct drm_atomic_state *state)
 {
@@ -1302,6 +1303,7 @@ int sde_kms_vm_trusted_prepare_commit(struct sde_kms *sde_kms,
 
 	return 0;
 }
+#endif
 
 static void sde_kms_prepare_commit(struct msm_kms *kms,
 		struct drm_atomic_state *state)
@@ -1494,6 +1496,7 @@ static void sde_kms_cancel_delayed_work(struct drm_crtc *crtc)
 	}
 }
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 static void sde_kms_vm_force_disable_idle_pc(struct sde_kms *sde_kms, enum sde_crtc_vm_req vm_req)
 {
 	struct drm_device *dev;
@@ -1667,6 +1670,7 @@ int sde_kms_vm_primary_post_commit(struct sde_kms *sde_kms,
 exit:
 	return rc;
 }
+#endif
 
 static void sde_kms_complete_commit(struct msm_kms *kms,
 		struct drm_atomic_state *old_state)
@@ -5527,6 +5531,7 @@ power_error:
 	return rc;
 }
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 int _sde_kms_get_tvm_inclusion_mem(struct sde_mdss_cfg *catalog, struct list_head *mem_list)
 {
 	struct list_head temp_head;
@@ -5559,7 +5564,6 @@ parse_fail:
 	return rc;
 }
 
-#ifdef CONFIG_DRM_SDE_VM
 int sde_kms_get_io_resources(struct sde_kms *sde_kms, struct msm_io_res *io_res)
 {
 	struct platform_device *pdev = to_platform_device(sde_kms->dev->dev);
@@ -5702,6 +5706,7 @@ struct msm_kms *sde_kms_init(struct drm_device *dev)
 	return &sde_kms->base;
 }
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 void sde_kms_vm_trusted_resource_deinit(struct sde_kms *sde_kms)
 {
 	struct dsi_display *display;
@@ -5786,6 +5791,7 @@ int sde_kms_vm_trusted_resource_init(struct sde_kms *sde_kms,
 error:
 	return ret;
 }
+#endif
 
 static int _sde_kms_register_events(struct msm_kms *kms,
 		struct drm_mode_object *obj, u32 event, bool en)

@@ -490,7 +490,7 @@ static void sde_hw_mdp_events(struct sde_hw_mdp *mdp, bool enable)
 	SDE_REG_WRITE(c, HW_EVENTS_CTL, enable);
 }
 
-void sde_hw_set_vm_sid_v2(struct sde_hw_sid *sid, u32 vm, struct sde_mdss_cfg *m)
+static void sde_hw_set_vm_sid_v2(struct sde_hw_sid *sid, u32 vm, struct sde_mdss_cfg *m)
 {
 	u32 offset = 0;
 	int i;
@@ -523,7 +523,7 @@ void sde_hw_set_vm_sid_v2(struct sde_hw_sid *sid, u32 vm, struct sde_mdss_cfg *m
 	SDE_REG_WRITE(&sid->hw, MDP_SID_V2_DSI1, vm << 2);
 }
 
-void sde_hw_set_vm_sid(struct sde_hw_sid *sid, u32 vm, struct sde_mdss_cfg *m)
+static void sde_hw_set_vm_sid(struct sde_hw_sid *sid, u32 vm, struct sde_mdss_cfg *m)
 {
 	if (!sid || !m)
 		return;
@@ -545,6 +545,9 @@ struct sde_hw_sid *sde_hw_sid_init(void __iomem *addr,
 	c->hw.length = sid_len;
 	c->hw.hw_rev = m->hw_rev;
 	c->hw.log_mask = SDE_DBG_MASK_SID;
+
+	if (!IS_ENABLED(CONFIG_DRM_SDE_VM))
+		return c;
 
 	if (IS_SDE_SID_REV_200(m->sid_rev))
 		c->ops.set_vm_sid = sde_hw_set_vm_sid_v2;

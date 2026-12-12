@@ -26,6 +26,10 @@ static bool hfi_early_poll = true;
 module_param(hfi_early_poll, bool, 0600);
 MODULE_PARM_DESC(hfi_early_poll, "Check for early HFI replies on Kalama slumber exit");
 
+static bool hfi_batch = true;
+module_param(hfi_batch, bool, 0600);
+MODULE_PARM_DESC(hfi_batch, "Group Kalama HFI feature commands on slumber exit");
+
 static struct gen7_hwsched_device *to_gen7_hwsched(struct adreno_device *adreno_dev)
 {
 	return container_of(adreno_dev, struct gen7_hwsched_device, gen7_dev.adreno_dev);
@@ -364,6 +368,23 @@ static void gen7_unvote_wake_bw(struct adreno_device *adreno_dev)
 	}
 }
 
+static bool can_batch_hfi_features(struct adreno_device *adreno_dev)
+{
+	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
+
+	if (!READ_ONCE(hfi_batch) || !is_kalama(adreno_dev) || adreno_dev->warmboot_enabled)
+		return false;
+
+	/* These options insert other commands between KPROF and DMS. */
+	if (ADRENO_FEATURE(adreno_dev, ADRENO_LSR) || adreno_dev->perfcounter)
+		return false;
+
+	/* This firmware drains consecutive feature commands on one interrupt. */
+	return gmu->ver.core == GMU_VERSION(4, 1, 9) &&
+	       gmu->ver.pwr == GMU_VERSION(4, 0, 17) &&
+	       gmu->ver.hfi == GMU_VERSION(2, 5, 0);
+}
+
 static int gen7_hwsched_gmu_boot(struct adreno_device *adreno_dev)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
@@ -417,7 +438,9 @@ static int gen7_hwsched_gmu_boot(struct adreno_device *adreno_dev)
 
 	gmu->hfi_early_poll = from_slumber && is_kalama(adreno_dev) &&
 		READ_ONCE(hfi_early_poll);
+	WRITE_ONCE(gmu->hfi_batch, from_slumber && can_batch_hfi_features(adreno_dev));
 	ret = gen7_hwsched_hfi_start(adreno_dev);
+	WRITE_ONCE(gmu->hfi_batch, false);
 	gmu->hfi_early_poll = false;
 	if (ret)
 		goto err;

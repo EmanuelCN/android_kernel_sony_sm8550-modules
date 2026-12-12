@@ -69,18 +69,6 @@ int gen7_hfi_init(struct adreno_device *adreno_dev);
 struct gen7_hfi *to_gen7_hfi(struct adreno_device *adreno_dev);
 
 /**
- * gen7_hfi_queue_write - Write a command to hfi queue
- * @adreno_dev: Pointer to the adreno device
- * @queue_idx: destination queue id
- * @msg: Data to be written to the queue
- * @size_bytes: Size of the command in bytes
- *
- * Return: 0 on success or negative error on failure
- */
-int gen7_hfi_queue_write(struct adreno_device *adreno_dev, u32 queue_idx,
-		u32 *msg, u32 size_bytes);
-
-/**
  * gen7_hfi_queue_read - Read data from hfi queue
  * @gmu: Pointer to the gen7 gmu device
  * @queue_idx: queue id to read from
@@ -102,6 +90,9 @@ int gen7_hfi_queue_read(struct gen7_gmu_device *gmu, u32 queue_idx,
  */
 int gen7_receive_ack_cmd(struct gen7_gmu_device *gmu, void *rcvd,
 		struct pending_cmd *ret_cmd);
+
+/* Send the contiguous Kalama scheduler feature commands during HFI startup. */
+int gen7_hfi_send_sched_features(struct adreno_device *adreno_dev);
 
 /**
  * gen7_hfi_send_feature_ctrl - Enable gmu feature via hfi
@@ -206,17 +197,6 @@ int gen7_hfi_send_ifpc_feature_ctrl(struct adreno_device *adreno_dev);
  * Return: 0 on success or negative error on failure
  */
 int gen7_hfi_send_gpu_perf_table(struct adreno_device *adreno_dev);
-
-/*
- * gen7_hfi_process_queue - Check hfi queue for messages from gmu
- * @gmu: Pointer to the gen7 gmu device
- * @queue_idx: queue id to be processed
- * @ret_cmd: Container for data needed for waiting for the ack
- *
- * Return: 0 on success or negative error on failure
- */
-int gen7_hfi_process_queue(struct gen7_gmu_device *gmu,
-		u32 queue_idx, struct pending_cmd *ret_cmd);
 
 /**
  * gen7_hfi_cmdq_write - Write a command to command queue

@@ -118,6 +118,8 @@ struct gen7_gmu_device {
 	u32 cur_freq;
 	/** @hfi_early_poll: Check for early HFI replies during slumber exit */
 	bool hfi_early_poll;
+	/** @hfi_batch: Allow a group of feature commands during this HFI start */
+	bool hfi_batch;
 };
 
 /* Helper function to get to gen7 gmu device from adreno device */

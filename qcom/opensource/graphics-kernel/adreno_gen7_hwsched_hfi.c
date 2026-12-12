@@ -2103,25 +2103,6 @@ static int gen7_hfi_send_hw_fence_feature_ctrl(struct adreno_device *adreno_dev)
 	return ret;
 }
 
-static int gen7_hfi_send_dms_feature_ctrl(struct adreno_device *adreno_dev)
-{
-	int ret;
-
-	if (!test_bit(ADRENO_DEVICE_DMS, &adreno_dev->priv))
-		return 0;
-
-	ret = gen7_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_DMS, 1, 0);
-	if (ret == -ENOENT) {
-		dev_err(GMU_PDEV_DEV(KGSL_DEVICE(adreno_dev)),
-				"GMU doesn't support DMS feature\n");
-		clear_bit(ADRENO_DEVICE_DMS, &adreno_dev->priv);
-		adreno_dev->dms_enabled = false;
-		return 0;
-	}
-
-	return ret;
-}
-
 static void gen7_spin_idle_debug_lpac(struct adreno_device *adreno_dev,
 				const char *str)
 {
@@ -2349,6 +2330,49 @@ static void warmboot_init_message_record_bitmask(struct adreno_device *adreno_de
 	clear_bit(H2F_MSG_GX_BW_PERF_VOTE, hfi->wb_set_record_bitmask);
 }
 
+static int enable_sched_features(struct adreno_device *adreno_dev)
+{
+	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
+	int ret;
+
+	if (gmu->hfi_batch)
+		return gen7_hfi_send_sched_features(adreno_dev);
+
+	ret = gen7_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_HWSCHED, 1, 0);
+	if (ret)
+		return ret;
+
+	ret = gen7_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_KPROF, 1, 0);
+	if (ret)
+		return ret;
+
+	if (ADRENO_FEATURE(adreno_dev, ADRENO_LSR)) {
+		ret = gen7_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_LSR, 1, 0);
+		if (ret)
+			return ret;
+	}
+
+	ret = gen7_hfi_send_perfcounter_feature_ctrl(adreno_dev);
+	if (ret)
+		return ret;
+
+	if (test_bit(ADRENO_DEVICE_DMS, &adreno_dev->priv)) {
+		ret = gen7_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_DMS, 1, 0);
+		if (ret)
+			return ret;
+	}
+
+	/* Enable the long ib timeout detection */
+	if (adreno_long_ib_detect(adreno_dev)) {
+		ret = gen7_hfi_send_feature_ctrl(adreno_dev,
+						 HFI_FEATURE_BAIL_OUT_TIMER, 1, 0);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
 int gen7_hwsched_hfi_start(struct adreno_device *adreno_dev)
 {
 	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
@@ -2405,36 +2429,9 @@ int gen7_hwsched_hfi_start(struct adreno_device *adreno_dev)
 	if (ret)
 		goto err;
 
-	ret = gen7_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_HWSCHED, 1, 0);
+	ret = enable_sched_features(adreno_dev);
 	if (ret)
 		goto err;
-
-	ret = gen7_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_KPROF, 1, 0);
-	if (ret)
-		goto err;
-
-	if (ADRENO_FEATURE(adreno_dev, ADRENO_LSR)) {
-		ret = gen7_hfi_send_feature_ctrl(adreno_dev, HFI_FEATURE_LSR,
-				1, 0);
-		if (ret)
-			goto err;
-	}
-
-	ret = gen7_hfi_send_perfcounter_feature_ctrl(adreno_dev);
-	if (ret)
-		goto err;
-
-	ret = gen7_hfi_send_dms_feature_ctrl(adreno_dev);
-	if (ret)
-		goto err;
-
-	/* Enable the long ib timeout detection */
-	if (adreno_long_ib_detect(adreno_dev)) {
-		ret = gen7_hfi_send_feature_ctrl(adreno_dev,
-			HFI_FEATURE_BAIL_OUT_TIMER, 1, 0);
-		if (ret)
-			goto err;
-	}
 
 	enable_gmu_stats(adreno_dev);
 

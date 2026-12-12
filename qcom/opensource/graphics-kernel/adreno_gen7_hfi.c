@@ -51,6 +51,11 @@ int gen7_hfi_queue_read(struct gen7_gmu_device *gmu, u32 queue_idx,
 	if (hdr->read_index == hdr->write_index)
 		return -ENODATA;
 
+	if (queue_idx == HFI_MSG_ID && READ_ONCE(gmu->hfi_batch)) {
+		/* Observe the new write index before reading a subsequent reply. */
+		rmb();
+	}
+
 	/* Clear the output data before populating */
 	memset(output, 0, max_size);
 
@@ -99,17 +104,18 @@ done:
 	return result;
 }
 
-int gen7_hfi_queue_write(struct adreno_device *adreno_dev, u32 queue_idx,
-		u32 *msg, u32 size_bytes)
+/* Publish count packets of size_bytes each with one write index update. */
+static int gen7_hfi_queue_write(struct adreno_device *adreno_dev, u32 queue_idx,
+				u32 *msg, u32 size_bytes, u32 count)
 {
 	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
 	struct hfi_queue_table *tbl = gmu->hfi.hfi_mem->hostptr;
 	struct hfi_queue_header *hdr = &tbl->qhdr[queue_idx];
 	u32 *queue;
 	u32 i, write_idx, read_idx, empty_space;
-	u32 size_dwords = size_bytes >> 2;
+	u32 stride = size_bytes >> 2;
+	u32 size_dwords = stride * count;
 	u32 align_size = ALIGN(size_dwords, SZ_4);
-	u32 id = MSG_HDR_GET_ID(*msg);
 
 	if (hdr->status == HFI_QUEUE_STATUS_DISABLED || !IS_ALIGNED(size_bytes, sizeof(u32)))
 		return -EINVAL;
@@ -137,14 +143,19 @@ int gen7_hfi_queue_write(struct adreno_device *adreno_dev, u32 queue_idx,
 		write_idx = (write_idx + 1) % hdr->queue_size;
 	}
 
-	trace_kgsl_hfi_send(id, size_dwords, MSG_HDR_GET_SEQNUM(*msg));
+	for (i = 0; i < count; i++) {
+		u32 header = msg[i * stride];
+
+		trace_kgsl_hfi_send(MSG_HDR_GET_ID(header), stride, MSG_HDR_GET_SEQNUM(header));
+	}
 
 	hfi_update_write_idx(&hdr->write_index, write_idx);
 
 	return 0;
 }
 
-int gen7_hfi_cmdq_write(struct adreno_device *adreno_dev, u32 *msg, u32 size_bytes)
+static int gen7_hfi_write_cmds(struct adreno_device *adreno_dev, u32 *msg,
+			       u32 size_bytes, u32 count)
 {
 	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
 	struct gen7_hfi *hfi = &gmu->hfi;
@@ -152,10 +163,10 @@ int gen7_hfi_cmdq_write(struct adreno_device *adreno_dev, u32 *msg, u32 size_byt
 
 	spin_lock(&hfi->cmdq_lock);
 
-	if (test_bit(MSG_HDR_GET_ID(msg[0]), hfi->wb_set_record_bitmask))
+	if (count == 1 && test_bit(MSG_HDR_GET_ID(msg[0]), hfi->wb_set_record_bitmask))
 		*msg = RECORD_MSG_HDR(*msg);
 
-	ret = gen7_hfi_queue_write(adreno_dev, HFI_CMD_ID, msg, size_bytes);
+	ret = gen7_hfi_queue_write(adreno_dev, HFI_CMD_ID, msg, size_bytes, count);
 
 	/*
 	 * Some messages like ACD table and perf table are saved in memory, so we need
@@ -177,6 +188,11 @@ int gen7_hfi_cmdq_write(struct adreno_device *adreno_dev, u32 *msg, u32 size_byt
 	spin_unlock(&hfi->cmdq_lock);
 
 	return ret;
+}
+
+int gen7_hfi_cmdq_write(struct adreno_device *adreno_dev, u32 *msg, u32 size_bytes)
+{
+	return gen7_hfi_write_cmds(adreno_dev, msg, size_bytes, 1);
 }
 
 /* Sizes of the queue and message are in unit of dwords */
@@ -263,11 +279,10 @@ int gen7_receive_ack_cmd(struct gen7_gmu_device *gmu, void *rcvd,
 
 static int poll_gmu_reg(struct adreno_device *adreno_dev,
 	u32 offsetdwords, unsigned int expected_val,
-	unsigned int mask, unsigned int timeout_ms)
+	unsigned int mask, unsigned long timeout)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	unsigned int val;
-	unsigned long timeout = jiffies + msecs_to_jiffies(timeout_ms);
 	bool early_poll = to_gen7_gmu(adreno_dev)->hfi_early_poll;
 	u32 retry = 0;
 	bool nmi = false;
@@ -307,11 +322,54 @@ static int poll_gmu_reg(struct adreno_device *adreno_dev,
 	return -ETIMEDOUT;
 }
 
+static int gen7_hfi_process_queue(struct gen7_gmu_device *gmu, u32 queue_idx,
+				  struct pending_cmd *cmds, u32 count);
+
+static int gen7_hfi_wait_for_acks(struct adreno_device *adreno_dev,
+				  struct pending_cmd *cmds, u32 count)
+{
+	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
+	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
+	unsigned long timeout = jiffies + msecs_to_jiffies(HFI_RSP_TIMEOUT);
+	u32 i = 0;
+	int ret;
+
+	do {
+		ret = poll_gmu_reg(adreno_dev, GEN7_GMU_GMU2HOST_INTR_INFO,
+				   HFI_IRQ_MSGQ_MASK, HFI_IRQ_MSGQ_MASK, timeout);
+		if (ret)
+			break;
+
+		gmu_core_regwrite(device, GEN7_GMU_GMU2HOST_INTR_CLR, HFI_IRQ_MSGQ_MASK);
+		if (gmu->hfi_batch) {
+			/* Clear the notification before draining the shared queue. */
+			mb();
+		}
+
+		ret = gen7_hfi_process_queue(gmu, HFI_MSG_ID, cmds, count);
+		if (ret || (count == 1 && !gmu->hfi_batch))
+			return ret;
+
+		/*
+		 * Replies can share an interrupt. A late interrupt from a reply
+		 * already consumed must not satisfy the next command either.
+		 */
+		while (i < count && cmds[i].results[0])
+			i++;
+		if (i == count)
+			return 0;
+	} while (time_is_after_jiffies(timeout));
+
+	dev_err(GMU_PDEV_DEV(device), "Timed out waiting on HFI ack for 0x%08x\n",
+		cmds[i].sent_hdr);
+	gmu_core_fault_snapshot(device, GMU_FAULT_SEND_CMD_WAIT_INLINE);
+	return -ETIMEDOUT;
+}
+
 static int gen7_hfi_send_cmd_wait_inline(struct adreno_device *adreno_dev,
 	void *data, u32 size_bytes, struct pending_cmd *ret_cmd)
 {
 	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
-	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	int rc;
 	u32 *cmd = data;
 	struct gen7_hfi *hfi = &gmu->hfi;
@@ -323,29 +381,13 @@ static int gen7_hfi_send_cmd_wait_inline(struct adreno_device *adreno_dev,
 		return gen7_hfi_cmdq_write(adreno_dev, cmd, size_bytes);
 
 	ret_cmd->sent_hdr = cmd[0];
+	ret_cmd->results[0] = 0;
 
 	rc = gen7_hfi_cmdq_write(adreno_dev, cmd, size_bytes);
 	if (rc)
 		return rc;
 
-	rc = poll_gmu_reg(adreno_dev, GEN7_GMU_GMU2HOST_INTR_INFO,
-		HFI_IRQ_MSGQ_MASK, HFI_IRQ_MSGQ_MASK, HFI_RSP_TIMEOUT);
-
-	if (rc) {
-		dev_err(GMU_PDEV_DEV(device),
-		"Timed out waiting on ack for 0x%8.8x (id %d, sequence %d)\n",
-		cmd[0], MSG_HDR_GET_ID(*cmd), MSG_HDR_GET_SEQNUM(*cmd));
-		gmu_core_fault_snapshot(device, GMU_FAULT_SEND_CMD_WAIT_INLINE);
-		return rc;
-	}
-
-	/* Clear the interrupt */
-	gmu_core_regwrite(device, GEN7_GMU_GMU2HOST_INTR_CLR,
-		HFI_IRQ_MSGQ_MASK);
-
-	rc = gen7_hfi_process_queue(gmu, HFI_MSG_ID, ret_cmd);
-
-	return rc;
+	return gen7_hfi_wait_for_acks(adreno_dev, ret_cmd, 1);
 }
 
 int gen7_hfi_send_generic_req(struct adreno_device *adreno_dev, void *cmd, u32 size_bytes)
@@ -387,19 +429,9 @@ int gen7_hfi_send_core_fw_start(struct adreno_device *adreno_dev)
 	return gen7_hfi_send_generic_req(adreno_dev, &cmd, sizeof(cmd));
 }
 
-/* For sending hfi message inline to handle GMU return type error */
-int gen7_hfi_send_generic_req_v5(struct adreno_device *adreno_dev, void *cmd,
-		struct pending_cmd *ret_cmd, u32 size_bytes)
+static int hfi_ack_status(struct adreno_device *adreno_dev, struct pending_cmd *ret_cmd)
 {
-	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
 	int rc;
-
-	if (GMU_VER_MINOR(gmu->ver.hfi) <= 4)
-		return gen7_hfi_send_generic_req(adreno_dev, cmd, size_bytes);
-
-	rc = gen7_hfi_send_cmd_wait_inline(adreno_dev, cmd, size_bytes, ret_cmd);
-	if (rc)
-		return rc;
 
 	switch (ret_cmd->results[3]) {
 	case GMU_SUCCESS:
@@ -424,6 +456,36 @@ int gen7_hfi_send_generic_req_v5(struct adreno_device *adreno_dev, void *cmd,
 	return rc;
 }
 
+/* For sending hfi message inline to handle GMU return type error */
+int gen7_hfi_send_generic_req_v5(struct adreno_device *adreno_dev, void *cmd,
+				 struct pending_cmd *ret_cmd, u32 size_bytes)
+{
+	struct gen7_gmu_device *gmu = to_gen7_gmu(adreno_dev);
+	int rc;
+
+	if (GMU_VER_MINOR(gmu->ver.hfi) <= 4)
+		return gen7_hfi_send_generic_req(adreno_dev, cmd, size_bytes);
+
+	rc = gen7_hfi_send_cmd_wait_inline(adreno_dev, cmd, size_bytes, ret_cmd);
+	if (rc)
+		return rc;
+
+	return hfi_ack_status(adreno_dev, ret_cmd);
+}
+
+static int feature_result(struct adreno_device *adreno_dev, u32 feature, int ret)
+{
+	if (ret == -ENOENT && feature == HFI_FEATURE_DMS) {
+		dev_err(GMU_PDEV_DEV(KGSL_DEVICE(adreno_dev)),
+			"GMU doesn't support DMS feature\n");
+		clear_bit(ADRENO_DEVICE_DMS, &adreno_dev->priv);
+		adreno_dev->dms_enabled = false;
+		return 0;
+	}
+
+	return ret;
+}
+
 int gen7_hfi_send_feature_ctrl(struct adreno_device *adreno_dev,
 	u32 feature, u32 enable, u32 data)
 {
@@ -443,7 +505,55 @@ int gen7_hfi_send_feature_ctrl(struct adreno_device *adreno_dev,
 	if (ret < 0)
 		dev_err(GMU_PDEV_DEV(KGSL_DEVICE(adreno_dev)), "Unable to %s feature %s (%d)\n",
 			enable ? "enable" : "disable", hfi_feature_to_string(feature), feature);
-	return ret;
+	return feature_result(adreno_dev, feature, ret);
+}
+
+int gen7_hfi_send_sched_features(struct adreno_device *adreno_dev)
+{
+	struct gen7_hfi *hfi = to_gen7_hfi(adreno_dev);
+	struct hfi_feature_ctrl_cmd cmds[4] __aligned(4) = {
+		{ .feature = HFI_FEATURE_HWSCHED },
+		{ .feature = HFI_FEATURE_KPROF },
+	};
+	struct pending_cmd acks[ARRAY_SIZE(cmds)] = {};
+	u32 count = 2, i;
+	int ret;
+
+	if (test_bit(ADRENO_DEVICE_DMS, &adreno_dev->priv))
+		cmds[count++].feature = HFI_FEATURE_DMS;
+	if (adreno_long_ib_detect(adreno_dev))
+		cmds[count++].feature = HFI_FEATURE_BAIL_OUT_TIMER;
+
+	/* Every packet must end on a queue alignment boundary. */
+	BUILD_BUG_ON(sizeof(cmds[0]) != 4 * sizeof(u32));
+	for (i = 0; i < count; i++) {
+		u32 hdr = CREATE_MSG_HDR(H2F_MSG_FEATURE_CTRL, HFI_MSG_CMD);
+		u32 seqnum = atomic_inc_return(&hfi->seqnum);
+
+		cmds[i].hdr = MSG_HDR_SET_SEQNUM_SIZE(hdr, seqnum, sizeof(cmds[i]) >> 2);
+		cmds[i].enable = 1;
+		acks[i].sent_hdr = cmds[i].hdr;
+	}
+
+	ret = gen7_hfi_write_cmds(adreno_dev, (u32 *)cmds, sizeof(cmds[0]), count);
+	if (ret)
+		return ret;
+
+	ret = gen7_hfi_wait_for_acks(adreno_dev, acks, count);
+	if (ret)
+		return ret;
+
+	for (i = 0; i < count; i++) {
+		ret = hfi_ack_status(adreno_dev, &acks[i]);
+		ret = feature_result(adreno_dev, cmds[i].feature, ret);
+		if (ret) {
+			dev_err(GMU_PDEV_DEV(KGSL_DEVICE(adreno_dev)),
+				"HFI feature %u failed (%d)\n", cmds[i].feature, ret);
+			return ret;
+		}
+	}
+
+	return 0;
 }
 
 int gen7_hfi_send_get_value(struct adreno_device *adreno_dev, u32 type, u32 subtype)
@@ -516,17 +626,36 @@ void adreno_gen7_receive_debug_req(struct gen7_gmu_device *gmu, void *rcvd)
 			cmd->type, cmd->timestamp, cmd->data);
 }
 
-int gen7_hfi_process_queue(struct gen7_gmu_device *gmu,
-		u32 queue_idx, struct pending_cmd *ret_cmd)
+static int gen7_hfi_process_queue(struct gen7_gmu_device *gmu, u32 queue_idx,
+				  struct pending_cmd *cmds, u32 count)
 {
 	struct kgsl_device *device = KGSL_DEVICE(gen7_gmu_to_adreno(gmu));
 	u32 rcvd[MAX_RCVD_SIZE];
+	int ret;
 
-	while (gen7_hfi_queue_read(gmu, queue_idx, rcvd, sizeof(rcvd)) > 0) {
-		/* ACK Handler */
+	for (;;) {
+		ret = gen7_hfi_queue_read(gmu, queue_idx, rcvd, sizeof(rcvd));
+		if (ret <= 0)
+			break;
+
 		if (MSG_HDR_GET_TYPE(rcvd[0]) == HFI_MSG_ACK) {
-			int ret = gen7_receive_ack_cmd(gmu, rcvd, ret_cmd);
+			u32 i = 0;
 
+			if (count > 1) {
+				/* Header, request header, result and status. */
+				if (ret != 4 || MSG_HDR_GET_ID(rcvd[0]) != H2F_MSG_FEATURE_CTRL)
+					goto bad_ack;
+
+				for (i = 0; i < count; i++) {
+					if (!cmds[i].results[0] &&
+					    cmds[i].sent_hdr == (rcvd[1] & ~HFI_MSG_RECORD))
+						break;
+				}
+				if (i == count)
+					goto bad_ack;
+			}
+
+			ret = gen7_receive_ack_cmd(gmu, rcvd, cmds ? &cmds[i] : NULL);
 			if (ret)
 				return ret;
 			continue;
@@ -536,11 +665,15 @@ int gen7_hfi_process_queue(struct gen7_gmu_device *gmu,
 		switch (MSG_HDR_GET_ID(rcvd[0])) {
 		case F2H_MSG_ERR: /* No Reply */
 			adreno_gen7_receive_err_req(gmu, rcvd);
+			if (count > 1)
+				return -EIO;
 			break;
 		case F2H_MSG_DEBUG: /* No Reply */
 			adreno_gen7_receive_debug_req(gmu, rcvd);
 			break;
 		default: /* No Reply */
+			if (count > 1)
+				goto bad_ack;
 			dev_err(GMU_PDEV_DEV(device),
 				"HFI request %d not supported\n",
 				MSG_HDR_GET_ID(rcvd[0]));
@@ -548,7 +681,15 @@ int gen7_hfi_process_queue(struct gen7_gmu_device *gmu,
 		}
 	}
 
+	if (count > 1 && ret != -ENODATA)
+		goto bad_ack;
+
 	return 0;
+
+bad_ack:
+	dev_err(GMU_PDEV_DEV(device), "Invalid HFI feature reply (size %d)\n", ret);
+	gmu_core_fault_snapshot(device, GMU_FAULT_HFI_RECIVE_ACK);
+	return -EPROTO;
 }
 
 int gen7_hfi_send_bcl_feature_ctrl(struct adreno_device *adreno_dev)
@@ -803,7 +944,7 @@ irqreturn_t gen7_hfi_irq_handler(int irq, void *data)
 	gmu_core_regwrite(device, GEN7_GMU_GMU2HOST_INTR_CLR, HFI_IRQ_MASK);
 
 	if (status & HFI_IRQ_DBGQ_MASK)
-		gen7_hfi_process_queue(gmu, HFI_DBG_ID, NULL);
+		gen7_hfi_process_queue(gmu, HFI_DBG_ID, NULL, 0);
 	if (status & HFI_IRQ_CM3_FAULT_MASK) {
 		dev_err_ratelimited(GMU_PDEV_DEV(device),
 				"GMU CM3 fault interrupt received\n");

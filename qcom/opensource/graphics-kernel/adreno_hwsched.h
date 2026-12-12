@@ -249,10 +249,11 @@ bool adreno_hwsched_log_nonfatal_gpu_fault(struct adreno_device *adreno_dev,
 /**
  * adreno_hwsched_poll_msg_queue_write_index - Poll on write index of HFI message queue
  * @hfi_mem: Memory descriptor for HFI queue table
+ * @early_poll: Check for a reply partway through the first polling interval
  *
  * Returns zero if write index advances or ETIMEDOUT if timed out polling
  */
-int adreno_hwsched_poll_msg_queue_write_index(struct kgsl_memdesc *hfi_mem);
+int adreno_hwsched_poll_msg_queue_write_index(struct kgsl_memdesc *hfi_mem, bool early_poll);
 
 /**
  * adreno_hwsched_remove_hw_fence_entry - Remove hardware fence entry

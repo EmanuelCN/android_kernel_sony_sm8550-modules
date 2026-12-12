@@ -116,6 +116,8 @@ struct gen7_gmu_device {
 	struct gen7_dcvs_table dcvs_table;
 	/** @cur_freq: Tracks scaled frequency for GMU */
 	u32 cur_freq;
+	/** @hfi_early_poll: Check for early HFI replies during slumber exit */
+	bool hfi_early_poll;
 };
 
 /* Helper function to get to gen7 gmu device from adreno device */

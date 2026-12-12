@@ -1685,7 +1685,7 @@ static int send_start_msg(struct adreno_device *adreno_dev)
 		return rc;
 
 poll:
-	rc = adreno_hwsched_poll_msg_queue_write_index(gmu->hfi.hfi_mem);
+	rc = adreno_hwsched_poll_msg_queue_write_index(gmu->hfi.hfi_mem, false);
 
 	if (rc) {
 		dev_err(gmu_pdev_dev,

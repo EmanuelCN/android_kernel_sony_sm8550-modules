@@ -268,6 +268,8 @@ static int poll_gmu_reg(struct adreno_device *adreno_dev,
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
 	unsigned int val;
 	unsigned long timeout = jiffies + msecs_to_jiffies(timeout_ms);
+	bool early_poll = to_gen7_gmu(adreno_dev)->hfi_early_poll;
+	u32 retry = 0;
 	bool nmi = false;
 
 	while (time_is_after_jiffies(timeout)) {
@@ -289,7 +291,7 @@ static int poll_gmu_reg(struct adreno_device *adreno_dev,
 			break;
 		}
 
-		usleep_range(10, 100);
+		usleep_range(10, hfi_poll_max_us(early_poll, retry++));
 	}
 
 	/* Check one last time */

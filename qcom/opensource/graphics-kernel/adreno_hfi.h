@@ -448,6 +448,21 @@ struct hfi_queue_table {
 	(((rtype) & 0xFF) << 16) | (((stype) & 0xFF) << 24))
 
 #define HFI_RSP_TIMEOUT 1000 /* msec */
+#define HFI_POLL_SLEEP_US 100
+#define HFI_EARLY_POLL_US 30
+
+/*
+ * Split the first sleep so a quick reply need not wait for the full
+ * interval. Both parts must allow the message queue's 26 us minimum.
+ * Subsequent retries use the normal interval, even if firmware stalls.
+ */
+static inline u32 hfi_poll_max_us(bool early_poll, u32 retry)
+{
+	if (!early_poll || retry > 1)
+		return HFI_POLL_SLEEP_US;
+
+	return retry ? HFI_POLL_SLEEP_US - HFI_EARLY_POLL_US : HFI_EARLY_POLL_US;
+}
 
 #define HFI_IRQ_MSGQ_MASK BIT(0)
 

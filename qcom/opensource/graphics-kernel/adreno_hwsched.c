@@ -16,8 +16,6 @@
 #include <linux/sched/clock.h>
 #include <soc/qcom/msm_performance.h>
 
-#define POLL_SLEEP_US 100
-
 /*
  * Number of commands that can be queued in a context before it sleeps
  *
@@ -2524,18 +2522,18 @@ bool adreno_hwsched_log_nonfatal_gpu_fault(struct adreno_device *adreno_dev,
 	return non_fatal;
 }
 
-int adreno_hwsched_poll_msg_queue_write_index(struct kgsl_memdesc *hfi_mem)
+int adreno_hwsched_poll_msg_queue_write_index(struct kgsl_memdesc *hfi_mem, bool early_poll)
 {
 	struct hfi_queue_table *tbl = hfi_mem->hostptr;
 	struct hfi_queue_header *hdr = &tbl->qhdr[HFI_MSG_ID];
 	unsigned long timeout = jiffies + msecs_to_jiffies(HFI_RSP_TIMEOUT);
+	u32 retry = 0;
 
 	while (time_before(jiffies, timeout)) {
 		if (hdr->write_index != hdr->read_index)
 			goto done;
 
-		/* Wait for upto 100 us before trying again */
-		usleep_range((POLL_SLEEP_US >> 2) + 1, POLL_SLEEP_US);
+		usleep_range((HFI_POLL_SLEEP_US >> 2) + 1, hfi_poll_max_us(early_poll, retry++));
 		cpu_relax();
 	}
 

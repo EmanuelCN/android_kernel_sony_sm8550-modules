@@ -22,6 +22,10 @@ static bool ddr_wake_boost = true;
 module_param(ddr_wake_boost, bool, 0600);
 MODULE_PARM_DESC(ddr_wake_boost, "Vote for peak Kalama DDR bandwidth on slumber exit");
 
+static bool hfi_early_poll = true;
+module_param(hfi_early_poll, bool, 0600);
+MODULE_PARM_DESC(hfi_early_poll, "Check for early HFI replies on Kalama slumber exit");
+
 static struct gen7_hwsched_device *to_gen7_hwsched(struct adreno_device *adreno_dev)
 {
 	return container_of(adreno_dev, struct gen7_hwsched_device, gen7_dev.adreno_dev);
@@ -411,7 +415,10 @@ static int gen7_hwsched_gmu_boot(struct adreno_device *adreno_dev)
 	if (ret)
 		goto err;
 
+	gmu->hfi_early_poll = from_slumber && is_kalama(adreno_dev) &&
+		READ_ONCE(hfi_early_poll);
 	ret = gen7_hwsched_hfi_start(adreno_dev);
+	gmu->hfi_early_poll = false;
 	if (ret)
 		goto err;
 

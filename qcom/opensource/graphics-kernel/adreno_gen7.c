@@ -2189,8 +2189,9 @@ static void gen7_power_stats(struct adreno_device *adreno_dev,
 	gpu_busy = counter_delta(device, GEN7_GMU_CX_GMU_POWER_COUNTER_XOCLK_0_L,
 		&busy->gpu_busy);
 
-	stats->busy_time = gpu_busy * 10;
-	do_div(stats->busy_time, 192);
+	/* Carry fractional microseconds across reads of the 19.2 MHz counter. */
+	stats->busy_time = gpu_busy * 10 + busy->gpu_busy_remainder;
+	busy->gpu_busy_remainder = do_div(stats->busy_time, 192);
 
 	if (ADRENO_FEATURE(adreno_dev, ADRENO_IFPC)) {
 		u32 ifpc = counter_delta(device,

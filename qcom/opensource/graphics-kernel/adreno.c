@@ -2713,6 +2713,7 @@ static int adreno_soft_reset(struct kgsl_device *device)
 
 	/* Clear the busy_data stats - we're starting over from scratch */
 	adreno_dev->busy_data.gpu_busy.valid = false;
+	adreno_dev->busy_data.gpu_busy_remainder = 0;
 	adreno_dev->busy_data.bif_ram_cycles.valid = false;
 	adreno_dev->busy_data.bif_ram_cycles_read_ch1.valid = false;
 	adreno_dev->busy_data.bif_ram_cycles_write_ch0.valid = false;

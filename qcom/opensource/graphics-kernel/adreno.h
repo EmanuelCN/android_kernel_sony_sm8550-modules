@@ -416,6 +416,7 @@ struct adreno_counter {
 
 struct adreno_busy_data {
 	struct adreno_counter gpu_busy;
+	u32 gpu_busy_remainder;
 	struct adreno_counter bif_ram_cycles;
 	struct adreno_counter bif_ram_cycles_read_ch1;
 	struct adreno_counter bif_ram_cycles_write_ch0;

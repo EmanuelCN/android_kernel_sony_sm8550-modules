@@ -552,8 +552,10 @@ static bool sde_hw_wb_setup_clk_force_ctrl(struct sde_hw_blk_reg_map *hw,
 	else
 		new_val = reg_val & ~BIT(0);
 
-	SDE_REG_WRITE(hw, WB_CLK_CTRL, new_val);
-	wmb(); /* ensure write finished before progressing */
+	if (new_val != reg_val) {
+		SDE_REG_WRITE(hw, WB_CLK_CTRL, new_val);
+		wmb(); /* Order the clock change before subsequent accesses. */
+	}
 
 	return !(reg_val & BIT(0));
 }

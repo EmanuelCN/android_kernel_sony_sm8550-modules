@@ -484,7 +484,6 @@ static int msm_drm_uninit(struct device *dev)
 	struct drm_device *ddev = platform_get_drvdata(pdev);
 	struct msm_drm_private *priv = ddev->dev_private;
 	struct msm_kms *kms = priv->kms;
-	struct msm_vm_client_entry *client_entry, *tmp;
 	int i;
 
 	flush_workqueue(priv->wq);
@@ -546,16 +545,7 @@ static int msm_drm_uninit(struct device *dev)
 
 	sde_power_resource_deinit(pdev, &priv->phandle);
 
-	mutex_lock(&priv->vm_client_lock);
-
-	/* clean up any unregistered clients */
-	list_for_each_entry_safe(client_entry, tmp, &priv->vm_client_list,
-				 list) {
-		list_del(&client_entry->list);
-		kfree(client_entry);
-	}
-
-	mutex_unlock(&priv->vm_client_lock);
+	msm_vm_clients_cleanup(priv);
 
 	msm_mdss_destroy(ddev);
 
@@ -927,12 +917,11 @@ static int msm_drm_component_init(struct device *dev)
 
 	INIT_LIST_HEAD(&priv->client_event_list);
 	INIT_LIST_HEAD(&priv->inactive_list);
-	INIT_LIST_HEAD(&priv->vm_client_list);
 	INIT_LIST_HEAD(&priv->fence_error_client_list);
 	BLOCKING_INIT_NOTIFIER_HEAD(&priv->component_notifier_list);
 	mutex_init(&priv->mm_lock);
 
-	mutex_init(&priv->vm_client_lock);
+	msm_vm_clients_init(priv);
 	mutex_init(&priv->fence_error_client_lock);
 
 	/* Bind all our sub-components: */

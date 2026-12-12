@@ -1306,8 +1306,10 @@ struct msm_drm_private {
 	/* update the flag when msm driver receives shutdown notification */
 	bool shutdown_in_progress;
 
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
 	struct mutex vm_client_lock;
 	struct list_head vm_client_list;
+#endif
 
 	struct mutex fence_error_client_lock;
 	struct list_head fence_error_client_list;
@@ -1315,6 +1317,14 @@ struct msm_drm_private {
 	/* list of component registered for notification */
 	struct blocking_notifier_head component_notifier_list;
 };
+
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
+void msm_vm_clients_init(struct msm_drm_private *priv);
+void msm_vm_clients_cleanup(struct msm_drm_private *priv);
+#else
+static inline void msm_vm_clients_init(struct msm_drm_private *priv) { }
+static inline void msm_vm_clients_cleanup(struct msm_drm_private *priv) { }
+#endif
 
 /* get struct msm_kms * from drm_device * */
 #define ddev_to_msm_kms(D) ((D) && (D)->dev_private ? \

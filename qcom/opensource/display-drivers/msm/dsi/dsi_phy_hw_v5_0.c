@@ -470,7 +470,7 @@ void dsi_phy_hw_v5_0_enable(struct dsi_phy_hw *phy,
 {
 	int rc = 0;
 	u32 status;
-	u32 const delay_us = 5;
+	u32 const sleep_us = 5;
 	u32 const timeout_us = 1000;
 
 	if (dsi_phy_hw_v5_0_is_pll_on(phy))
@@ -482,8 +482,8 @@ void dsi_phy_hw_v5_0_enable(struct dsi_phy_hw *phy,
 
 	if (!phy->phy_pll_bypass) {
 		/* wait for REFGEN READY */
-		rc = DSI_READ_POLL_TIMEOUT_ATOMIC(phy, DSIPHY_CMN_PHY_STATUS,
-			status, (status & BIT(0)), delay_us, timeout_us);
+		rc = DSI_READ_POLL_TIMEOUT(phy, DSIPHY_CMN_PHY_STATUS,
+					   status, status & BIT(0), sleep_us, timeout_us);
 		if (rc) {
 			DSI_PHY_ERR(phy, "Ref gen not ready. Aborting\n");
 			return;

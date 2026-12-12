@@ -570,17 +570,14 @@ static int dsi_pll_4nm_lock_status(struct dsi_pll_resource *pll)
 {
 	int rc;
 	u32 status;
-	u32 const delay_us = 100;
+	u32 const sleep_us = 100;
 	u32 const timeout_us = 5000;
 
 	if (pll->phy_pll_bypass)
 		return 0;
 
-	rc = DSI_READ_POLL_TIMEOUT_ATOMIC_GEN(pll->pll_base, pll->index, PLL_COMMON_STATUS_ONE,
-				       status,
-				       ((status & BIT(0)) > 0),
-				       delay_us,
-				       timeout_us);
+	rc = readl_poll_timeout(pll->pll_base + PLL_COMMON_STATUS_ONE, status,
+				status & BIT(0), sleep_us, timeout_us);
 	if (rc)
 		DSI_PLL_ERR(pll, "lock failed, status=0x%08x\n", status);
 

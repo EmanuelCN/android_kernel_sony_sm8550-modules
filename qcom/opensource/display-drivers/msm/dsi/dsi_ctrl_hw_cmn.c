@@ -1138,11 +1138,11 @@ u32 dsi_ctrl_hw_cmn_poll_dma_status(struct dsi_ctrl_hw *ctrl)
 {
 	int rc = 0;
 	u32 status;
-	u32 const delay_us = 10;
+	u32 const sleep_us = 10;
 	u32 const timeout_us = 5000;
 
-	rc = DSI_READ_POLL_TIMEOUT_ATOMIC(ctrl, DSI_INT_CTRL, status,
-				      ((status & DSI_CMD_MODE_DMA_DONE) > 0), delay_us, timeout_us);
+	rc = DSI_READ_POLL_TIMEOUT(ctrl, DSI_INT_CTRL, status,
+				   status & DSI_CMD_MODE_DMA_DONE, sleep_us, timeout_us);
 	if (rc) {
 		DSI_CTRL_HW_DBG(ctrl, "CMD_MODE_DMA_DONE failed\n");
 		status = 0;

@@ -5225,16 +5225,20 @@ error:
 	return rc;
 }
 
+#ifdef CONFIG_DRM_SDE_SPECIFIC_PANEL
 static u32 dsi_panel_get_backlight(struct dsi_panel *panel)
 {
-       return panel->bl_config.bl_level;
+	return panel->bl_config.bl_level;
 }
+#endif
 
 int dsi_panel_set_lp1(struct dsi_panel *panel)
 {
 	int rc = 0;
+#ifdef CONFIG_DRM_SDE_SPECIFIC_PANEL
 	int bl_lvl;
 	struct drm_ext_event event;
+#endif
 
 	if (!panel) {
 		DSI_ERR("invalid params\n");
@@ -5330,7 +5334,9 @@ exit:
 int dsi_panel_set_nolp(struct dsi_panel *panel)
 {
 	int rc = 0;
+#ifdef CONFIG_DRM_SDE_SPECIFIC_PANEL
 	struct drm_ext_event event;
+#endif
 
 	if (!panel) {
 		DSI_ERR("invalid params\n");

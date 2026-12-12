@@ -3220,9 +3220,7 @@ static int dsi_panel_parse_phy_timing(struct dsi_display_mode *mode,
 	if (!data) {
 		DSI_DEBUG("Unable to read Phy timing settings\n");
 	} else {
-		priv_info->phy_timing_val =
-			kzalloc((sizeof(u32) * len), GFP_KERNEL);
-		if (!priv_info->phy_timing_val)
+		if (len > ARRAY_SIZE(priv_info->phy_timing_val))
 			return -EINVAL;
 
 		for (i = 0; i < len; i++)
@@ -4740,7 +4738,6 @@ void dsi_panel_put_mode(struct dsi_display_mode *mode)
 		dsi_panel_dealloc_cmd_packets(&mode->priv_info->cmd_sets[i]);
 	}
 
-	kfree(mode->priv_info->phy_timing_val);
 	kfree(mode->priv_info);
 	mode->priv_info = NULL;
 }

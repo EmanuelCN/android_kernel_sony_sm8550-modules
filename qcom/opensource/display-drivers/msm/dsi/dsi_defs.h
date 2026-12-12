@@ -11,6 +11,9 @@
 #include <drm/drm_mipi_dsi.h>
 #include "msm_drv.h"
 
+#define DSI_PHY_TIMING_V3_SIZE 12
+#define DSI_PHY_TIMING_V4_SIZE 14
+
 #define DSI_H_TOTAL(t) (((t)->h_active) + ((t)->h_back_porch) + \
 			((t)->h_sync_width) + ((t)->h_front_porch))
 
@@ -702,7 +705,7 @@ struct dsi_host_config {
 struct dsi_display_mode_priv_info {
 	struct dsi_panel_cmd_set cmd_sets[DSI_CMD_SET_MAX];
 
-	u32 *phy_timing_val;
+	u32 phy_timing_val[DSI_PHY_TIMING_V4_SIZE];
 	u32 phy_timing_len;
 
 	u32 panel_jitter_numer;

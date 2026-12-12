@@ -44,7 +44,7 @@ struct kgsl_page_pool {
 	unsigned int page_count;
 	unsigned int reserved_pages;
 	spinlock_t list_lock;
-	struct rb_root pool_rbtree;
+	struct rb_root_cached pool_rbtree;
 	mempool_t *mempool;
 	struct dentry *debug_root;
 	unsigned int max_pages;
@@ -60,11 +60,18 @@ static void _pool_entry_free(void *element, void *arg)
 	return kmem_cache_free(addr_page_cache, element);
 }
 
+static bool kgsl_pool_page_less(struct rb_node *node, const struct rb_node *parent)
+{
+	const struct kgsl_pool_page_entry *a = rb_entry(node, struct kgsl_pool_page_entry, node);
+	const struct kgsl_pool_page_entry *b = rb_entry(parent, struct kgsl_pool_page_entry, node);
+
+	return a->physaddr < b->physaddr;
+}
+
 static int
 __kgsl_pool_add_page(struct kgsl_page_pool *pool, struct page *p)
 {
-	struct rb_node **node, *parent = NULL;
-	struct kgsl_pool_page_entry *new_page, *entry;
+	struct kgsl_pool_page_entry *new_page;
 	gfp_t gfp_mask = GFP_KERNEL & ~__GFP_DIRECT_RECLAIM;
 
 	new_page = pool->mempool ? mempool_alloc(pool->mempool, gfp_mask) :
@@ -72,23 +79,11 @@ __kgsl_pool_add_page(struct kgsl_page_pool *pool, struct page *p)
 	if (new_page == NULL)
 		return -ENOMEM;
 
-	spin_lock(&pool->list_lock);
-	node = &pool->pool_rbtree.rb_node;
 	new_page->physaddr = page_to_phys(p);
 	new_page->page = p;
 
-	while (*node != NULL) {
-		parent = *node;
-		entry = rb_entry(parent, struct kgsl_pool_page_entry, node);
-
-		if (new_page->physaddr < entry->physaddr)
-			node = &parent->rb_left;
-		else
-			node = &parent->rb_right;
-	}
-
-	rb_link_node(&new_page->node, parent, node);
-	rb_insert_color(&new_page->node, &pool->pool_rbtree);
+	spin_lock(&pool->list_lock);
+	rb_add_cached(&new_page->node, &pool->pool_rbtree, kgsl_pool_page_less);
 
 	/*
 	 * page_count may be read without the list_lock held. Use WRITE_ONCE
@@ -108,13 +103,13 @@ __kgsl_pool_get_page(struct kgsl_page_pool *pool)
 	struct kgsl_pool_page_entry *entry;
 	struct page *p;
 
-	node = rb_first(&pool->pool_rbtree);
+	node = rb_first_cached(&pool->pool_rbtree);
 	if (!node)
 		return NULL;
 
 	entry = rb_entry(node, struct kgsl_pool_page_entry, node);
 	p = entry->page;
-	rb_erase(&entry->node, &pool->pool_rbtree);
+	rb_erase_cached(&entry->node, &pool->pool_rbtree);
 	if (pool->mempool)
 		mempool_free(entry, pool->mempool);
 	else
@@ -131,7 +126,7 @@ __kgsl_pool_get_page(struct kgsl_page_pool *pool)
 
 static void kgsl_pool_list_init(struct kgsl_page_pool *pool)
 {
-	pool->pool_rbtree = RB_ROOT;
+	pool->pool_rbtree = RB_ROOT_CACHED;
 }
 
 static void kgsl_pool_cache_init(void)

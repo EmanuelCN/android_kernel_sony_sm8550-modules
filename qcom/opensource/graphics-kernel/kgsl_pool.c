@@ -413,7 +413,6 @@ int kgsl_pool_alloc_page(int *page_size, struct page **pages,
 {
 	int j;
 	int pcount = 0;
-	struct kgsl_page_pool *pool;
 	struct page *page = NULL;
 	struct page *p = NULL;
 	int order = get_order(*page_size);
@@ -440,8 +439,8 @@ int kgsl_pool_alloc_page(int *page_size, struct page **pages,
 		goto done;
 	}
 
-	pool = _kgsl_get_pool_from_order(order);
-	if (pool == NULL) {
+	pool_idx = kgsl_get_pool_index(order);
+	if (pool_idx < 0) {
 		/* Retry with lower order pages */
 		if (order > 0) {
 			size = PAGE_SIZE << kgsl_pool_get_retry_order(order);
@@ -460,8 +459,7 @@ int kgsl_pool_alloc_page(int *page_size, struct page **pages,
 		}
 	}
 
-	pool_idx = kgsl_get_pool_index(order);
-	page = kgsl_pool_take_page(pool, 0);
+	page = kgsl_pool_take_page(&kgsl_pools[pool_idx], 0);
 
 	/* Allocate a new page if not allocated from pool */
 	if (page == NULL) {

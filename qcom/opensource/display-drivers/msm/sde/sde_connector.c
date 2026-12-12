@@ -1397,8 +1397,7 @@ int sde_connector_check_update_vhm_cmd(struct drm_connector *connector)
 	if (sde_enc)
 		sde_enc->vrr_info.vhm_cmd_in_progress = SDE_NO_CMD_SCHEDULED;
 
-	vm_req = sde_crtc_get_property(to_sde_crtc_state(sde_enc->crtc->state),
-			CRTC_PROP_VM_REQ_STATE);
+	vm_req = sde_crtc_get_vm_request(to_sde_crtc_state(sde_enc->crtc->state));
 	if (vm_req == VM_REQ_RELEASE) {
 		SDE_EVT32(vm_req);
 		return 0;

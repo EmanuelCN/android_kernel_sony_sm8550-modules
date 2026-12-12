@@ -1146,8 +1146,7 @@ static struct drm_crtc *sde_kms_vm_get_vm_crtc(
 			continue;
 
 		vm_cstate = to_sde_crtc_state(new_cstate);
-		vm_req = sde_crtc_get_property(vm_cstate,
-				CRTC_PROP_VM_REQ_STATE);
+		vm_req = sde_crtc_get_vm_request(vm_cstate);
 		if (vm_req != VM_REQ_NONE) {
 			SDE_DEBUG("valid vm request:%d found on crtc-%d\n",
 					vm_req, crtc->base.id);
@@ -1207,7 +1206,7 @@ int sde_kms_vm_primary_prepare_commit(struct sde_kms *sde_kms,
 
 	new_cstate = drm_atomic_get_new_crtc_state(state, crtc);
 	cstate = to_sde_crtc_state(new_cstate);
-	vm_req = sde_crtc_get_property(cstate, CRTC_PROP_VM_REQ_STATE);
+	vm_req = sde_crtc_get_vm_request(cstate);
 	if (vm_req != VM_REQ_NONE) {
 		drm_for_each_encoder_mask(encoder, crtc->dev,
 						crtc->state->encoder_mask) {
@@ -1288,7 +1287,7 @@ int sde_kms_vm_trusted_prepare_commit(struct sde_kms *sde_kms,
 
 	new_cstate = drm_atomic_get_new_crtc_state(state, crtc);
 	cstate = to_sde_crtc_state(new_cstate);
-	vm_req = sde_crtc_get_property(cstate, CRTC_PROP_VM_REQ_STATE);
+	vm_req = sde_crtc_get_vm_request(cstate);
 	if (vm_req != VM_REQ_ACQUIRE)
 		return 0;
 
@@ -1582,7 +1581,7 @@ int sde_kms_vm_trusted_post_commit(struct sde_kms *sde_kms,
 
 	new_cstate = drm_atomic_get_new_crtc_state(state, crtc);
 	cstate = to_sde_crtc_state(new_cstate);
-	vm_req = sde_crtc_get_property(cstate, CRTC_PROP_VM_REQ_STATE);
+	vm_req = sde_crtc_get_vm_request(cstate);
 	if (vm_req != VM_REQ_RELEASE)
 		return 0;
 
@@ -1620,7 +1619,7 @@ int sde_kms_vm_primary_post_commit(struct sde_kms *sde_kms,
 
 	new_cstate = drm_atomic_get_new_crtc_state(state, crtc);
 	cstate = to_sde_crtc_state(new_cstate);
-	vm_req = sde_crtc_get_property(cstate, CRTC_PROP_VM_REQ_STATE);
+	vm_req = sde_crtc_get_vm_request(cstate);
 
 	sde_kms_vm_force_disable_idle_pc(sde_kms, vm_req);
 
@@ -3409,8 +3408,8 @@ static int sde_kms_check_vm_request(struct msm_kms *kms,
 		return -EINVAL;
 
 	drm_for_each_crtc(crtc, state->dev) {
-		if (crtc->state && (sde_crtc_get_property(to_sde_crtc_state(crtc->state),
-				CRTC_PROP_VM_REQ_STATE) == VM_REQ_RELEASE)) {
+		if (crtc->state &&
+		    sde_crtc_get_vm_request(to_sde_crtc_state(crtc->state)) == VM_REQ_RELEASE) {
 			prev_vm_req = true;
 			break;
 		}
@@ -3424,10 +3423,10 @@ static int sde_kms_check_vm_request(struct msm_kms *kms,
 			continue;
 
 		new_state = to_sde_crtc_state(new_cstate);
-		new_vm_req = sde_crtc_get_property(new_state, CRTC_PROP_VM_REQ_STATE);
+		new_vm_req = sde_crtc_get_vm_request(new_state);
 
 		old_state = to_sde_crtc_state(old_cstate);
-		old_vm_req = sde_crtc_get_property(old_state, CRTC_PROP_VM_REQ_STATE);
+		old_vm_req = sde_crtc_get_vm_request(old_state);
 
 		/*
 		 * VM request should be validated in the following usecases
@@ -3585,7 +3584,7 @@ static void sde_kms_vm_res_release(struct msm_kms *kms,
 
 	new_cstate = drm_atomic_get_new_crtc_state(state, crtc);
 	cstate = to_sde_crtc_state(new_cstate);
-	vm_req = sde_crtc_get_property(cstate, CRTC_PROP_VM_REQ_STATE);
+	vm_req = sde_crtc_get_vm_request(cstate);
 	if (vm_req != VM_REQ_ACQUIRE)
 		return;
 

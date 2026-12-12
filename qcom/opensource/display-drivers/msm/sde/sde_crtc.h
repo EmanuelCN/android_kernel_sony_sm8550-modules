@@ -662,6 +662,15 @@ struct sde_crtc_irq_info {
 #define sde_crtc_get_property(S, X) \
 	((S) && ((X) < CRTC_PROP_COUNT) ? ((S)->property_values[(X)].value) : 0)
 
+static inline enum sde_crtc_vm_req
+sde_crtc_get_vm_request(const struct sde_crtc_state *cstate)
+{
+	if (!IS_ENABLED(CONFIG_DRM_SDE_VM))
+		return VM_REQ_NONE;
+
+	return sde_crtc_get_property(cstate, CRTC_PROP_VM_REQ_STATE);
+}
+
 /**
  * sde_crtc_frame_pending - retun the number of pending frames
  * @crtc: Pointer to drm crtc object

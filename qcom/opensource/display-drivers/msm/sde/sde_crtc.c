@@ -93,8 +93,6 @@ static int sde_crtc_frame_data_interrupt_handler(struct drm_crtc *crtc_drm,
 static int _sde_crtc_set_noise_layer(struct sde_crtc *sde_crtc,
 				struct sde_crtc_state *cstate,
 				void __user *usr_ptr);
-static int sde_crtc_vm_release_handler(struct drm_crtc *crtc_drm,
-	bool en, struct sde_irq_callback *irq);
 static int sde_crtc_opr_event_handler(struct drm_crtc *crtc_drm,
 	bool en, struct sde_irq_callback *irq);
 static int sde_crtc_framedone_event_handler(struct drm_crtc *crtc_drm,
@@ -103,13 +101,19 @@ static int sde_crtc_mdnie_art_event_handler(struct drm_crtc *crtc_drm,
 	bool en, struct sde_irq_callback *irq);
 static int sde_crtc_copr_status_event_handler(struct drm_crtc *crtc_drm,
 	bool en, struct sde_irq_callback *irq);
-static int sde_crtc_vm_reclaim_handler(struct drm_crtc *crtc_drm,
-	bool en, struct sde_irq_callback *irq);
 
 static int sde_crtc_atomic_set_property(struct drm_crtc *crtc,
 		struct drm_crtc_state *state,
 		struct drm_property *property,
 		uint64_t val);
+
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
+static int sde_crtc_vm_event_handler(struct drm_crtc *crtc_drm, bool en,
+				     struct sde_irq_callback *irq)
+{
+	return 0;
+}
+#endif
 
 static struct sde_crtc_custom_events custom_events[] = {
 	{DRM_EVENT_AD_BACKLIGHT, sde_cp_ad_interrupt},
@@ -121,13 +125,15 @@ static struct sde_crtc_custom_events custom_events[] = {
 	{DRM_EVENT_LTM_WB_PB, sde_cp_ltm_wb_pb_interrupt},
 	{DRM_EVENT_LTM_OFF, sde_cp_ltm_off_event_handler},
 	{DRM_EVENT_MMRM_CB, sde_crtc_mmrm_interrupt_handler},
-	{DRM_EVENT_VM_RELEASE, sde_crtc_vm_release_handler},
 	{DRM_EVENT_FRAME_DATA, sde_crtc_frame_data_interrupt_handler},
 	{DRM_EVENT_OPR_VALUE, sde_crtc_opr_event_handler},
 	{DRM_EVENT_FRAME_DONE, sde_crtc_framedone_event_handler},
 	{DRM_EVENT_MDNIE_ART, sde_crtc_mdnie_art_event_handler},
 	{DRM_EVENT_COPR, sde_crtc_copr_status_event_handler},
-	{DRM_EVENT_VM_RECLAIM, sde_crtc_vm_reclaim_handler},
+#if IS_ENABLED(CONFIG_DRM_SDE_VM)
+	{DRM_EVENT_VM_RELEASE, sde_crtc_vm_event_handler},
+	{DRM_EVENT_VM_RECLAIM, sde_crtc_vm_event_handler},
+#endif
 };
 
 /* default input fence timeout, in ms */
@@ -4564,8 +4570,7 @@ static bool _sde_crtc_wait_for_fences(struct drm_crtc *crtc)
 
 	/* if this is the last frame on vm transition, disable hw fences */
 	if (!video_psr_support) {
-		vm_req = sde_crtc_get_property(to_sde_crtc_state(crtc->state),
-				CRTC_PROP_VM_REQ_STATE);
+		vm_req = sde_crtc_get_vm_request(to_sde_crtc_state(crtc->state));
 		if (vm_req == VM_REQ_RELEASE)
 			disable_hw_fences = true;
 	}
@@ -5669,8 +5674,8 @@ static struct drm_crtc_state *sde_crtc_duplicate_state(struct drm_crtc *crtc)
 			&cstate->property_state, cstate->property_values);
 	sde_cp_duplicate_state_info(&old_cstate->base, &cstate->base);
 
-	if (!atomic_read(&dev->open_count) && sde_vm_owns_hw(sde_kms) &&
-			sde_in_trusted_vm(sde_kms)) {
+	if (IS_ENABLED(CONFIG_DRM_SDE_VM) && sde_in_trusted_vm(sde_kms) &&
+	    !atomic_read(&dev->open_count) && sde_vm_owns_hw(sde_kms)) {
 		drm_prop = msm_property_index_to_drm_property(
 				&sde_crtc->property_info, CRTC_PROP_VM_REQ_STATE);
 		sde_crtc_atomic_set_property(crtc, &cstate->base,
@@ -7377,7 +7382,8 @@ static void sde_crtc_install_properties(struct drm_crtc *crtc,
 
 	sde_crtc_install_perf_properties(sde_crtc, sde_kms, catalog, info);
 
-	if (test_bit(SDE_FEATURE_TRUSTED_VM, catalog->features)) {
+	if (IS_ENABLED(CONFIG_DRM_SDE_VM) &&
+	    test_bit(SDE_FEATURE_TRUSTED_VM, catalog->features)) {
 		int init_idx = sde_in_trusted_vm(sde_kms) ? 1 : 0;
 
 		msm_property_install_enum(&sde_crtc->property_info,
@@ -9247,18 +9253,6 @@ static int sde_crtc_copr_status_event_handler(struct drm_crtc *crtc_drm,
 		return -EINVAL;
 
 	sde_crtc->copr_status_event_notify_enabled = en;
-	return 0;
-}
-
-static int sde_crtc_vm_release_handler(struct drm_crtc *crtc_drm,
-	bool en, struct sde_irq_callback *irq)
-{
-	return 0;
-}
-
-static int sde_crtc_vm_reclaim_handler(struct drm_crtc *crtc_drm,
-	bool en, struct sde_irq_callback *irq)
-{
 	return 0;
 }
 

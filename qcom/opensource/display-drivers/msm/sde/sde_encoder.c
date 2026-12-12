@@ -165,8 +165,7 @@ bool sde_encoder_trusted_vm_release(struct sde_encoder_virt *sde_enc)
 	if (!sde_encoder_is_psr_supported(&sde_enc->base))
 		return false;
 
-	vm_req = sde_crtc_get_property(to_sde_crtc_state(sde_enc->crtc->state),
-			CRTC_PROP_VM_REQ_STATE);
+	vm_req = sde_crtc_get_vm_request(to_sde_crtc_state(sde_enc->crtc->state));
 	if (vm_req != VM_REQ_RELEASE)
 		return false;
 
@@ -2183,8 +2182,7 @@ static void _sde_encoder_cesta_update(struct drm_encoder *drm_enc,
 
 	if (!sde_enc->disp_info.disable_cesta_hw_sleep) {
 		/* Keep hw-sleep disabled before entering TUI session */
-		vm_req = sde_crtc_get_property(to_sde_crtc_state(sde_enc->crtc->state),
-				CRTC_PROP_VM_REQ_STATE);
+		vm_req = sde_crtc_get_vm_request(to_sde_crtc_state(sde_enc->crtc->state));
 		if (vm_req == VM_REQ_RELEASE) {
 			ctrl_cfg.hw_sleep_enable = false;
 			req_scc = true;
@@ -5750,8 +5748,7 @@ void sde_encoder_handle_video_psr_self_refresh(struct sde_encoder_virt *sde_enc,
 	if (!phys_enc->connector)
 		return;
 
-	vm_req = sde_crtc_get_property(to_sde_crtc_state(sde_enc->crtc->state),
-			CRTC_PROP_VM_REQ_STATE);
+	vm_req = sde_crtc_get_vm_request(to_sde_crtc_state(sde_enc->crtc->state));
 	if (vm_req == VM_REQ_RELEASE) {
 		SDE_EVT32(vm_req);
 		return;
@@ -6416,8 +6413,7 @@ void sde_encoder_handle_self_refresh_video_psr(struct sde_encoder_phys *phys_enc
 		}
 	}
 
-	vm_req = sde_crtc_get_property(to_sde_crtc_state(sde_enc->crtc->state),
-			CRTC_PROP_VM_REQ_STATE);
+	vm_req = sde_crtc_get_vm_request(to_sde_crtc_state(sde_enc->crtc->state));
 	if (vm_req == VM_REQ_RELEASE)
 		return;
 

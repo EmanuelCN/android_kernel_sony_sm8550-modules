@@ -1132,6 +1132,30 @@ static void lxs_ts_resume_work(struct work_struct *work)
 		lxs_ts_resume(ts);
 }
 
+static void lxs_ts_pre_unblank(struct lxs_ts *ts)
+{
+	incell_pw_status status;
+	bool powered;
+
+	mutex_lock(&ts->lock);
+	ts->chip.enable_lpm = false;
+
+	/*
+	 * On a full power-up this notifier runs before the panel enables
+	 * its supplies. Record the request and let resume_work apply it
+	 * after unblank. Only a powered panel can be locked here.
+	 */
+	powered = incell_get_power_status(&status) == INCELL_OK &&
+		  status.display_power && status.touch_power;
+	if (!powered && !ts->shutdown_called && ts->state_core == TS_CORE_NORMAL &&
+	    touch_mode_allowed(ts, LCD_MODE_U3))
+		ts->chip.enable = LCD_MODE_U3;
+	mutex_unlock(&ts->lock);
+
+	if (powered)
+		lxs_hal_enable_device(ts, LCD_MODE_U3);
+}
+
 int drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
 	struct drm_ext_event *evdata = (struct drm_ext_event *)data;
@@ -1164,11 +1188,7 @@ int drm_notifier_callback(struct notifier_block *self, unsigned long event, void
 					time.tv_sec, time.tv_nsec);
 				break;
 			case DRM_BLANK_UNBLANK:
-				t_dev_info(ts->dev, "Out of AOD mode first");
-				mutex_lock(&ts->lock);
-				chip->enable_lpm = false;
-				mutex_unlock(&ts->lock);
-				lxs_hal_enable_device(ts, true);
+				lxs_ts_pre_unblank(ts);
 				break;
 			default:
 				break;

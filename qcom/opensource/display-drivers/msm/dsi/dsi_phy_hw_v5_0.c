@@ -478,7 +478,7 @@ void dsi_phy_hw_v5_0_enable(struct dsi_phy_hw *phy,
 
 	/* Request for REFGEN ready */
 	DSI_W32(phy, DSIPHY_CMN_GLBL_DIGTOP_SPARE10, 0x1);
-	udelay(500);
+	usleep_range(500, 510);
 
 	if (!phy->phy_pll_bypass) {
 		/* wait for REFGEN READY */

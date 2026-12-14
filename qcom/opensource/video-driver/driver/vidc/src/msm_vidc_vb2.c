@@ -609,8 +609,7 @@ void msm_vb2_buf_queue(struct vb2_buffer *vb2)
 
 	/*
 	 * The controls of a request were applied by msm_v4l2_request_queue()
-	 * before it queued the buffer. They cannot be applied here: every
-	 * caller holds client_lock and the inst lock, which s_ctrl takes.
+	 * before it queued the buffer.
 	 */
 	if (!vb2->planes[0].bytesused) {
 		if (vb2->type == INPUT_MPLANE) {
@@ -693,9 +692,7 @@ void msm_vb2_request_complete(struct vb2_buffer *vb)
 	 * vb2 cancels a buffer of a queued request that had not reached the
 	 * driver. msm_v4l2_request_queue() completed the controls of the
 	 * request before it queued the buffer, so nothing else is left to
-	 * complete. Completing them again would warn, and would call the
-	 * g_volatile_ctrl op, which takes the inst lock that the canceling
-	 * path (STREAMOFF, REQBUFS or the release of the instance) holds.
+	 * complete.
 	 */
 	i_vpr_l(inst, "%s: vb type %d, index %d\n",
 		__func__, vb->type, vb->index);

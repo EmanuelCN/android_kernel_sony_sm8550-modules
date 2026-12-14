@@ -733,29 +733,23 @@ int msm_v4l2_op_g_volatile_ctrl(struct v4l2_ctrl *ctrl)
 
 	inst = container_of(ctrl->handler,
 			    struct msm_vidc_inst, ctrl_handler);
-	inst = get_inst_ref(g_core, inst);
-	if (!inst) {
-		d_vpr_e("%s: could not find inst for ctrl %s id %#x\n",
-			__func__, ctrl->name, ctrl->id);
-		return -EINVAL;
-	}
-	client_lock(inst, __func__);
-	inst_lock(inst, __func__);
+	/*
+	 * Called by the control framework with the control handler lock
+	 * held. client_lock and the inst lock nest outside it and are held,
+	 * together with a reference to the instance, by the caller
+	 * (msm_v4l2_unlocked_ioctl(), msm_v4l2_request_queue()).
+	 */
+	lockdep_assert_held(&inst->client_lock);
+	lockdep_assert_held(&inst->lock);
 
 	rc = msm_vidc_get_control(inst, ctrl);
-	if (rc) {
+	if (rc)
 		i_vpr_e(inst, "%s: failed for ctrl %s id %#x\n",
 			__func__, ctrl->name, ctrl->id);
-		goto unlock;
-	} else {
+	else
 		i_vpr_h(inst, "%s: ctrl %s id %#x, value %d\n",
 			__func__, ctrl->name, ctrl->id, ctrl->val);
-	}
 
-unlock:
-	inst_unlock(inst, __func__);
-	client_unlock(inst, __func__);
-	put_inst(inst);
 	return rc;
 }
 
@@ -913,11 +907,7 @@ int msm_v4l2_op_s_ctrl(struct v4l2_ctrl *ctrl)
 		return -EINVAL;
 	}
 
-	/*
-	 * v4l2_ctrl_modify_range may internally call s_ctrl
-	 * which will again try to acquire lock leading to deadlock,
-	 * Add check to avoid such scenario.
-	 */
+	/* Do not apply a control while updating its range on a codec change. */
 	priv_ctrl_data = ctrl->priv ? ctrl->priv : NULL;
 	if (priv_ctrl_data && priv_ctrl_data->skip_s_ctrl) {
 		d_vpr_l("%s: skip s_ctrl (%s)\n", __func__, ctrl->name);
@@ -925,22 +915,12 @@ int msm_v4l2_op_s_ctrl(struct v4l2_ctrl *ctrl)
 	}
 
 	inst = container_of(ctrl->handler, struct msm_vidc_inst, ctrl_handler);
-	inst = get_inst_ref(g_core, inst);
-	if (!inst) {
-		d_vpr_e("%s: invalid instance\n", __func__);
-		return -EINVAL;
-	}
 
-	client_lock(inst, __func__);
-	inst_lock(inst, __func__);
+	/* See msm_v4l2_op_g_volatile_ctrl() */
+	lockdep_assert_held(&inst->client_lock);
+	lockdep_assert_held(&inst->lock);
 	rc = inst->event_handle(inst, MSM_VIDC_S_CTRL, ctrl);
-	if (rc)
-		goto unlock;
 
-unlock:
-	inst_unlock(inst, __func__);
-	client_unlock(inst, __func__);
-	put_inst(inst);
 	return rc;
 }
 

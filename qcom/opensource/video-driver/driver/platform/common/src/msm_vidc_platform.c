@@ -84,7 +84,7 @@ static struct v4l2_file_operations msm_v4l2_file_operations = {
 	.owner                          = THIS_MODULE,
 	.open                           = msm_v4l2_open,
 	.release                        = msm_v4l2_close,
-	.unlocked_ioctl                 = video_ioctl2,
+	.unlocked_ioctl                 = msm_v4l2_unlocked_ioctl,
 	.poll                           = msm_v4l2_poll,
 };
 

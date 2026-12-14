@@ -4802,14 +4802,8 @@ void client_unlock(struct msm_vidc_inst *inst, const char *function)
  * The request lock serializes the vb2 queue ioctls of an instance with its
  * media request ops, as the vb2 queue lock did when the v4l2 core took it
  * around the queue ioctls. It is taken before every other instance lock:
- * req_queue_mutex -> request lock -> control handler lock -> client_lock ->
- * inst lock -> ctx_q_lock.
- *
- * The queue ioctls hold the inst lock while vb2 drops request references
- * (DQBUF, REQBUFS, STREAMOFF). Dropping the last one unbinds the control
- * objects of the request, which takes the control handler lock, while
- * msm_v4l2_request_queue() takes the control handler lock before
- * client_lock and the inst lock. The request lock keeps the two apart.
+ * req_queue_mutex -> request lock -> client_lock -> inst lock.
+ * Both the control handler and vb2 queue locks nest inside the inst lock.
  */
 void request_lock(struct msm_vidc_inst *inst, const char *function)
 {

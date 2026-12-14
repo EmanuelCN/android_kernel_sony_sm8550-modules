@@ -69,6 +69,8 @@ int msm_v4l2_queryctrl(struct file *file, void *fh,
 		       struct v4l2_queryctrl *ctrl);
 int msm_v4l2_querymenu(struct file *file, void *fh,
 		       struct v4l2_querymenu *qmenu);
+long msm_v4l2_unlocked_ioctl(struct file *filp, unsigned int cmd,
+			     unsigned long arg);
 unsigned int msm_v4l2_poll(struct file *filp,
 			   struct poll_table_struct *pt);
 int msm_v4l2_request_validate(struct media_request *req);

@@ -23,6 +23,58 @@ static struct msm_vidc_inst *get_vidc_inst(struct file *filp, void *fh)
 					struct msm_vidc_inst, fh);
 }
 
+/*
+ * Lock order of an instance: client_lock, inst lock, control handler lock.
+ * The s_fmt/codec change, queryctrl/querymenu, open and close paths take
+ * client_lock and the inst lock and then call into the control framework,
+ * which takes the control handler lock. The control ioctls reach the
+ * s_ctrl/g_volatile_ctrl ops from the control framework with the control
+ * handler lock already held, so take client_lock and the inst lock here,
+ * before the framework does, instead of inside the ops.
+ */
+static bool is_ctrl_ioctl(unsigned int cmd)
+{
+	/* match by number, so the compat (32-bit) variants are covered too */
+	if (_IOC_TYPE(cmd) != 'V')
+		return false;
+
+	switch (_IOC_NR(cmd)) {
+	case _IOC_NR(VIDIOC_G_CTRL):
+	case _IOC_NR(VIDIOC_S_CTRL):
+	case _IOC_NR(VIDIOC_G_EXT_CTRLS):
+	case _IOC_NR(VIDIOC_S_EXT_CTRLS):
+	case _IOC_NR(VIDIOC_TRY_EXT_CTRLS):
+		return true;
+	default:
+		return false;
+	}
+}
+
+long msm_v4l2_unlocked_ioctl(struct file *filp, unsigned int cmd,
+			     unsigned long arg)
+{
+	struct msm_vidc_inst *inst;
+	long rc;
+
+	if (!is_ctrl_ioctl(cmd))
+		return video_ioctl2(filp, cmd, arg);
+
+	inst = get_inst_ref(g_core, get_vidc_inst(filp, NULL));
+	if (!inst) {
+		d_vpr_e("%s: invalid instance\n", __func__);
+		return -EINVAL;
+	}
+
+	client_lock(inst, __func__);
+	inst_lock(inst, __func__);
+	rc = video_ioctl2(filp, cmd, arg);
+	inst_unlock(inst, __func__);
+	client_unlock(inst, __func__);
+	put_inst(inst);
+
+	return rc;
+}
+
 unsigned int msm_v4l2_poll(struct file *filp, struct poll_table_struct *pt)
 {
 	int poll = 0;
@@ -1151,12 +1203,14 @@ void msm_v4l2_request_queue(struct media_request *req)
 
 	/*
 	 * Queue the control objects and apply the controls of the request
-	 * first, without client_lock and the inst lock. This takes the
-	 * control handler lock, and the s_ctrl and g_volatile_ctrl ops take
-	 * client_lock and the inst lock under it. While inst->request is
-	 * set, the HFI packets of dynamic controls are cached and sent with
-	 * the next buffer.
+	 * first. This takes the control handler lock, which nests inside
+	 * client_lock and the inst lock (see msm_v4l2_unlocked_ioctl()); the
+	 * s_ctrl and g_volatile_ctrl ops run under all three. While
+	 * inst->request is set, the HFI packets of dynamic controls are
+	 * cached and sent with the next buffer.
 	 */
+	client_lock(inst, __func__);
+	inst_lock(inst, __func__);
 	list_for_each_entry_safe(obj, obj_safe, &req->objects, list) {
 		if (obj->ops->queue && !vb2_request_object_is_buffer(obj))
 			obj->ops->queue(obj);
@@ -1169,11 +1223,9 @@ void msm_v4l2_request_queue(struct media_request *req)
 
 	/*
 	 * Then queue the buffers, which calls msm_vb2_buf_queue(), under the
-	 * locks of msm_v4l2_qbuf(). vb2 takes the queue lock inside them.
+	 * same locks as msm_v4l2_qbuf(). vb2 takes the queue lock inside them.
 	 * A buffer object may be unbound as soon as it is queued.
 	 */
-	client_lock(inst, __func__);
-	inst_lock(inst, __func__);
 	if (rc) {
 		i_vpr_e(inst, "%s: request setup failed, error %d\n",
 			__func__, rc);

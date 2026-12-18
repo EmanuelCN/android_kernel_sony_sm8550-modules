@@ -354,7 +354,8 @@ static void somc_bcext_start_timed_fake_charging(
 					&bcext_dev->timed_fake_chg_work);
 	}
 	if (!delay_scheduled) {
-		schedule_delayed_work(&bcext_dev->timed_fake_chg_work, delay);
+		queue_delayed_work(system_power_efficient_wq,
+				   &bcext_dev->timed_fake_chg_work, delay);
 		bcext_dev->timed_fake_chg_expire = jiffies + delay;
 	}
 }
@@ -407,8 +408,9 @@ static int somc_bcext_smart_set_suspend(struct somc_bcext_dev *bcext_dev,
 	pr_debug("voted for smart charging (%d).\n", smart_charge_suspended);
 	cancel_delayed_work_sync(&bcext_dev->smart_charge_wdog_work);
 	if (smart_charge_suspended)
-		schedule_delayed_work(&bcext_dev->smart_charge_wdog_work,
-				msecs_to_jiffies(SMART_CHARGE_WDOG_DELAY_MS));
+		queue_delayed_work(system_power_efficient_wq,
+				   &bcext_dev->smart_charge_wdog_work,
+				   msecs_to_jiffies(SMART_CHARGE_WDOG_DELAY_MS));
 
 	return rc;
 }

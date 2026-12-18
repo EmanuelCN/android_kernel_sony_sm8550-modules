@@ -4,6 +4,7 @@
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
+#include <linux/nospec.h>
 #include <linux/pid.h>
 #include <linux/fdtable.h>
 #include <linux/rcupdate.h>
@@ -229,21 +230,33 @@ static struct file *msm_cvp_fget(unsigned int fd, struct task_struct *task,
 		return NULL;
 
 	rcu_read_lock();
-loop:
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 13, 0))
-	file = fcheck_files(files, fd);
-#else
-	file = files_lookup_fd_rcu(files, fd);
-#endif
-	if (file) {
-		/* File object ref couldn't be taken.
-		 * dup2() atomicity guarantee is the reason
-		 * we loop to catch the new file (or NULL pointer)
+	for (;;) {
+		/*
+		 * struct file is SLAB_TYPESAFE_BY_RCU: take the reference
+		 * through the fd table slot, so get_file_rcu() can detect a
+		 * reused file, and retry if the table was resized meanwhile
+		 * (same logic as the core __fget_files_rcu()).
 		 */
-		if (file->f_mode & mask)
+		struct fdtable *fdt = rcu_dereference_raw(files->fdt);
+		struct file __rcu **fdentry;
+
+		if (fd >= fdt->max_fds) {
 			file = NULL;
-		else if (!get_file_rcu(file))
-			goto loop;
+			break;
+		}
+		fdentry = fdt->fd + array_index_nospec(fd, fdt->max_fds);
+		file = get_file_rcu(fdentry);
+		if (!file)
+			break;
+		if (unlikely(rcu_dereference_raw(files->fdt) != fdt)) {
+			fput(file);
+			continue;
+		}
+		if (file->f_mode & mask) {
+			fput(file);
+			file = NULL;
+		}
+		break;
 	}
 	rcu_read_unlock();
 
